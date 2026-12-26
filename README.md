@@ -1,0 +1,243 @@
+# natt
+
+Not Another Task Tool is a local, Cisco-inspired configuration shell.
+
+## Build and run
+
+Requires Go 1.26 or later.
+
+```sh
+go build -o natt .
+./natt                    # Interactive prompt
+./natt help
+./natt show project brief
+./natt < commands.config  # Execute commands from standard input
+```
+
+In the prompt, use Tab for completion, `?` for available keywords and their
+descriptions, and Up/Down for history. Tab fills the common prefix when choices
+are ambiguous. Commands can be abbreviated when unambiguous. Commands and
+output remain in terminal scrollback.
+In configuration mode, `project ?` and `tag ?` display usage, a command
+description, and existing names. Context help displays `<cr>` when the entered
+command can be executed by pressing Enter.
+Application help and usage texts are maintained in
+`internal/interpreter/help_text.go`.
+
+## Projects and tags
+
+```text
+NATT# configure terminal
+NATT(config)# project homelab
+NATT(config-project)*# description My homelab infrastructure
+NATT(config-project)*# status active
+NATT(config-project)*# color blue
+NATT(config-project)*# exit
+NATT(config)*# tag networking
+NATT(config-tag)*# description Network infrastructure
+NATT(config-tag)*# end
+NATT*# show project brief
+NATT*# show tag brief
+NATT*# write memory
+NATT#
+```
+
+Entering an existing project or tag opens it for editing. Names are unique
+without regard to case. Supported project statuses are `active`, `completed`,
+and `archived`. Use `no description` or `no color` inside the appropriate
+mode, and `no project <name>` or `no tag <name>` in global configuration
+mode to remove a resource. `hostname <name>` changes the prompt.
+
+Other show commands include `show`, `show version`, `show status`,
+`show project brief <status>`, `show project <name>`, `show tag <name>`,
+`show running-config`, and `show startup-config`.
+
+The word `brief` is reserved for listing in `show project` and `show tag`;
+resources with that name remain editable in configuration mode but cannot be
+shown individually.
+
+Tabular output uses headers and dashed separators by default. For example,
+`show project brief` displays:
+
+```text
+NAME      STATUS   DESCRIPTION
+--------- -------- --------------------------
+homelab   active   The Home Lab project
+
+Total: 1 projects
+```
+
+`show tag brief` uses the same style:
+
+```text
+NAME      DESCRIPTION
+--------- --------------------------
+network   Networking Stuff
+
+Total: 1 tags
+```
+
+## Tasks
+
+Tasks are created and edited in configuration mode:
+
+```text
+NATT# configure terminal
+NATT(config)# task new "Replace core switch"
+Created task 1.
+NATT(config-task)*# project homelab
+NATT(config-task)*# tag networking
+NATT(config-task)*# priority high
+NATT(config-task)*# due 2027-01-15
+NATT(config-task)*# notes "Schedule downtime first"
+NATT(config-task)*# status in-progress
+NATT(config-task)*# end
+NATT*# write memory
+NATT# show tasks
+NATT# show task 1
+```
+
+`task <id>` opens an existing task for editing; `title <text>` changes its
+title. Statuses are `pending`, `in-progress`, and `completed`. Priorities are
+`low`, `normal`, and `high`. New tasks are pending with normal priority.
+Dates use `YYYY-MM-DD`; due dates and notes are optional.
+
+### Project work mode
+
+Use work mode to update a project and its existing tasks without entering
+configuration mode:
+
+```text
+NATT# work project homelab
+NATT(project-homelab)# show task brief
+NATT(project-homelab)# task 1
+NATT(project-homelab-task-1)*# status completed
+NATT(project-homelab-task-1)*# exit
+NATT(project-homelab)*# show task brief completed
+NATT(project-homelab)*# end
+NATT*# write memory
+```
+
+`show task brief` lists the selected project's pending and in-progress tasks;
+use `all`, `pending`, `in-progress`, or `completed` to filter it.
+`show task <id>` displays details, and `task <id>` opens a task for editing;
+both accept only tasks in the selected project. Project work mode also supports
+`description`, `status`, `color`, `no description`, and `no color`.
+Task work mode supports the same task fields as configuration mode.
+If a task is moved to another project, `exit` returns to the original project.
+
+`exit` returns one level; `end` returns to privileged mode. Project and task
+creation and deletion remain in configuration mode. Existing configuration-mode
+editing commands continue to work. All changes remain unsaved until
+`write memory`.
+
+Tasks without an assigned project use the implicit `default` project, which
+does not appear in `show project brief`. `project default` or `no project` clears
+an assignment. Use `work project default` to update unassigned tasks; the
+implicit project has no editable properties. A real project named `default`
+cannot be created. If an older
+configuration already has one, it remains loadable; use
+`rename project default <new-name>` before creating tasks or working on the
+implicit project.
+
+Tags must already exist. Add multiple tags with `tag homelab maintenance security`
+or repeated `tag <name>` commands; quote names containing spaces. Saved
+configurations put a task's tags on one line; existing separate tag lines
+remain supported. Use `no tag <name>` to remove one. `no due`, `no notes`, and `no priority`
+clear the date, clear the notes, and reset priority to normal. Referenced
+projects and tags cannot be deleted until their task assignments are removed.
+
+`show tasks` lists pending and in-progress tasks. Use `show tasks all`,
+`show tasks pending`, `show tasks in-progress`, or `show tasks completed` to
+choose a status. `show tasks project <name>` and `show tasks tag <name>` filter
+the open tasks. `status completed` completes a task; `status pending` reopens
+it. `no task <id>` in configuration mode requests confirmation before deletion.
+Noninteractive deletion is rejected because confirmation is unavailable.
+
+Task changes, including confirmed deletion, are not saved until `write memory`.
+Saved task IDs are not reused after deletion. Discarding unsaved changes with
+`reload` also discards IDs allocated only in those changes.
+
+## Configuration and persistence
+
+Changes apply to running-config in memory. `*` indicates unsaved changes.
+`write memory` atomically saves running-config; `reload` restores the
+startup-config, asking for confirmation before discarding unsaved changes.
+In piped input, a reload requiring confirmation fails safely.
+
+The startup file is `~/.config/natt/startup.config` on Linux, respecting
+`XDG_CONFIG_HOME`; other platforms use their user configuration directory.
+The old `startup-config` file is not read or deleted. A missing file starts
+with an empty configuration, while an invalid file prevents startup.
+
+The startup file contains a deterministic, human-readable configuration body.
+`show running-config` and `show startup-config` add display headers:
+
+```text
+Building configuration...
+Current configuration : <byte count> bytes
+!
+version v1.0.0
+hostname NATT
+!
+project homelab
+ description "My homelab infrastructure"
+ status active
+ color blue
+!
+tag networking
+ description "Network infrastructure"
+!
+end
+```
+
+The byte count covers the body from the first `!` through the final newline,
+excluding the two display headers. `version` records the NATT version that
+last successfully saved the configuration; before the first save, the current
+version is displayed. The previous `configure terminal`/`exit` startup file
+format is not supported.
+
+Pipe either a saved configuration body or complete displayed output into
+`natt` to replace the running configuration for that invocation. Import does
+not save it automatically, and a displayed byte count must match the body.
+Ordinary piped command scripts continue to execute sequentially.
+
+Indentation is optional. A standalone `!` separates sections; other lines
+beginning with `!` or `#` are comments. Quoted strings are supported;
+unquoted descriptions may contain spaces. Double-quoted strings use Go-style
+escapes. When tasks have been created, `next-task-id` preserves the ID counter
+and task sections contain their title, status, priority, and optional fields.
+
+## Shell completion
+
+`natt completion bash`, `zsh`, `fish`, and `powershell` generate scripts for
+those shells. `natt completion install` installs the Bash script under
+`$XDG_DATA_HOME/bash-completion/completions/natt`, defaulting to
+`~/.local/share/bash-completion/completions/natt`. It does not modify startup
+files or need `sudo`. Start a new Bash session with bash-completion enabled, or
+run `source <(natt completion bash)`.
+
+## Project layout
+
+```text
+cmd/                  # Application entry, interactive prompt, completion
+internal/interpreter/ # Command processing and configuration format
+internal/model/       # Application state
+internal/runtime/     # Running/startup snapshots and dirty tracking
+internal/storage/     # Startup loading and atomic saving
+internal/config/      # User configuration paths
+script/release.sh     # Tests, cross-compilation, and releases
+version               # Source version for local builds
+```
+
+## Versioning and releases
+
+The version is read from `version` for local runs and embedded into release
+binaries by `script/release.sh`. Update `version`, commit the change, and run
+`./script/release.sh` to test, build, tag, and publish a release. The script
+requires `git`, `go`, `gh`, `tar`, and `zip`, plus a configured remote and
+authenticated `gh`.
+# natt
+# natt
+# natt
+# natt
