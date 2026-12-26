@@ -1,0 +1,207 @@
+package interpreter
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/bitcanon/natt/internal/model"
+)
+
+func (s *Session) configure(words []string) error {
+	if words[0] == "no" {
+		return s.remove(words[1:])
+	}
+	if s.mode == taskMode || s.mode == workTaskMode {
+		return s.configureTask(words)
+	}
+	if s.mode == configMode {
+		if len(words) != 2 || strings.TrimSpace(words[1]) == "" {
+			return fmt.Errorf(usageName, words[0])
+		}
+		name := words[1]
+		switch words[0] {
+		case "hostname":
+			for _, r := range name {
+				if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' {
+					return fmt.Errorf("hostname may contain only letters, digits, '.', '_' and '-'")
+				}
+			}
+			return s.runtime.Update(func(c *model.Config) error { c.Hostname = name; return nil })
+		case "project":
+			err := s.runtime.Update(func(c *model.Config) error {
+				for _, project := range c.Projects {
+					if strings.EqualFold(project.Name, name) {
+						name = project.Name
+						return nil
+					}
+				}
+				if strings.EqualFold(name, "default") && !s.loading {
+					return fmt.Errorf("project name %q is reserved for unassigned tasks", name)
+				}
+				c.Projects = append(c.Projects, model.Project{Name: name, Status: model.ProjectActive})
+				return nil
+			})
+			if err == nil {
+				s.name, s.mode = name, projectMode
+			}
+			return err
+		case "tag":
+			err := s.runtime.Update(func(c *model.Config) error {
+				for _, tag := range c.Tags {
+					if strings.EqualFold(tag.Name, name) {
+						name = tag.Name
+						return nil
+					}
+				}
+				c.Tags = append(c.Tags, model.Tag{Name: name})
+				return nil
+			})
+			if err == nil {
+				s.name, s.mode = name, tagMode
+			}
+			return err
+		}
+	}
+	if len(words) < 2 || strings.TrimSpace(strings.Join(words[1:], " ")) == "" {
+		return fmt.Errorf(usageValue, words[0])
+	}
+	value := strings.Join(words[1:], " ")
+	if words[0] != "description" && len(words) != 2 {
+		return fmt.Errorf(usageValue, words[0])
+	}
+	return s.setField(words[0], value)
+}
+
+func (s *Session) setField(field, value string) error {
+	return s.runtime.Update(func(c *model.Config) error {
+		if s.mode == projectMode || s.mode == workProjectMode {
+			for i := range c.Projects {
+				p := &c.Projects[i]
+				if strings.EqualFold(p.Name, s.name) {
+					switch field {
+					case "description":
+						p.Description = value
+					case "color":
+						p.Color = value
+					case "status":
+						status, err := resolve(value, []string{"active", "completed", "archived"})
+						if err != nil {
+							return fmt.Errorf("invalid status %q; expected active, completed, or archived", value)
+						}
+						p.Status = model.ProjectStatus(status)
+					default:
+						return fmt.Errorf("unknown project field %q", field)
+					}
+					return nil
+				}
+			}
+		} else if s.mode == tagMode {
+			for i := range c.Tags {
+				if strings.EqualFold(c.Tags[i].Name, s.name) {
+					if field != "description" {
+						return fmt.Errorf("unknown tag field %q", field)
+					}
+					c.Tags[i].Description = value
+					return nil
+				}
+			}
+		}
+		return fmt.Errorf("selected resource %q does not exist", s.name)
+	})
+}
+
+func (s *Session) remove(words []string) error {
+	if s.mode == taskMode || s.mode == workTaskMode {
+		return s.removeTaskField(words)
+	}
+	if len(words) == 0 {
+		return fmt.Errorf(usageNoSetting)
+	}
+	if s.mode == configMode {
+		if len(words) != 2 {
+			return fmt.Errorf(usageNoResource)
+		}
+		kind, err := resolve(words[0], []string{"project", "tag"})
+		if err != nil {
+			return err
+		}
+		name := words[1]
+		return s.runtime.Update(func(c *model.Config) error {
+			if kind == "project" {
+				for i, project := range c.Projects {
+					if strings.EqualFold(project.Name, name) {
+						for _, task := range c.Tasks {
+							if strings.EqualFold(task.Project, project.Name) {
+								return fmt.Errorf("project %q is referenced by task %d", project.Name, task.ID)
+							}
+						}
+						c.Projects = append(c.Projects[:i], c.Projects[i+1:]...)
+						return nil
+					}
+				}
+			} else {
+				for i, tag := range c.Tags {
+					if strings.EqualFold(tag.Name, name) {
+						for _, task := range c.Tasks {
+							for _, assigned := range task.Tags {
+								if strings.EqualFold(assigned, tag.Name) {
+									return fmt.Errorf("tag %q is referenced by task %d", tag.Name, task.ID)
+								}
+							}
+						}
+						c.Tags = append(c.Tags[:i], c.Tags[i+1:]...)
+						return nil
+					}
+				}
+			}
+			return fmt.Errorf("%s %q not found", kind, name)
+		})
+	}
+	choices := []string{"description"}
+	if s.mode == projectMode || s.mode == workProjectMode {
+		choices = append(choices, "color")
+	}
+	if len(words) != 1 {
+		return fmt.Errorf(usageNoSetting)
+	}
+	field, err := resolve(words[0], choices)
+	if err != nil {
+		return err
+	}
+	return s.setField(field, "")
+}
+
+func (s *Session) renameProject(words []string) error {
+	if s.mode != configMode || len(words) != 3 {
+		return fmt.Errorf(usageRenameProject)
+	}
+	if _, err := resolve(words[0], []string{"project"}); err != nil {
+		return err
+	}
+	old, name := words[1], words[2]
+	if strings.TrimSpace(name) == "" || strings.EqualFold(name, "default") {
+		return fmt.Errorf("invalid or reserved project name %q", name)
+	}
+	return s.runtime.Update(func(cfg *model.Config) error {
+		index := -1
+		for i, project := range cfg.Projects {
+			if strings.EqualFold(project.Name, old) {
+				index = i
+			} else if strings.EqualFold(project.Name, name) {
+				return fmt.Errorf("project %q already exists", name)
+			}
+		}
+		if index < 0 {
+			return fmt.Errorf("project %q not found", old)
+		}
+		old = cfg.Projects[index].Name
+		cfg.Projects[index].Name = name
+		for i := range cfg.Tasks {
+			if strings.EqualFold(cfg.Tasks[i].Project, old) {
+				cfg.Tasks[i].Project = name
+			}
+		}
+		return nil
+	})
+}

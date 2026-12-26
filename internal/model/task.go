@@ -1,0 +1,31 @@
+package model
+
+// TaskStatus is the lifecycle state of a task.
+type TaskStatus string
+
+const (
+	TaskPending    TaskStatus = "pending"
+	TaskInProgress TaskStatus = "in-progress"
+	TaskCompleted  TaskStatus = "completed"
+)
+
+// TaskPriority is the priority of a task.
+type TaskPriority string
+
+const (
+	PriorityLow    TaskPriority = "low"
+	PriorityNormal TaskPriority = "normal"
+	PriorityHigh   TaskPriority = "high"
+)
+
+// Task is an item of work. An empty Project denotes the implicit default.
+type Task struct {
+	ID       int
+	Title    string
+	Project  string
+	Tags     []string
+	Status   TaskStatus
+	Priority TaskPriority
+	Due      string
+	Notes    string
+}

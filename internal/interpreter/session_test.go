@@ -1,0 +1,424 @@
+package interpreter
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/bitcanon/natt/internal/model"
+	nruntime "github.com/bitcanon/natt/internal/runtime"
+)
+
+func execute(t *testing.T, s *Session, lines ...string) {
+	t.Helper()
+	for _, line := range lines {
+		if _, err := s.Execute(line); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+	}
+}
+
+func TestProjectsTagsAndModes(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "v1")
+	execute(t, s, "CONFIGURE TERMINAL", "hostname LAB", "project HomeLab", "description My home network", "status ACTIVE", "color Blue")
+	if s.Prompt() != "LAB(config-project)*# " {
+		t.Fatalf("prompt: %q", s.Prompt())
+	}
+	before := r.Running()
+	if _, err := s.Execute("status unknown"); err == nil || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatal("invalid status changed configuration")
+	}
+	execute(t, s, "no color", "exit", "project homelab", "no description", "description My Home Lab", "exit", "tag Network", `description "Network infrastructure"`, "no description", `description "Network infrastructure"`, "exit", "tag network", "exit", "end")
+	if len(r.Running().Projects) != 1 || len(r.Running().Tags) != 1 {
+		t.Fatal("existing resources were duplicated")
+	}
+	for _, tc := range []struct {
+		command string
+		want    string
+	}{
+		{"show project brief", "HomeLab"},
+		{"show project brief active", "My Home Lab"},
+		{"show project HOMELAB", "Status:      active"},
+		{"show tag brief", "Network infrastructure"},
+		{"show tag network", "Network infrastructure"},
+		{"show version", "natt v1"},
+		{"show status", "unsaved changes"},
+	} {
+		result, err := s.Execute(tc.command)
+		if err != nil || !strings.Contains(result.Output, tc.want) {
+			t.Errorf("%s: %q, %v", tc.command, result.Output, err)
+		}
+	}
+	if result, err := s.Execute("show project brief completed"); err != nil || strings.Contains(result.Output, "HomeLab") {
+		t.Fatalf("status filter: %q, %v", result.Output, err)
+	}
+	if _, err := s.Execute("show project missing"); err == nil {
+		t.Fatal("missing project accepted")
+	}
+	execute(t, s, "configure terminal", "no project homelab", "no tag NETWORK", "end")
+	if len(r.Running().Projects) != 0 || len(r.Running().Tags) != 0 {
+		t.Fatal("resources not deleted")
+	}
+}
+
+func TestConfigurationRoundTripAndValidation(t *testing.T) {
+	input := "! config\nversion v1\nhostname Lab\n!\nproject \"home lab\"\n description \"Network \\\"ops\\\"\"\n status completed\n color blue\n!\ntag Network\n description Network infrastructure\n!\nend\n"
+	cfg, err := ParseConfig(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := Format(cfg)
+	got, err := ParseConfig(strings.NewReader(text))
+	if err != nil || !reflect.DeepEqual(got, cfg) || Format(got) != text {
+		t.Fatalf("round trip: %#v, %v\n%s", got, err, text)
+	}
+	for _, invalid := range []string{
+		"version v1\nproject home\n!\nproject HOME\n!\nend\n",
+		"version v1\ntag network\n!\ntag NETWORK\n!\nend\n",
+		"version v1\nproject home\nstatus unknown\n!\nend\n",
+		"version v1\nproject \"unfinished\nend\n",
+		"version v1\ntask foo\nend\n",
+		"version v1\nproject home\n!\n",
+		"version v1\nshow running-config\nend\n",
+		"configure terminal\nproject home\nexit\nend\n",
+		"project home\n!\nend\n",
+		"version v1\nend\nproject extra\n",
+	} {
+		if _, err := ParseConfig(strings.NewReader(invalid)); err == nil {
+			t.Errorf("accepted invalid configuration: %q", invalid)
+		}
+	}
+}
+
+func TestUndoResourceCreationClearsDirtyState(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "dev")
+	execute(t, s, "configure terminal", "project temporary", "exit", "no project temporary", "tag temporary", "exit", "no tag temporary", "end")
+	if r.Dirty() {
+		t.Fatal("undoing changes should restore the clean state")
+	}
+}
+
+func TestConfigurationOrderIsDeterministic(t *testing.T) {
+	cfg := model.Config{
+		Version:  "v1",
+		Hostname: "NATT",
+		Projects: []model.Project{{Name: "zulu", Status: model.ProjectActive}, {Name: "alpha", Status: model.ProjectCompleted}},
+		Tags:     []model.Tag{{Name: "zebra"}, {Name: "apple"}},
+	}
+	text := Format(cfg)
+	reversed := cfg.Clone()
+	reversed.Projects[0], reversed.Projects[1] = reversed.Projects[1], reversed.Projects[0]
+	reversed.Tags[0], reversed.Tags[1] = reversed.Tags[1], reversed.Tags[0]
+	alpha, zulu := strings.Index(text, "project alpha"), strings.Index(text, "project zulu")
+	apple, zebra := strings.Index(text, "tag apple"), strings.Index(text, "tag zebra")
+	if text != Format(reversed) || alpha < 0 || zulu < 0 || apple < 0 || zebra < 0 || alpha >= zulu || apple >= zebra {
+		t.Fatalf("configuration is not consistently sorted:\n%s", text)
+	}
+}
+
+func TestConfigurationDisplayAndByteCount(t *testing.T) {
+	cfg := model.Config{
+		Version:  "v1",
+		Hostname: "NATT",
+		Projects: []model.Project{
+			{Name: "homelab", Description: "This is a home lab project", Status: model.ProjectActive},
+			{Name: "test", Description: "This is a test project", Status: model.ProjectActive, Color: "red"},
+		},
+		Tags: []model.Tag{{Name: "networking", Description: "Networking Stuff"}},
+	}
+	body := "!\nversion v1\nhostname NATT\n!\n" +
+		"project homelab\n description \"This is a home lab project\"\n status active\n!\n" +
+		"project test\n description \"This is a test project\"\n status active\n color red\n!\n" +
+		"tag networking\n description \"Networking Stuff\"\n!\nend\n"
+	s := New(nruntime.New(cfg), "v2")
+	want := fmt.Sprintf("Building configuration...\nCurrent configuration : %d bytes\n%s", len(body), body)
+	for _, command := range []string{"show running-config", "show startup-config"} {
+		result, err := s.Execute(command)
+		if err != nil || result.Output != want {
+			t.Errorf("%s: %v\n%q\nwant:\n%q", command, err, result.Output, want)
+		}
+	}
+
+	cfg.Tags[0].Description = "Nätverk"
+	s = New(nruntime.New(cfg), "v2")
+	result, err := s.Execute("show running-config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseConfig(strings.NewReader(result.Output))
+	if err != nil || !reflect.DeepEqual(parsed, cfg) {
+		t.Fatalf("displayed Unicode configuration did not round-trip: %#v, %v", parsed, err)
+	}
+	parts := strings.SplitN(result.Output, "\n", 3)
+	if len(parts) != 3 || parts[1] != fmt.Sprintf("Current configuration : %d bytes", len(parts[2])) {
+		t.Fatalf("incorrect byte count: %q", result.Output)
+	}
+	for _, bad := range []string{
+		strings.Replace(result.Output, parts[1], "Current configuration : 0 bytes", 1),
+		strings.Replace(result.Output, parts[1], "Current configuration : invalid bytes", 1),
+		strings.Replace(result.Output, parts[1], "Current configuration: 1 byte", 1),
+	} {
+		if _, err := ParseConfig(strings.NewReader(bad)); err == nil {
+			t.Errorf("accepted invalid display header: %q", bad)
+		}
+	}
+}
+
+func TestConfigurationVersionTracksLastSuccessfulSave(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "v1"
+	r := nruntime.New(cfg)
+	s := New(r, "v2")
+	store := &testStore{cfg: cfg}
+	s.SetStore(store)
+	execute(t, s, "configure terminal", "project test", "end")
+	store.saveErr = errors.New("write failed")
+	if _, err := s.Execute("write memory"); err == nil || r.Running().Version != "v1" || r.Startup().Version != "v1" || store.cfg.Version != "v1" || !r.Dirty() {
+		t.Fatal("failed save changed the saved version or dirty state")
+	}
+	store.saveErr = nil
+	execute(t, s, "write memory")
+	if store.cfg.Version != "v2" || r.Running().Version != "v2" || r.Startup().Version != "v2" || r.Dirty() {
+		t.Fatal("successful save did not update both snapshots")
+	}
+	upgraded := New(nruntime.New(store.cfg), "v3")
+	result, err := upgraded.Execute("show startup-config")
+	if err != nil || !strings.Contains(result.Output, "\nversion v2\n") {
+		t.Fatalf("upgrade changed saved version: %q, %v", result.Output, err)
+	}
+}
+
+type testStore struct {
+	cfg     model.Config
+	saveErr error
+	loadErr error
+}
+
+func (s *testStore) Save(cfg model.Config) error {
+	if s.saveErr != nil {
+		return s.saveErr
+	}
+	s.cfg = cfg.Clone()
+	return nil
+}
+func (s *testStore) Load() (model.Config, error) { return s.cfg.Clone(), s.loadErr }
+
+func TestSaveReloadAndFailures(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "dev")
+	store := &testStore{cfg: model.Default()}
+	s.SetStore(store)
+	execute(t, s, "configure terminal", "project test", "exit", "end")
+	store.saveErr = errors.New("write failed")
+	if _, err := s.Execute("write memory"); err == nil || !r.Dirty() || len(r.Startup().Projects) != 0 {
+		t.Fatal("failed save changed startup or dirty state")
+	}
+	store.saveErr = nil
+	execute(t, s, "write memory")
+	if store.cfg.Version != "dev" || r.Running().Version != "dev" || r.Dirty() {
+		t.Fatal("save did not record the current application version")
+	}
+	execute(t, s, "configure terminal", "tag new", "exit", "end")
+	if !r.Dirty() || len(r.Startup().Tags) != 0 {
+		t.Fatal("unsaved changes not isolated")
+	}
+	if result, err := s.Execute("reload"); err != nil || !result.ConfirmReload || !r.Dirty() {
+		t.Fatal("dirty reload did not request confirmation")
+	}
+	store.loadErr = errors.New("load failed")
+	if _, err := s.ConfirmReload(); err == nil || !r.Dirty() || len(r.Running().Tags) != 1 {
+		t.Fatal("failed reload changed running state")
+	}
+	store.loadErr = nil
+	if _, err := s.ConfirmReload(); err != nil || r.Dirty() || len(r.Running().Tags) != 0 {
+		t.Fatal("confirmed reload did not restore startup")
+	}
+}
+
+func TestCompletionAndQuoting(t *testing.T) {
+	s := New(nruntime.New(model.Default()), "dev")
+	if got := s.Complete("show r"); !reflect.DeepEqual(got, []string{"running-config"}) {
+		t.Fatalf("completion: %v", got)
+	}
+
+	execute(t, s, "configure terminal", `project "home lab"`, "exit", "end")
+	if got := s.Complete("show project ho"); !reflect.DeepEqual(got, []string{"home lab"}) {
+		t.Fatalf("resource completion: %v", got)
+	}
+	for _, line := range []string{`project "Jane Doe"`, `project 'Jane Doe'`, `project Jane\ Doe`} {
+		result, err := tokenize(line)
+		if err != nil || !reflect.DeepEqual(result, []string{"project", "Jane Doe"}) {
+			t.Errorf("%q: %v, %v", line, result, err)
+		}
+	}
+}
+
+func TestShowBriefCommands(t *testing.T) {
+	cfg := model.Config{
+		Hostname: "NATT",
+		Projects: []model.Project{
+			{Name: "brief", Status: model.ProjectActive, Description: "reserved project"},
+			{Name: "b", Status: model.ProjectArchived, Description: "short project"},
+		},
+		Tags: []model.Tag{
+			{Name: "brief", Description: "reserved tag"},
+			{Name: "b", Description: "short tag"},
+		},
+	}
+	s := New(nruntime.New(cfg), "v1")
+	for _, tc := range []struct {
+		command string
+		want    string
+	}{
+		{"show project brief", "Total: 2 projects"},
+		{"show proj BRIEF arch", "Total: 1 projects"},
+		{"show project bri active", "reserved project"},
+		{"show project b", "Project: b\n"},
+		{"show tag brief", "Total: 2 tags"},
+		{"show tag bri", "Total: 2 tags"},
+		{"show tag b", "Tag: b\n"},
+	} {
+		result, err := s.Execute(tc.command)
+		if err != nil || !strings.Contains(result.Output, tc.want) {
+			t.Errorf("%s: %q, %v", tc.command, result.Output, err)
+		}
+	}
+	for _, command := range []string{
+		"show projects", "show tags", "show project brief invalid",
+		"show project brief active extra", "show tag brief extra",
+	} {
+		if _, err := s.Execute(command); err == nil {
+			t.Errorf("%q unexpectedly succeeded", command)
+		}
+	}
+	for _, tc := range []struct {
+		input string
+		want  []string
+	}{
+		{"show project ", []string{"b", "brief"}},
+		{"show tag ", []string{"b", "brief"}},
+		{"show project bri ", []string{"active", "archived", "completed"}},
+		{"show project b ", nil},
+		{"show tag brief ", nil},
+	} {
+		if got := s.Complete(tc.input); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("completion for %q = %v, want %v", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestCanExecuteDoesNotModifySessionOrStore(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "v1")
+	store := &testStore{cfg: model.Default(), saveErr: errors.New("unexpected save"), loadErr: errors.New("unexpected load")}
+	s.SetStore(store)
+	execute(t, s, "configure terminal", "project demo", "end")
+	before, startup, prompt := r.Running(), r.Startup(), s.Prompt()
+	for _, line := range []string{"write memory ", "reload ", "configure terminal ", "exit ", "show project brief "} {
+		if !s.CanExecute(line) {
+			t.Errorf("%q should be executable", line)
+		}
+	}
+	for _, line := range []string{"", "configure ", "show project ", "unknown "} {
+		if s.CanExecute(line) {
+			t.Errorf("%q should not be executable", line)
+		}
+	}
+	if !reflect.DeepEqual(before, r.Running()) || !reflect.DeepEqual(startup, r.Startup()) || s.Prompt() != prompt || !reflect.DeepEqual(store.cfg, model.Default()) {
+		t.Fatal("checking commands changed the session or store")
+	}
+	execute(t, s, "configure terminal", "project demo")
+	before, prompt = r.Running(), s.Prompt()
+	if !s.CanExecute("status completed ") || s.CanExecute("status invalid ") || !reflect.DeepEqual(before, r.Running()) || s.Prompt() != prompt {
+		t.Fatal("project-mode check was incorrect or changed the session")
+	}
+}
+
+func TestShowProjectsTable(t *testing.T) {
+	cfg := model.Config{Hostname: "NATT", Projects: []model.Project{
+		{Name: "homelab", Status: model.ProjectActive, Description: "The Home Lab project"},
+		{Name: "long-archived-project", Status: model.ProjectArchived, Description: "A longer archived description"},
+	}}
+	want := "NAME      STATUS   DESCRIPTION\n" +
+		"--------- -------- --------------------------\n" +
+		"homelab   active   The Home Lab project\n" +
+		"\nTotal: 1 projects\n"
+	single := New(nruntime.New(model.Config{Hostname: "NATT", Projects: cfg.Projects[:1]}), "v1")
+	result, err := single.Execute("show project brief")
+	if err != nil || result.Output != want {
+		t.Fatalf("projects: %v\n%q\nwant:\n%q", err, result.Output, want)
+	}
+
+	s := New(nruntime.New(cfg), "v1")
+	result, err = s.Execute("show project brief active")
+	if err != nil || result.Output != want {
+		t.Fatalf("filtered projects: %v\n%q\nwant:\n%q", err, result.Output, want)
+	}
+
+	result, err = s.Execute("show project brief completed")
+	want = "NAME      STATUS   DESCRIPTION\n" +
+		"--------- -------- --------------------------\n" +
+		"\nTotal: 0 projects\n"
+	if err != nil || result.Output != want {
+		t.Fatalf("empty projects: %v\n%q\nwant:\n%q", err, result.Output, want)
+	}
+
+	withoutDescription := []model.Project{{Name: "empty", Status: model.ProjectActive}}
+	want = "NAME      STATUS   DESCRIPTION\n" +
+		"--------- -------- --------------------------\n" +
+		"empty     active\n" +
+		"\nTotal: 1 projects\n"
+	if got := showProjects(withoutDescription, ""); got != want {
+		t.Fatalf("project without description:\n%q\nwant:\n%q", got, want)
+	}
+
+	projects := []model.Project{
+		{Name: "網路project", Status: model.ProjectCompleted, Description: "123456789012345678901234567"},
+		{Name: "中", Status: model.ProjectActive, Description: "test"},
+	}
+	want = "NAME        STATUS    DESCRIPTION\n" +
+		"----------- --------- ---------------------------\n" +
+		"網路project completed 123456789012345678901234567\n" +
+		"中          active    test\n" +
+		"\nTotal: 2 projects\n"
+	if got := showProjects(projects, ""); got != want {
+		t.Fatalf("wide project table:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestShowTagsTable(t *testing.T) {
+	cfg := model.Config{Hostname: "NATT", Tags: []model.Tag{{Name: "network", Description: "Networking Stuff"}}}
+	s := New(nruntime.New(cfg), "v1")
+	result, err := s.Execute("show tag brief")
+	want := "NAME      DESCRIPTION\n" +
+		"--------- --------------------------\n" +
+		"network   Networking Stuff\n" +
+		"\nTotal: 1 tags\n"
+	if err != nil || result.Output != want {
+		t.Fatalf("tags: %v\n%q\nwant:\n%q", err, result.Output, want)
+	}
+
+	want = "NAME      DESCRIPTION\n" +
+		"--------- --------------------------\n" +
+		"\nTotal: 0 tags\n"
+	if got := showTags(nil); got != want {
+		t.Fatalf("empty tags:\n%q\nwant:\n%q", got, want)
+	}
+
+	tags := []model.Tag{
+		{Name: "網路tagging", Description: "123456789012345678901234567"},
+		{Name: "中"},
+	}
+	want = "NAME        DESCRIPTION\n" +
+		"----------- ---------------------------\n" +
+		"網路tagging 123456789012345678901234567\n" +
+		"中\n" +
+		"\nTotal: 2 tags\n"
+	if got := showTags(tags); got != want {
+		t.Fatalf("wide tag table:\n%q\nwant:\n%q", got, want)
+	}
+}

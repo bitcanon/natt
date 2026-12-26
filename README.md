@@ -237,7 +237,3 @@ binaries by `script/release.sh`. Update `version`, commit the change, and run
 `./script/release.sh` to test, build, tag, and publish a release. The script
 requires `git`, `go`, `gh`, `tar`, and `zip`, plus a configured remote and
 authenticated `gh`.
-# natt
-# natt
-# natt
-# natt

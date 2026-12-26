@@ -1,0 +1,245 @@
+package interpreter
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/bitcanon/natt/internal/model"
+	nruntime "github.com/bitcanon/natt/internal/runtime"
+)
+
+func TestTaskLifecycleAndFilters(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "v1")
+	store := &testStore{cfg: model.Default()}
+	s.SetStore(store)
+	execute(t, s, "configure terminal", "project homelab", "exit", "tag networking", "exit")
+	result, err := s.Execute(`task new "Replace core switch"`)
+	if err != nil || result.Output != "Created task 1.\n" || s.Prompt() != "NATT(config-task)*# " {
+		t.Fatalf("create: %#v, %v, prompt %q", result, err, s.Prompt())
+	}
+	execute(t, s, "project HOMELAB", "tag NETWORKING", "tag networking", "priority high", "due 2027-01-15", `notes "Schedule downtime first"`, "status in-progress")
+	task := r.Running().Tasks[0]
+	if task.ID != 1 || task.Project != "homelab" || !reflect.DeepEqual(task.Tags, []string{"networking"}) ||
+		task.Status != model.TaskInProgress || task.Priority != model.PriorityHigh || task.Due != "2027-01-15" || task.Notes != "Schedule downtime first" {
+		t.Fatalf("task fields: %#v", task)
+	}
+	before := r.Running()
+	for _, line := range []string{"status unknown", "priority urgent", "due 2027-02-29", "due 2027-1-02", "project missing", "tag missing", `title ""`, "no tag missing"} {
+		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(before, r.Running()) {
+			t.Errorf("%q was accepted or modified the task: %v", line, err)
+		}
+	}
+	execute(t, s, "exit", `task new "Pay invoice"`, "status completed", "exit", "end")
+	for _, tc := range []struct {
+		command string
+		present []string
+		absent  []string
+	}{
+		{"show tasks", []string{"Replace core switch", "in-progress", "homelab"}, []string{"Pay invoice"}},
+		{"show tasks pending", []string{"Total: 0 tasks"}, []string{"Replace core switch", "Pay invoice"}},
+		{"show tasks in-progress", []string{"Replace core switch"}, []string{"Pay invoice"}},
+		{"show tasks completed", []string{"Pay invoice", "default"}, []string{"Replace core switch"}},
+		{"show tasks all", []string{"Replace core switch", "Pay invoice", "Total: 2 tasks"}, nil},
+		{"show tasks project homelab", []string{"Replace core switch"}, []string{"Pay invoice"}},
+		{"show tasks tag NETWORKING", []string{"Replace core switch"}, []string{"Pay invoice"}},
+		{"show tasks project default", []string{"Total: 0 tasks"}, []string{"Pay invoice"}},
+		{"show task 1", []string{"Replace core switch", "Schedule downtime first", "networking", "2027-01-15"}, nil},
+	} {
+		result, err := s.Execute(tc.command)
+		if err != nil {
+			t.Errorf("%s: %v", tc.command, err)
+			continue
+		}
+		for _, want := range tc.present {
+			if !strings.Contains(result.Output, want) {
+				t.Errorf("%s missing %q:\n%s", tc.command, want, result.Output)
+			}
+		}
+		for _, unwanted := range tc.absent {
+			if strings.Contains(result.Output, unwanted) {
+				t.Errorf("%s unexpectedly includes %q", tc.command, unwanted)
+			}
+		}
+	}
+	for _, command := range []string{"show task 99", "show tasks project missing", "show tasks tag missing", "show tasks all extra"} {
+		if _, err := s.Execute(command); err == nil {
+			t.Errorf("accepted %q", command)
+		}
+	}
+
+	execute(t, s, "configure terminal", "task 2", "status pending", "end")
+	if result, err := s.Execute("show tasks pending"); err != nil || !strings.Contains(result.Output, "Pay invoice") {
+		t.Fatal("reopened task was not shown as pending")
+	}
+	execute(t, s, "configure terminal", "task 2", "status completed", "end")
+	execute(t, s, "write memory")
+	saved := r.Startup()
+	execute(t, s, "configure terminal", "task 1", "status completed", "end")
+	store.saveErr = errors.New("write failed")
+	if _, err := s.Execute("write memory"); err == nil || !r.Dirty() || !reflect.DeepEqual(r.Startup(), saved) {
+		t.Fatal("failed task save changed startup or dirty state")
+	}
+	store.saveErr = nil
+	if result, err := s.Execute("reload"); err != nil || !result.ConfirmReload {
+		t.Fatalf("reload did not request confirmation: %#v, %v", result, err)
+	}
+	if _, err := s.ConfirmReload(); err != nil || r.Dirty() || !reflect.DeepEqual(r.Running(), saved) {
+		t.Fatal("reload did not restore saved task state")
+	}
+	execute(t, s, "configure terminal")
+	for _, command := range []string{"no project homelab", "no tag networking"} {
+		if _, err := s.Execute(command); err == nil || !strings.Contains(err.Error(), "referenced by task 1") {
+			t.Errorf("%s: %v", command, err)
+		}
+	}
+	execute(t, s, "rename project homelab lab")
+	if r.Running().Tasks[0].Project != "lab" {
+		t.Fatal("renaming a project did not update its task references")
+	}
+	execute(t, s, "task 1", "no project", "no tag networking", "no due", "no notes", "no priority", `title "Replace router"`, "status completed")
+	task = r.Running().Tasks[0]
+	if task.Title != "Replace router" || task.Project != "" || len(task.Tags) != 0 || task.Due != "" || task.Notes != "" || task.Priority != model.PriorityNormal || task.Status != model.TaskCompleted {
+		t.Fatalf("task changes: %#v", task)
+	}
+	execute(t, s, "exit", "no project lab", "no tag networking")
+	before = r.Running()
+	result, err = s.Execute("no task 2")
+	if err != nil || result.ConfirmDeleteTask != 2 || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatalf("delete should request confirmation without changes: %#v, %v", result, err)
+	}
+	if _, err := s.ConfirmDeleteTask(2); err != nil {
+		t.Fatal(err)
+	}
+	execute(t, s, "end", "write memory")
+	restarted := New(nruntime.New(store.cfg), "v2")
+	execute(t, restarted, "configure terminal")
+	result, err = restarted.Execute("task new third")
+	if err != nil || result.Output != "Created task 3.\n" {
+		t.Fatalf("saved ID was reused: %#v, %v", result, err)
+	}
+}
+
+func TestTaskConfigurationRoundTripAndValidation(t *testing.T) {
+	cfg := model.Config{
+		Version: "v1", Hostname: "NATT", NextTaskID: 8,
+		Projects: []model.Project{{Name: "home", Status: model.ProjectActive}},
+		Tags:     []model.Tag{{Name: "network"}},
+		Tasks: []model.Task{{
+			ID: 7, Title: `Migrate "nät"`, Project: "home", Tags: []string{"network"},
+			Status: model.TaskInProgress, Priority: model.PriorityHigh, Due: "2028-02-29", Notes: "First\nsecond",
+		}},
+	}
+	text := Format(cfg)
+	got, err := ParseConfig(strings.NewReader(text))
+	if err != nil || !reflect.DeepEqual(got, cfg) || Format(got) != text {
+		t.Fatalf("round trip: %#v, %v\n%s", got, err, text)
+	}
+	got.Tasks[0].Tags[0] = "changed"
+	if cfg.Tasks[0].Tags[0] != "network" {
+		t.Fatal("task tag slices were shared")
+	}
+	for _, input := range []string{
+		"version v1\nnext-task-id 1\n!\ntask 1 title\n!\nend\n",
+		"version v1\n!\ntask 1 title\n!\nend\n",
+		"version v1\nnext-task-id 3\n!\ntask 1 one\n!\ntask 1 two\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\ntask 1 title\n due 2027-02-29\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\ntask 1 title\n project missing\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\ntask 1 title\n tag missing\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\ntask 0 title\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\ntask 1 title\n status invalid\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\nproject default\n!\ntask 1 title\n!\nend\n",
+	} {
+		if _, err := ParseConfig(strings.NewReader(input)); err == nil {
+			t.Errorf("accepted invalid task configuration: %q", input)
+		}
+	}
+}
+
+func TestTaskTagsInlineAndLegacyConfiguration(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "v1")
+	execute(t, s, "configure terminal",
+		"tag homelab", "exit", "tag maintenance", "exit", "tag security", "exit",
+		`tag "home lab"`, "exit", "task new Upgrade Vaultwarden")
+
+	before := r.Running()
+	for _, line := range []string{
+		"tag homelab missing security",
+		`tag homelab "" security`,
+	} {
+		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(r.Running(), before) {
+			t.Errorf("%q did not fail atomically: %v", line, err)
+		}
+	}
+	execute(t, s, `tag HOMELAB maintenance "home lab" homelab`, "tag security")
+	wantTags := []string{"home lab", "homelab", "maintenance", "security"}
+	if got := r.Running().Tasks[0].Tags; !reflect.DeepEqual(got, wantTags) {
+		t.Fatalf("task tags = %v, want %v", got, wantTags)
+	}
+	if got := s.Complete(`tag "home lab" main`); !reflect.DeepEqual(got, []string{"maintenance"}) {
+		t.Fatalf("inline tag completion = %v", got)
+	}
+	execute(t, s, "end")
+	cfg := r.Running()
+	cfg.Version = "v1"
+	text := Format(cfg)
+	line := " tag \"home lab\" homelab maintenance security\n"
+	if !strings.Contains(text, line) || strings.Contains(text, "\n tag homelab\n") {
+		t.Fatalf("tags were not serialized on one line:\n%s", text)
+	}
+	got, err := ParseConfig(strings.NewReader(text))
+	if err != nil || !reflect.DeepEqual(got, cfg) {
+		t.Fatalf("inline round trip: %#v, %v", got, err)
+	}
+	legacy := strings.Replace(text, line, " tag \"home lab\"\n tag homelab\n tag maintenance\n tag security\n", 1)
+	got, err = ParseConfig(strings.NewReader(legacy))
+	if err != nil || !reflect.DeepEqual(got, cfg) || Format(got) != text {
+		t.Fatalf("legacy tag lines did not load and normalize: %#v, %v", got, err)
+	}
+}
+
+func TestLegacyDefaultProjectCanBeRenamedSafely(t *testing.T) {
+	legacy := "version v1\nhostname NATT\n!\nproject default\n description \"Existing project\"\n status active\n!\nend\n"
+	cfg, err := ParseConfig(strings.NewReader(legacy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := nruntime.New(cfg)
+	s := New(r, "v1")
+	execute(t, s, "configure terminal")
+	before := r.Running()
+	if _, err := s.Execute("task new example"); err == nil || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatal("task creation did not guard the conflicting legacy project")
+	}
+	execute(t, s, "rename project default old-default")
+	if len(r.Running().Projects) != 1 || r.Running().Projects[0].Description != "Existing project" {
+		t.Fatal("renaming lost project data")
+	}
+	if _, err := s.Execute("project DEFAULT"); err == nil {
+		t.Fatal("reserved default project was created")
+	}
+	result, err := s.Execute("task new example")
+	if err != nil || result.Output != "Created task 1.\n" {
+		t.Fatalf("create after migration: %#v, %v", result, err)
+	}
+}
+
+func TestShowTasksTable(t *testing.T) {
+	s := New(nruntime.New(model.Default()), "v1")
+	execute(t, s, "configure terminal", "task new example", "end")
+	result, err := s.Execute("show tasks")
+	want := "ID  STATUS      PRIORITY PROJECT   DUE        TITLE\n" +
+		"--- ----------- -------- --------- ---------- --------------------------\n" +
+		"1   pending     normal   default   -          example\n" +
+		"\nTotal: 1 tasks\n"
+	if err != nil || result.Output != want {
+		t.Fatalf("task table: %v\n%q\nwant:\n%q", err, result.Output, want)
+	}
+	result, err = s.Execute("show tasks project DEFAULT")
+	if err != nil || result.Output != want {
+		t.Fatalf("default project filter: %v\n%q\nwant:\n%q", err, result.Output, want)
+	}
+}

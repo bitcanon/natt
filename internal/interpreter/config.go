@@ -1,0 +1,213 @@
+package interpreter
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/bitcanon/natt/internal/model"
+	nruntime "github.com/bitcanon/natt/internal/runtime"
+)
+
+// ParseConfig validates and executes a configuration in an isolated runtime.
+func ParseConfig(input io.Reader) (model.Config, error) {
+	data, err := io.ReadAll(input)
+	if err != nil {
+		return model.Config{}, fmt.Errorf("read configuration: %w", err)
+	}
+	text := string(data)
+	offset := 0
+	first, rest, hasFirstLine := strings.Cut(text, "\n")
+	if hasFirstLine && strings.TrimSuffix(first, "\r") == "Building configuration..." {
+		header, body, hasHeaderLine := strings.Cut(rest, "\n")
+		header = strings.TrimSuffix(header, "\r")
+		if !hasHeaderLine || !strings.HasPrefix(header, "Current configuration : ") || !strings.HasSuffix(header, " bytes") {
+			return model.Config{}, fmt.Errorf("invalid configuration display header")
+		}
+		count := strings.TrimSuffix(strings.TrimPrefix(header, "Current configuration : "), " bytes")
+		size, err := strconv.Atoi(count)
+		if err != nil || size != len(body) {
+			return model.Config{}, fmt.Errorf("configuration byte count does not match its body")
+		}
+		text, offset = body, 2
+	}
+
+	r := nruntime.New(model.Default())
+	s := New(r, "")
+	s.mode = configMode
+	s.loading = true
+	scanner := bufio.NewScanner(strings.NewReader(text))
+	scanner.Buffer(make([]byte, 4096), 4*1024*1024)
+	line, seenVersion, seenNextID, ended := offset, false, false, false
+	var projects, tags []string
+	for scanner.Scan() {
+		line++
+		text := scanner.Text()
+		if strings.TrimSpace(text) == "!" && (s.mode == projectMode || s.mode == tagMode || s.mode == taskMode) {
+			if _, err := s.Execute("exit"); err != nil {
+				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
+			}
+			continue
+		}
+		words, err := tokenize(text)
+		if err != nil {
+			return model.Config{}, fmt.Errorf("line %d: %w", line, err)
+		}
+		if len(words) == 0 {
+			continue
+		}
+		if ended {
+			return model.Config{}, fmt.Errorf("line %d: unexpected command after end", line)
+		}
+		if !seenVersion {
+			if len(words) != 2 || !strings.EqualFold(words[0], "version") || strings.TrimSpace(words[1]) == "" {
+				return model.Config{}, fmt.Errorf("line %d: expected version <version>", line)
+			}
+			if err := r.Update(func(cfg *model.Config) error {
+				cfg.Version = words[1]
+				return nil
+			}); err != nil {
+				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
+			}
+			seenVersion = true
+			continue
+		}
+		if s.mode == configMode && strings.EqualFold(words[0], "next-task-id") {
+			if seenNextID || len(words) != 2 {
+				return model.Config{}, fmt.Errorf("line %d: expected one next-task-id <number>", line)
+			}
+			next, err := strconv.Atoi(words[1])
+			if err != nil || next < 1 || strings.Trim(words[1], "0123456789") != "" {
+				return model.Config{}, fmt.Errorf("line %d: invalid next task ID %q", line, words[1])
+			}
+			if err := r.Update(func(cfg *model.Config) error { cfg.NextTaskID = next; return nil }); err != nil {
+				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
+			}
+			seenNextID = true
+			continue
+		}
+		if s.mode == configMode && strings.EqualFold(words[0], "task") {
+			if len(words) != 3 || strings.TrimSpace(words[2]) == "" {
+				return model.Config{}, fmt.Errorf("line %d: expected task <id> <title>", line)
+			}
+			id, err := parseTaskID(words[1])
+			if err != nil {
+				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
+			}
+			if err := r.Update(func(cfg *model.Config) error {
+				if findTask(cfg, id) != nil {
+					return fmt.Errorf("duplicate task %d", id)
+				}
+				cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: words[2], Status: model.TaskPending, Priority: model.PriorityNormal})
+				return nil
+			}); err != nil {
+				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
+			}
+			s.taskID, s.mode = id, taskMode
+			continue
+		}
+		command, err := resolve(words[0], s.keywords())
+		if err != nil {
+			return model.Config{}, fmt.Errorf("line %d: %w", line, err)
+		}
+		if command == "exit" || command == "help" || command == "no" || command == "rename" || command == "task" {
+			return model.Config{}, fmt.Errorf("line %d: command %q is not valid in a configuration file", line, words[0])
+		}
+		if s.mode == configMode && len(words) == 2 && (command == "project" || command == "tag") {
+			seen := &projects
+			if command == "tag" {
+				seen = &tags
+			}
+			for _, name := range *seen {
+				if strings.EqualFold(name, words[1]) {
+					return model.Config{}, fmt.Errorf("line %d: duplicate %s %q", line, command, words[1])
+				}
+			}
+			*seen = append(*seen, words[1])
+		}
+		if _, err := s.Execute(text); err != nil {
+			return model.Config{}, fmt.Errorf("line %d: %w", line, err)
+		}
+		if command == "end" {
+			ended = true
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return model.Config{}, fmt.Errorf("read configuration at line %d: %w", line+1, err)
+	}
+	if !seenVersion || !ended {
+		return model.Config{}, fmt.Errorf("line %d: configuration requires version and end", line)
+	}
+	cfg := r.Running()
+	if len(cfg.Tasks) > 0 && hasDefaultProject(cfg) {
+		return model.Config{}, fmt.Errorf("rename the existing project %q before loading tasks", "default")
+	}
+	for _, task := range cfg.Tasks {
+		if !seenNextID || cfg.NextTaskID <= task.ID {
+			return model.Config{}, fmt.Errorf("next task ID must be greater than every task ID")
+		}
+	}
+	return cfg, nil
+}
+
+func configWord(value string) string {
+	if value == "" || strings.IndexFunc(value, unicode.IsSpace) >= 0 || strings.ContainsAny(value, "'\"\\") {
+		return strconv.Quote(value)
+	}
+	return value
+}
+
+// Format serializes a configuration into the startup-config format.
+func Format(cfg model.Config) string {
+	cfg = cfg.Clone()
+	cfg.Normalize()
+	var out strings.Builder
+	fmt.Fprintf(&out, "!\nversion %s\nhostname %s\n", configWord(cfg.Version), configWord(cfg.Hostname))
+	if cfg.NextTaskID != 0 {
+		fmt.Fprintf(&out, "next-task-id %d\n", cfg.NextTaskID)
+	}
+	out.WriteString("!\n")
+	for _, p := range cfg.Projects {
+		fmt.Fprintf(&out, "project %s\n", configWord(p.Name))
+		if p.Description != "" {
+			fmt.Fprintf(&out, " description %s\n", strconv.Quote(p.Description))
+		}
+		fmt.Fprintf(&out, " status %s\n", p.Status)
+		if p.Color != "" {
+			fmt.Fprintf(&out, " color %s\n", configWord(p.Color))
+		}
+		out.WriteString("!\n")
+	}
+	for _, tag := range cfg.Tags {
+		fmt.Fprintf(&out, "tag %s\n", configWord(tag.Name))
+		if tag.Description != "" {
+			fmt.Fprintf(&out, " description %s\n", strconv.Quote(tag.Description))
+		}
+		out.WriteString("!\n")
+	}
+	for _, task := range cfg.Tasks {
+		fmt.Fprintf(&out, "task %d %s\n status %s\n priority %s\n", task.ID, strconv.Quote(task.Title), task.Status, task.Priority)
+		if task.Project != "" {
+			fmt.Fprintf(&out, " project %s\n", configWord(task.Project))
+		}
+		if len(task.Tags) > 0 {
+			out.WriteString(" tag")
+			for _, tag := range task.Tags {
+				fmt.Fprintf(&out, " %s", configWord(tag))
+			}
+			out.WriteByte('\n')
+		}
+		if task.Due != "" {
+			fmt.Fprintf(&out, " due %s\n", configWord(task.Due))
+		}
+		if task.Notes != "" {
+			fmt.Fprintf(&out, " notes %s\n", strconv.Quote(task.Notes))
+		}
+		out.WriteString("!\n")
+	}
+	out.WriteString("end\n")
+	return out.String()
+}

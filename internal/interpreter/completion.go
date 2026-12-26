@@ -1,0 +1,303 @@
+package interpreter
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/bitcanon/natt/internal/model"
+	nruntime "github.com/bitcanon/natt/internal/runtime"
+)
+
+// Completion is a command keyword or resource name and its contextual help.
+type Completion struct {
+	Value       string
+	Description string
+}
+
+// Complete returns command keywords and known resource names for the input.
+func (s *Session) Complete(line string) []string {
+	var matches []string
+	for _, choice := range s.CompletionHelp(line) {
+		matches = append(matches, choice.Value)
+	}
+	return matches
+}
+
+// CompletionUsage returns the usage hint for a contextual help request.
+func (s *Session) CompletionUsage(line string) string {
+	if !strings.HasSuffix(line, " ") && !strings.HasSuffix(line, "\t") {
+		return ""
+	}
+	words := strings.Fields(line)
+	if len(words) == 1 {
+		command, err := resolve(words[0], s.keywords())
+		if err != nil {
+			return ""
+		}
+		if s.mode == configMode && (command == "project" || command == "tag") {
+			return fmt.Sprintf(usageName, command)
+		}
+		if s.mode == configMode && command == "task" {
+			return usageTask
+		}
+		if s.mode == workProjectMode && command == "task" {
+			return usageWorkTask
+		}
+		if (s.mode == taskMode || s.mode == workTaskMode) && command == "tag" {
+			return usageTaskTags
+		}
+		if (s.mode == taskMode || s.mode == workTaskMode) && command == "project" {
+			return fmt.Sprintf(usageName, command)
+		}
+		if (s.mode == taskMode || s.mode == workTaskMode) && command == "due" {
+			return usageDue
+		}
+	}
+	if len(words) == 2 && s.mode == execMode {
+		if command, err := resolve(words[0], s.keywords()); err == nil && command == "work" {
+			if _, err := resolve(words[1], []string{"project"}); err == nil {
+				return usageWorkProject
+			}
+		}
+	}
+	if len(words) == 2 && s.mode == configMode {
+		command, err := resolve(words[0], s.keywords())
+		if err == nil && command == "task" && words[1] != "" && strings.HasPrefix("new", strings.ToLower(words[1])) {
+			return usageTaskNew
+		}
+	}
+	return ""
+}
+
+// ArgumentHelp describes a free-form argument without offering it as a completion.
+func (s *Session) ArgumentHelp(line string) []Completion {
+	if !strings.HasSuffix(line, " ") && !strings.HasSuffix(line, "\t") {
+		return nil
+	}
+	words := strings.Fields(line)
+	if len(words) != 1 {
+		return nil
+	}
+	if command, err := resolve(words[0], s.keywords()); err == nil {
+		if (command == "project" || command == "tag" || command == "task") && s.mode == configMode ||
+			command == "task" && s.mode == workProjectMode ||
+			command == "description" && (s.mode == projectMode || s.mode == tagMode || s.mode == workProjectMode) ||
+			(command == "project" || command == "tag" || command == "title" || command == "notes" || command == "due") && (s.mode == taskMode || s.mode == workTaskMode) {
+			description := keywordDescriptions[command]
+			if command == "task" && s.mode == workProjectMode {
+				description = workTaskDescription
+			}
+			if (s.mode == taskMode || s.mode == workTaskMode) && taskFieldDescriptions[command] != "" {
+				description = taskFieldDescriptions[command]
+			}
+			return []Completion{{command, description}}
+		}
+	}
+	return nil
+}
+
+// CanExecute checks a command without modifying the session or its store.
+func (s *Session) CanExecute(line string) bool {
+	if strings.TrimSpace(line) == "" {
+		return false
+	}
+	preview := *s
+	preview.runtime = nruntime.New(s.runtime.Running())
+	preview.store = completionStore{startup: s.runtime.Startup()}
+	_, err := preview.Execute(line)
+	return err == nil
+}
+
+type completionStore struct {
+	startup model.Config
+}
+
+func (s completionStore) Load() (model.Config, error) { return s.startup.Clone(), nil }
+func (completionStore) Save(model.Config) error       { return nil }
+
+// CompletionHelp returns matching choices and their contextual descriptions.
+func (s *Session) CompletionHelp(line string) []Completion {
+	words := strings.Fields(line)
+	if len(words) == 0 || strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
+		words = append(words, "")
+	}
+	var choices []Completion
+	if len(words) == 1 {
+		for _, keyword := range s.keywords() {
+			description := keywordDescriptions[keyword]
+			if s.mode == workProjectMode && keyword == "task" {
+				description = workTaskDescription
+			}
+			if (s.mode == taskMode || s.mode == workTaskMode) && taskFieldDescriptions[keyword] != "" {
+				description = taskFieldDescriptions[keyword]
+			}
+			choices = append(choices, Completion{keyword, description})
+		}
+	} else {
+		command, _ := resolve(words[0], s.keywords())
+		switch {
+		case len(words) == 2 && command == "show":
+			if s.mode == workProjectMode {
+				choices = []Completion{workShowTaskChoice}
+			} else {
+				choices = showChoices
+			}
+		case len(words) == 2 && command == "work":
+			choices = []Completion{workProjectChoice}
+		case len(words) == 2 && command == "configure":
+			choices = configureChoices
+		case len(words) == 2 && command == "write":
+			choices = writeChoices
+		case len(words) == 2 && command == "status":
+			if s.mode == taskMode || s.mode == workTaskMode {
+				choices = taskStatusChoices
+			} else {
+				choices = projectStatusChoices
+			}
+		case len(words) == 2 && command == "priority" && (s.mode == taskMode || s.mode == workTaskMode):
+			choices = taskPriorityChoices
+		case len(words) == 2 && command == "project" && (s.mode == taskMode || s.mode == workTaskMode):
+			choices = append([]Completion{{"default", taskDefaultProjectDescription}}, s.resourceChoices("project", taskProjectDescription)...)
+		case command == "tag" && (s.mode == taskMode || s.mode == workTaskMode):
+			choices = s.resourceChoices("tag", taskTagDescription)
+		case len(words) == 2 && command == "task" && s.mode == configMode:
+			choices = append([]Completion{taskNewChoice}, s.taskChoices(taskEditDescription)...)
+		case len(words) == 2 && command == "task" && s.mode == workProjectMode:
+			choices = s.taskChoices(taskEditDescription)
+		case len(words) == 2 && command == "rename" && s.mode == configMode:
+			choices = []Completion{renameProjectChoice}
+		case len(words) == 2 && command == "no":
+			switch s.mode {
+			case configMode:
+				choices = removeResourceChoices
+			case projectMode, workProjectMode:
+				choices = removeProjectFieldChoices
+			case tagMode:
+				choices = removeTagFieldChoices
+			case taskMode, workTaskMode:
+				choices = taskRemoveChoices
+			}
+		case len(words) == 2 && s.mode == configMode && (command == "project" || command == "tag"):
+			choices = s.resourceChoices(command, editResourceDescriptions[command])
+		case len(words) == 3 && command == "no" && s.mode == configMode:
+			kind, _ := resolve(words[1], []string{"project", "tag", "task"})
+			if kind == "task" {
+				choices = s.taskChoices(taskDeleteDescription)
+			} else {
+				choices = s.resourceChoices(kind, deleteResourceDescriptions[kind])
+			}
+		case len(words) == 3 && command == "no" && (s.mode == taskMode || s.mode == workTaskMode):
+			kind, _ := resolve(words[1], []string{"project", "tag", "priority", "due", "notes"})
+			if kind == "tag" {
+				cfg := s.runtime.Running()
+				if task := findTask(&cfg, s.taskID); task != nil {
+					for _, tag := range task.Tags {
+						choices = append(choices, Completion{tag, taskRemoveTagDescription})
+					}
+				}
+			}
+		case len(words) == 3 && command == "rename" && s.mode == configMode:
+			if kind, err := resolve(words[1], []string{"project"}); err == nil && kind == "project" {
+				choices = s.resourceChoices("project", renameProjectDescription)
+			}
+		case len(words) == 3 && command == "work":
+			if _, err := resolve(words[1], []string{"project"}); err == nil {
+				if !hasDefaultProject(s.runtime.Running()) {
+					choices = append(choices, Completion{"default", workDefaultDescription})
+				}
+				for _, choice := range s.resourceChoices("project", workProjectDescription) {
+					if !strings.EqualFold(choice.Value, "default") {
+						choices = append(choices, choice)
+					}
+				}
+			}
+		case len(words) == 3 && command == "show" && s.mode == workProjectMode:
+			if _, err := resolve(words[1], []string{"task"}); err == nil {
+				choices = append([]Completion{workShowBriefChoice}, s.taskChoices(taskShowDescription)...)
+			}
+		case len(words) == 3 && command == "show":
+			sub, _ := resolve(words[1], []string{"project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
+			switch sub {
+			case "project", "tag":
+				choices = append(choices, Completion{"brief", showBriefDescriptions[sub]})
+				for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
+					if !strings.EqualFold(choice.Value, "brief") {
+						choices = append(choices, choice)
+					}
+				}
+			case "task":
+				choices = s.taskChoices(taskShowDescription)
+			case "tasks":
+				choices = taskFilterChoices
+			}
+		case len(words) == 4 && command == "show" && s.mode == workProjectMode:
+			if _, err := resolve(words[1], []string{"task"}); err == nil {
+				if _, err := resolve(words[2], []string{"brief"}); err == nil {
+					choices = taskFilterChoices[:4]
+				}
+			}
+		case len(words) == 4 && command == "show":
+			sub, _ := resolve(words[1], []string{"project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
+			if sub == "tasks" {
+				filter, _ := resolve(words[2], []string{"all", "pending", "in-progress", "completed", "project", "tag"})
+				switch filter {
+				case "project":
+					choices = append([]Completion{{"default", taskFilterProjectDescription}}, s.resourceChoices("project", taskFilterProjectDescription)...)
+				case "tag":
+					choices = s.resourceChoices("tag", taskFilterTagDescription)
+				}
+			} else if sub == "project" && s.isProjectBrief(words[2]) {
+				choices = showProjectStatusChoices
+			}
+		}
+	}
+	var matches []Completion
+	prefix := strings.ToLower(words[len(words)-1])
+	for _, choice := range choices {
+		if strings.HasPrefix(strings.ToLower(choice.Value), prefix) {
+			matches = append(matches, choice)
+		}
+	}
+	sort.Slice(matches, func(i, j int) bool { return matches[i].Value < matches[j].Value })
+	return matches
+}
+
+func (s *Session) isProjectBrief(word string) bool {
+	if !strings.EqualFold(word, "brief") {
+		for _, project := range s.runtime.Running().Projects {
+			if strings.EqualFold(project.Name, word) {
+				return false
+			}
+		}
+	}
+	_, err := resolve(word, []string{"brief"})
+	return err == nil
+}
+
+func (s *Session) taskChoices(description string) []Completion {
+	var choices []Completion
+	for _, task := range s.runtime.Running().Tasks {
+		if s.mode == workProjectMode && !strings.EqualFold(taskProject(task), s.name) {
+			continue
+		}
+		choices = append(choices, Completion{strconv.Itoa(task.ID), description})
+	}
+	return choices
+}
+
+func (s *Session) resourceChoices(kind, description string) []Completion {
+	var choices []Completion
+	cfg := s.runtime.Running()
+	if kind == "project" {
+		for _, project := range cfg.Projects {
+			choices = append(choices, Completion{project.Name, description})
+		}
+	} else if kind == "tag" {
+		for _, tag := range cfg.Tags {
+			choices = append(choices, Completion{tag.Name, description})
+		}
+	}
+	return choices
+}

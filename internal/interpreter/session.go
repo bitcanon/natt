@@ -1,0 +1,253 @@
+package interpreter
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/bitcanon/natt/internal/model"
+	nruntime "github.com/bitcanon/natt/internal/runtime"
+)
+
+type mode int
+
+const (
+	execMode mode = iota
+	configMode
+	projectMode
+	tagMode
+	taskMode
+	workProjectMode
+	workTaskMode
+)
+
+// Store provides startup-config persistence.
+type Store interface {
+	Load() (model.Config, error)
+	Save(model.Config) error
+}
+
+// Session executes commands against an in-memory runtime.
+type Session struct {
+	runtime *nruntime.Runtime
+	mode    mode
+	name    string
+	taskID  int
+	version string
+	store   Store
+	loading bool
+}
+
+// New creates a command session.
+func New(r *nruntime.Runtime, version string) *Session {
+	return &Session{runtime: r, version: version}
+}
+
+// SetStore supplies startup-config persistence for this session.
+func (s *Session) SetStore(store Store) { s.store = store }
+
+// Prompt returns the current mode and unsaved-state indicator.
+func (s *Session) Prompt() string {
+	label := ""
+	switch s.mode {
+	case configMode:
+		label = "(config)"
+	case projectMode:
+		label = "(config-project)"
+	case tagMode:
+		label = "(config-tag)"
+	case taskMode:
+		label = "(config-task)"
+	case workProjectMode:
+		label = fmt.Sprintf("(project-%s)", s.name)
+	case workTaskMode:
+		label = fmt.Sprintf("(project-%s-task-%d)", s.name, s.taskID)
+	}
+	dirty := ""
+	if s.runtime.Dirty() {
+		dirty = "*"
+	}
+	return s.runtime.Running().Hostname + label + dirty + "# "
+}
+
+// Result contains a command's output and any interaction request.
+type Result struct {
+	Output            string
+	Exit              bool
+	ConfirmReload     bool
+	ConfirmDeleteTask int
+}
+
+// Execute parses and executes one command.
+func (s *Session) Execute(line string) (Result, error) {
+	words, err := tokenize(line)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(words) == 0 {
+		return Result{}, nil
+	}
+	words[0], err = resolve(words[0], s.keywords())
+	if err != nil {
+		return Result{}, err
+	}
+	switch words[0] {
+	case "show":
+		if s.mode == workProjectMode {
+			return s.showWorkProject(words[1:])
+		}
+		return s.show(words[1:])
+	case "work":
+		return Result{}, s.workProject(words[1:])
+	case "configure":
+		if len(words) != 2 {
+			return Result{}, fmt.Errorf(usageConfigure)
+		}
+		if _, err := resolve(words[1], []string{"terminal"}); err != nil {
+			return Result{}, err
+		}
+		s.mode = configMode
+		return Result{}, nil
+	case "exit", "quit":
+		if len(words) != 1 {
+			return Result{}, fmt.Errorf(usageExit)
+		}
+		switch s.mode {
+		case execMode:
+			return Result{Exit: true}, nil
+		case configMode, workProjectMode:
+			s.mode = execMode
+		case workTaskMode:
+			s.mode = workProjectMode
+		default:
+			s.mode = configMode
+		}
+		return Result{}, nil
+	case "end":
+		if len(words) != 1 {
+			return Result{}, fmt.Errorf(usageEnd)
+		}
+		s.mode = execMode
+		return Result{}, nil
+	case "version":
+		if len(words) != 1 {
+			return Result{}, fmt.Errorf(usageVersion)
+		}
+		return Result{Output: "natt " + s.version + "\n"}, nil
+	case "help":
+		if len(words) != 1 {
+			return Result{}, fmt.Errorf(usageHelp)
+		}
+		return Result{Output: s.Help()}, nil
+	case "write":
+		if len(words) != 2 {
+			return Result{}, fmt.Errorf(usageWrite)
+		}
+		if _, err := resolve(words[1], []string{"memory"}); err != nil {
+			return Result{}, err
+		}
+		if s.store == nil {
+			return Result{}, fmt.Errorf("startup-config storage is unavailable")
+		}
+		cfg := s.runtime.Running()
+		cfg.Version = s.version
+		if err := s.store.Save(cfg); err != nil {
+			return Result{}, err
+		}
+		s.runtime.Saved(cfg)
+		return Result{Output: "Configuration saved.\n"}, nil
+	case "reload":
+		if len(words) != 1 {
+			return Result{}, fmt.Errorf(usageReload)
+		}
+		if s.runtime.Dirty() {
+			return Result{ConfirmReload: true}, nil
+		}
+		return s.ConfirmReload()
+	case "task":
+		if s.mode == configMode || s.mode == workProjectMode {
+			return s.taskCommand(words[1:])
+		}
+	case "no":
+		if s.mode == configMode && len(words) >= 2 {
+			kind, err := resolve(words[1], []string{"project", "tag", "task"})
+			if err != nil {
+				return Result{}, err
+			}
+			if kind == "task" {
+				return s.requestDeleteTask(words[2:])
+			}
+		}
+	case "rename":
+		return Result{}, s.renameProject(words[1:])
+	}
+	return Result{}, s.configure(words)
+}
+
+// ApplyConfiguration replaces running-config without saving it.
+func (s *Session) ApplyConfiguration(cfg model.Config) error {
+	if s.mode != execMode {
+		return fmt.Errorf("configuration can only be loaded in privileged mode")
+	}
+	cfg = cfg.Clone()
+	cfg.Version = s.runtime.Startup().Version
+	cfg.NextTaskID = max(cfg.NextTaskID, s.runtime.Startup().NextTaskID)
+	return s.runtime.Update(func(current *model.Config) error {
+		*current = cfg
+		return nil
+	})
+}
+
+// ConfirmReload reloads startup-config after the caller has confirmed.
+func (s *Session) ConfirmReload() (Result, error) {
+	if s.store == nil {
+		return Result{}, fmt.Errorf("startup-config storage is unavailable")
+	}
+	cfg, err := s.store.Load()
+	if err != nil {
+		return Result{}, err
+	}
+	s.runtime.Reload(cfg)
+	return Result{Output: "Configuration reloaded.\n"}, nil
+}
+
+func resolve(word string, choices []string) (string, error) {
+	match := ""
+	word = strings.ToLower(word)
+	for _, choice := range choices {
+		if choice == word {
+			return choice, nil
+		}
+		if word != "" && strings.HasPrefix(choice, word) {
+			if match != "" {
+				return "", fmt.Errorf("ambiguous command %q", word)
+			}
+			match = choice
+		}
+	}
+	if match == "" {
+		return "", fmt.Errorf("unknown command %q", word)
+	}
+	return match, nil
+}
+
+func (s *Session) keywords() []string {
+	common := []string{"exit", "end", "help"}
+	switch s.mode {
+	case execMode:
+		return append(common, "show", "configure", "work", "write", "reload", "version", "quit")
+	case configMode:
+		return append(common, "project", "tag", "task", "rename", "hostname", "no")
+	case projectMode:
+		return append(common, "description", "status", "color", "no")
+	case tagMode:
+		return append(common, "description", "no")
+	case taskMode, workTaskMode:
+		return append(common, "title", "project", "tag", "status", "priority", "due", "notes", "no")
+	case workProjectMode:
+		if strings.EqualFold(s.name, "default") {
+			return append(common, "show", "task")
+		}
+		return append(common, "show", "task", "description", "status", "color", "no")
+	}
+	return common
+}

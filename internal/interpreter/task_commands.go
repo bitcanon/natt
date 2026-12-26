@@ -1,0 +1,261 @@
+package interpreter
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bitcanon/natt/internal/model"
+)
+
+func parseTaskID(value string) (int, error) {
+	if value == "" || strings.Trim(value, "0123456789") != "" {
+		return 0, fmt.Errorf("invalid task ID %q", value)
+	}
+	id, err := strconv.Atoi(value)
+	if err != nil || id < 1 || id >= math.MaxInt {
+		return 0, fmt.Errorf("invalid task ID %q", value)
+	}
+	return id, nil
+}
+
+func findTask(cfg *model.Config, id int) *model.Task {
+	for i := range cfg.Tasks {
+		if cfg.Tasks[i].ID == id {
+			return &cfg.Tasks[i]
+		}
+	}
+	return nil
+}
+
+func hasDefaultProject(cfg model.Config) bool {
+	for _, project := range cfg.Projects {
+		if strings.EqualFold(project.Name, "default") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Session) taskCommand(words []string) (Result, error) {
+	if len(words) == 0 {
+		if s.mode == workProjectMode {
+			return Result{}, fmt.Errorf(usageWorkTask)
+		}
+		return Result{}, fmt.Errorf(usageTask)
+	}
+	if words[0] != "" && strings.HasPrefix("new", strings.ToLower(words[0])) {
+		if s.mode == workProjectMode {
+			return Result{}, fmt.Errorf("tasks can only be created in configuration mode")
+		}
+		if len(words) < 2 || strings.TrimSpace(strings.Join(words[1:], " ")) == "" {
+			return Result{}, fmt.Errorf(usageTaskNew)
+		}
+		title := strings.Join(words[1:], " ")
+		id := 0
+		err := s.runtime.Update(func(cfg *model.Config) error {
+			if hasDefaultProject(*cfg) {
+				return fmt.Errorf("rename the existing project %q before creating tasks", "default")
+			}
+			id = cfg.NextTaskID
+			if id == 0 {
+				id = 1
+			}
+			if id < 1 || id >= math.MaxInt {
+				return fmt.Errorf("no task IDs remain")
+			}
+			if findTask(cfg, id) != nil {
+				return fmt.Errorf("next task ID %d is already in use", id)
+			}
+			cfg.NextTaskID = id + 1
+			cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: title, Status: model.TaskPending, Priority: model.PriorityNormal})
+			return nil
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		s.taskID, s.mode = id, taskMode
+		return Result{Output: fmt.Sprintf("Created task %d.\n", id)}, nil
+	}
+	if len(words) != 1 {
+		if s.mode == workProjectMode {
+			return Result{}, fmt.Errorf(usageWorkTask)
+		}
+		return Result{}, fmt.Errorf(usageTask)
+	}
+	id, err := parseTaskID(words[0])
+	if err != nil {
+		return Result{}, err
+	}
+	cfg := s.runtime.Running()
+	task := findTask(&cfg, id)
+	if task == nil || s.mode == workProjectMode && !strings.EqualFold(taskProject(*task), s.name) {
+		return Result{}, fmt.Errorf("task %d not found", id)
+	}
+	s.taskID = id
+	if s.mode == workProjectMode {
+		s.mode = workTaskMode
+	} else {
+		s.mode = taskMode
+	}
+	return Result{}, nil
+}
+
+func (s *Session) configureTask(words []string) error {
+	if len(words) < 2 || strings.TrimSpace(strings.Join(words[1:], " ")) == "" {
+		if words[0] == "tag" {
+			return fmt.Errorf(usageTaskTags)
+		}
+		return fmt.Errorf(usageValue, words[0])
+	}
+	if words[0] != "title" && words[0] != "notes" && words[0] != "tag" && len(words) != 2 {
+		return fmt.Errorf(usageValue, words[0])
+	}
+	value := strings.Join(words[1:], " ")
+	return s.runtime.Update(func(cfg *model.Config) error {
+		task := findTask(cfg, s.taskID)
+		if task == nil {
+			return fmt.Errorf("task %d not found", s.taskID)
+		}
+		switch words[0] {
+		case "title":
+			task.Title = value
+		case "notes":
+			task.Notes = value
+		case "status":
+			status, err := resolve(value, []string{"pending", "in-progress", "completed"})
+			if err != nil {
+				return fmt.Errorf("invalid task status %q; expected pending, in-progress, or completed", value)
+			}
+			task.Status = model.TaskStatus(status)
+		case "priority":
+			priority, err := resolve(value, []string{"low", "normal", "high"})
+			if err != nil {
+				return fmt.Errorf("invalid priority %q; expected low, normal, or high", value)
+			}
+			task.Priority = model.TaskPriority(priority)
+		case "due":
+			date, err := time.Parse("2006-01-02", value)
+			if err != nil || date.Format("2006-01-02") != value {
+				return fmt.Errorf("invalid due date %q; expected YYYY-MM-DD", value)
+			}
+			task.Due = value
+		case "project":
+			if strings.EqualFold(value, "default") {
+				task.Project = ""
+				return nil
+			}
+			for _, project := range cfg.Projects {
+				if strings.EqualFold(project.Name, value) {
+					task.Project = project.Name
+					return nil
+				}
+			}
+			return fmt.Errorf("project %q not found", value)
+		case "tag":
+			for _, name := range words[1:] {
+				if strings.TrimSpace(name) == "" {
+					return fmt.Errorf(usageTaskTags)
+				}
+				found := false
+				for _, tag := range cfg.Tags {
+					if strings.EqualFold(tag.Name, name) {
+						found = true
+						assigned := false
+						for _, existing := range task.Tags {
+							if strings.EqualFold(existing, tag.Name) {
+								assigned = true
+								break
+							}
+						}
+						if !assigned {
+							task.Tags = append(task.Tags, tag.Name)
+						}
+						break
+					}
+				}
+				if !found {
+					return fmt.Errorf("tag %q not found", name)
+				}
+			}
+		default:
+			return fmt.Errorf("unknown task field %q", words[0])
+		}
+		return nil
+	})
+}
+
+func (s *Session) removeTaskField(words []string) error {
+	if len(words) == 0 {
+		return fmt.Errorf(usageNoTaskField)
+	}
+	field, err := resolve(words[0], []string{"project", "tag", "priority", "due", "notes"})
+	if err != nil {
+		return err
+	}
+	if (field == "tag" && len(words) != 2) || (field != "tag" && len(words) != 1) {
+		return fmt.Errorf(usageNoTaskField)
+	}
+	return s.runtime.Update(func(cfg *model.Config) error {
+		task := findTask(cfg, s.taskID)
+		if task == nil {
+			return fmt.Errorf("task %d not found", s.taskID)
+		}
+		switch field {
+		case "project":
+			task.Project = ""
+		case "priority":
+			task.Priority = model.PriorityNormal
+		case "due":
+			task.Due = ""
+		case "notes":
+			task.Notes = ""
+		case "tag":
+			for i, tag := range task.Tags {
+				if strings.EqualFold(tag, words[1]) {
+					task.Tags = append(task.Tags[:i], task.Tags[i+1:]...)
+					return nil
+				}
+			}
+			return fmt.Errorf("task %d does not have tag %q", task.ID, words[1])
+		}
+		return nil
+	})
+}
+
+func (s *Session) requestDeleteTask(words []string) (Result, error) {
+	if len(words) != 1 {
+		return Result{}, fmt.Errorf(usageNoTask)
+	}
+	id, err := parseTaskID(words[0])
+	if err != nil {
+		return Result{}, err
+	}
+	cfg := s.runtime.Running()
+	if findTask(&cfg, id) == nil {
+		return Result{}, fmt.Errorf("task %d not found", id)
+	}
+	return Result{ConfirmDeleteTask: id}, nil
+}
+
+// ConfirmDeleteTask deletes a task after the caller has confirmed.
+func (s *Session) ConfirmDeleteTask(id int) (Result, error) {
+	if s.mode != configMode {
+		return Result{}, fmt.Errorf("tasks can only be deleted in configuration mode")
+	}
+	err := s.runtime.Update(func(cfg *model.Config) error {
+		for i, task := range cfg.Tasks {
+			if task.ID == id {
+				cfg.Tasks = append(cfg.Tasks[:i], cfg.Tasks[i+1:]...)
+				return nil
+			}
+		}
+		return fmt.Errorf("task %d not found", id)
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Output: fmt.Sprintf("Task %d deleted.\n", id)}, nil
+}

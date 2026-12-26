@@ -1,0 +1,524 @@
+package cmd
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"github.com/bitcanon/natt/internal/interpreter"
+	"github.com/bitcanon/natt/internal/model"
+	nruntime "github.com/bitcanon/natt/internal/runtime"
+)
+
+func TestProjectStatusContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("show project brief")
+	input.CursorEnd()
+	m := shellModel{session: session, input: input}
+
+	updated, print := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	expectedTab := tea.Println("NATT# show project brief\n  active  archived  completed")
+	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show project brief " {
+		t.Fatal("Tab did not retain the compact status list")
+	}
+
+	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	expectedTab = tea.Println("NATT# show project brief \n  active  archived  completed")
+	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show project brief " {
+		t.Fatal("Tab after a space did not retain the compact status list")
+	}
+
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expectedHelp := tea.Println("NATT# show project brief ?\n" +
+		"  active     show active projects\n" +
+		"  archived   show archived projects\n" +
+		"  completed  show completed projects\n" +
+		"  <cr>")
+	if print == nil || !reflect.DeepEqual(print(), expectedHelp()) || m.input.Value() != "show project brief " {
+		t.Fatal("context help did not show descriptions or retain the input")
+	}
+
+	m.input.SetValue("show project brief aTAIL")
+	m.input.SetCursor(len("show project brief a"))
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expectedPartial := tea.Println("NATT# show project brief a?TAIL\n" +
+		"  active    show active projects\n" +
+		"  archived  show archived projects")
+	if print == nil || !reflect.DeepEqual(print(), expectedPartial()) || m.input.Value() != "show project brief aTAIL" || m.input.Position() != len("show project brief a") {
+		t.Fatal("partial context help did not filter choices or retain the cursor")
+	}
+
+	for _, line := range []string{"configure terminal", "project demo"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.input.Prompt = session.Prompt()
+	m.input.SetValue("status ")
+	m.input.CursorEnd()
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expectedConfig := tea.Println("NATT(config-project)*# status ?\n" +
+		"  active     Set the project status to active\n" +
+		"  archived   Set the project status to archived\n" +
+		"  completed  Set the project status to completed")
+	if print == nil || !reflect.DeepEqual(print(), expectedConfig()) || m.input.Value() != "status " {
+		t.Fatal("configuration status help used the wrong context")
+	}
+
+	for _, line := range []string{"exit", "project 中", "exit", "project ab", "exit", "end"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.input.Prompt = session.Prompt()
+	m.input.SetValue("show project ")
+	m.input.CursorEnd()
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expectedNames := tea.Println("NATT*# show project ?\n" +
+		"  ab     Show project details\n" +
+		"  brief  Show projects\n" +
+		"  demo   Show project details\n" +
+		"  中     Show project details")
+	if print == nil || !reflect.DeepEqual(print(), expectedNames()) || m.input.Value() != "show project " {
+		t.Fatal("resource help columns were not aligned")
+	}
+}
+
+func TestBriefContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, tt := range []struct {
+		line string
+		want string
+	}{
+		{"show project ", "NATT# show project ?\n  brief  Show projects"},
+		{"show tag ", "NATT# show tag ?\n  brief  Show tags"},
+		{"show tag brief ", "NATT# show tag brief ?\n  <cr>"},
+	} {
+		input := textinput.New()
+		input.Prompt = session.Prompt()
+		input.SetValue(tt.line)
+		input.CursorEnd()
+		updated, print := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+		if print == nil || !reflect.DeepEqual(print(), tea.Println(tt.want)()) || updated.(shellModel).input.Value() != tt.line {
+			t.Errorf("context help for %q did not show the expected choices", tt.line)
+		}
+	}
+}
+
+func TestNoMatchingCompletionIsSilent(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, key := range []tea.KeyPressMsg{
+		{Code: tea.KeyTab},
+		{Code: '?', Text: "?"},
+	} {
+		input := textinput.New()
+		input.Prompt = session.Prompt()
+		input.Focus()
+		input.SetValue("show project brief zTAIL")
+		input.SetCursor(len("show project brief z"))
+		updated, command := (shellModel{session: session, input: input}).Update(key)
+		got := updated.(shellModel).input
+		if command != nil || got.Value() != "show project brief zTAIL" || got.Position() != len("show project brief z") {
+			t.Errorf("%s changed input or printed output", key.String())
+		}
+	}
+}
+
+func TestProjectArgumentContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("project ")
+	input.CursorEnd()
+	m := shellModel{session: session, input: input}
+
+	updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected := tea.Println("NATT(config)# project ?\n% usage: project <name>\n  project  Create or edit a project")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "project " || m.input.Position() != len("project ") {
+		t.Fatal("project usage help was not printed or input was changed")
+	}
+	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	if print != nil || m.input.Value() != "project " {
+		t.Fatal("Tab showed a usage hint or changed input without completions")
+	}
+
+	for _, line := range []string{"project demo", "exit"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.input.Prompt = session.Prompt()
+	m.input.SetValue("proj ")
+	m.input.CursorEnd()
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected = tea.Println("NATT(config)*# proj ?\n% usage: project <name>\n  project  Create or edit a project\n  demo     Edit this project")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "proj " {
+		t.Fatal("abbreviated project help did not include usage and existing names")
+	}
+
+	m.input.SetValue("project TAIL")
+	m.input.SetCursor(len("project "))
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected = tea.Println("NATT(config)*# project ?TAIL\n% usage: project <name>\n  project  Create or edit a project\n  demo     Edit this project")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "project TAIL" || m.input.Position() != len("project ") {
+		t.Fatal("usage help did not preserve the suffix and cursor")
+	}
+
+	m.input.SetValue("project missing")
+	m.input.CursorEnd()
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	if print != nil || m.input.Value() != "project missing" {
+		t.Fatal("unmatched partial project name did not remain silent")
+	}
+	if _, err := session.Execute("end"); err != nil {
+		t.Fatal(err)
+	}
+	m.input.SetValue("project ")
+	m.input.CursorEnd()
+	_, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	if print != nil {
+		t.Fatal("project usage was shown outside configuration mode")
+	}
+}
+
+func TestExecutableCommandContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("project new ")
+	input.CursorEnd()
+	m := shellModel{session: session, input: input}
+
+	updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected := tea.Println("NATT(config)# project new ?\n  <cr>")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "project new " || session.Prompt() != "NATT(config)# " {
+		t.Fatal("executable project help did not show <cr> without creating the project")
+	}
+
+	input.SetValue("project ")
+	input.CursorEnd()
+	_, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected = tea.Println("NATT(config)# project ?\n% usage: project <name>\n  project  Create or edit a project")
+	if print == nil || !reflect.DeepEqual(print(), expected()) {
+		t.Fatal("incomplete project command showed <cr>")
+	}
+}
+
+func TestDescriptionArgumentContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, line := range []string{"configure terminal", "project demo"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("description ")
+	input.CursorEnd()
+	m := shellModel{session: session, input: input}
+
+	updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected := tea.Println("NATT(config-project)*# description ?\n  description  Set the description")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "description " {
+		t.Fatal("description help was not shown or input changed")
+	}
+	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	if print != nil || m.input.Value() != "description " {
+		t.Fatal("description argument help affected Tab completion")
+	}
+
+	m.input.SetValue("desc ")
+	m.input.CursorEnd()
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected = tea.Println("NATT(config-project)*# desc ?\n  description  Set the description")
+	if print == nil || !reflect.DeepEqual(print(), expected()) {
+		t.Fatal("abbreviated description command did not show help")
+	}
+
+	m.input.SetValue("description text ")
+	m.input.CursorEnd()
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected = tea.Println("NATT(config-project)*# description text ?\n  <cr>")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "description text " {
+		t.Fatal("completed description did not show <cr>")
+	}
+
+	for _, line := range []string{"exit", "tag demo"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.input.Prompt = session.Prompt()
+	m.input.SetValue("description ")
+	m.input.CursorEnd()
+	_, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected = tea.Println("NATT(config-tag)*# description ?\n  description  Set the description")
+	if print == nil || !reflect.DeepEqual(print(), expected()) {
+		t.Fatal("tag description help was not shown")
+	}
+}
+
+func TestTagContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	m := shellModel{session: session, input: input}
+
+	for _, line := range []string{"tag", "tag ", "TAG "} {
+		m.input.SetValue(line)
+		m.input.CursorEnd()
+		updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+		m = updated.(shellModel)
+		usage := ""
+		if strings.HasSuffix(line, " ") {
+			usage = "\n% usage: tag <name>"
+		}
+		expected := tea.Println("NATT(config)# " + line + "?" + usage + "\n  tag  Create or edit a tag")
+		if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != line || m.input.Position() != len(line) {
+			t.Errorf("%q did not show tag help or preserve input", line)
+		}
+	}
+
+	for _, line := range []string{"tag alpha", "exit"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.input.Prompt = session.Prompt()
+	m.input.SetValue("tag ")
+	m.input.CursorEnd()
+	updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected := tea.Println("NATT(config)*# tag ?\n% usage: tag <name>\n  tag    Create or edit a tag\n  alpha  Edit this tag")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "tag " {
+		t.Fatal("tag help did not include existing tag names")
+	}
+
+	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	if print != nil || m.input.Value() != "tag alpha " {
+		t.Fatal("tag help changed Tab completion")
+	}
+
+	m.input.SetValue("tag new ")
+	m.input.CursorEnd()
+	_, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected = tea.Println("NATT(config)*# tag new ?\n  <cr>")
+	if print == nil || !reflect.DeepEqual(print(), expected()) {
+		t.Fatal("complete tag command did not show <cr>")
+	}
+}
+
+func TestProjectAndTagHelpUseSameFormat(t *testing.T) {
+	cfg := model.Config{
+		Hostname: "NATT",
+		Projects: []model.Project{
+			{Name: "home", Status: model.ProjectActive},
+			{Name: "homelab", Status: model.ProjectActive},
+			{Name: "management", Status: model.ProjectActive},
+		},
+		Tags: []model.Tag{{Name: "household"}, {Name: "networking"}},
+	}
+
+	session := interpreter.New(nruntime.New(cfg), "dev")
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	m := shellModel{session: session, input: input}
+	for _, tc := range []struct {
+		line string
+		want string
+	}{
+		{"project ", "NATT(config)# project ?\n% usage: project <name>\n" +
+			"  project     Create or edit a project\n" +
+			"  home        Edit this project\n" +
+			"  homelab     Edit this project\n" +
+			"  management  Edit this project"},
+		{"tag ", "NATT(config)# tag ?\n% usage: tag <name>\n" +
+			"  tag         Create or edit a tag\n" +
+			"  household   Edit this tag\n" +
+			"  networking  Edit this tag"},
+	} {
+		m.input.SetValue(tc.line)
+		m.input.CursorEnd()
+		updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+		m = updated.(shellModel)
+		expected := tea.Println(tc.want)
+		if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != tc.line {
+			t.Errorf("%q did not show the expected help", tc.line)
+		}
+	}
+}
+
+func TestTaskContextHelpAndCompletion(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, line := range []string{"configure terminal", "project home", "exit", "tag network", "exit", "task new example", "tag network", "exit"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("task ")
+	input.CursorEnd()
+	m := shellModel{session: session, input: input}
+	updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected := tea.Println("NATT(config)*# task ?\n% usage: task <id> | task new <title>\n" +
+		"  task  Create or edit a task\n  1     Edit this task\n  new   Create a task")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "task " {
+		t.Fatal("task help did not show usage and choices")
+	}
+	if got := session.Complete("task "); !reflect.DeepEqual(got, []string{"1", "new"}) {
+		t.Fatalf("task completion: %v", got)
+	}
+	if got := session.Complete("no task "); !reflect.DeepEqual(got, []string{"1"}) {
+		t.Fatalf("task deletion completion: %v", got)
+	}
+	if _, err := session.Execute("task 1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"status ", []string{"completed", "in-progress", "pending"}},
+		{"priority ", []string{"high", "low", "normal"}},
+		{"project ", []string{"default", "home"}},
+		{"tag ", []string{"network"}},
+		{"no tag ", []string{"network"}},
+	} {
+		if got := session.Complete(tc.line); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%q: %v, want %v", tc.line, got, tc.want)
+		}
+	}
+	m.input.Prompt = session.Prompt()
+	m.input.SetValue("due ")
+	m.input.CursorEnd()
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected = tea.Println("NATT(config-task)*# due ?\n% usage: due <YYYY-MM-DD>\n  due  Set the due date")
+	if print == nil || !reflect.DeepEqual(print(), expected()) {
+		t.Fatal("due-date contextual help was not shown")
+	}
+	if _, err := session.Execute("end"); err != nil {
+		t.Fatal(err)
+	}
+	if got := session.Complete("show task "); !reflect.DeepEqual(got, []string{"1"}) {
+		t.Fatalf("show task completion: %v", got)
+	}
+	if got := session.Complete("show tasks "); !reflect.DeepEqual(got, []string{"all", "completed", "in-progress", "pending", "project", "tag"}) {
+		t.Fatalf("show task filter choices: %v", got)
+	}
+	if got := session.Complete("show tasks project "); !reflect.DeepEqual(got, []string{"default", "home"}) {
+		t.Fatalf("task filter completion: %v", got)
+	}
+	if got := session.Complete("show tasks tag "); !reflect.DeepEqual(got, []string{"network"}) {
+		t.Fatalf("tag filter completion: %v", got)
+	}
+}
+
+func TestWorkModeContextHelpAndCompletion(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, line := range []string{"configure terminal", "project home", "exit", "project other", "exit", "task new first", "project home", "exit", "task new second", "project other", "end"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+
+	}
+	if got := session.Complete("work project "); !reflect.DeepEqual(got, []string{"default", "home", "other"}) {
+		t.Fatalf("work project choices: %v", got)
+	}
+	if _, err := session.Execute("work project home"); err != nil {
+		t.Fatal(err)
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("show task brief ")
+	input.CursorEnd()
+	updated, print := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected := tea.Println("NATT(project-home)*# show task brief ?\n" +
+		"  all          Show all tasks\n" +
+		"  completed    Show completed tasks\n" +
+		"  in-progress  Show tasks in progress\n" +
+		"  pending      Show pending tasks\n" +
+		"  <cr>")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show task brief " {
+		t.Fatal("work-mode context help did not show scoped filters and <cr>")
+	}
+	input.SetValue("task ")
+	input.CursorEnd()
+	updated, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected = tea.Println("NATT(project-home)*# task ?\n% usage: task <id>\n  task  Edit a task in this project\n  1     Edit this task")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "task " {
+		t.Fatal("work-mode task help did not restrict choices to the selected project")
+	}
+}
+
+func TestInlineTaskTagContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, line := range []string{"configure terminal", "tag alpha", "exit", "tag beta", "exit", "task new example"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("tag alpha b")
+	input.CursorEnd()
+	updated, print := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m := updated.(shellModel)
+	if print != nil || m.input.Value() != "tag alpha beta " {
+		t.Fatalf("inline completion = %q", m.input.Value())
+	}
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected := tea.Println("NATT(config-task)*# tag alpha beta ?\n" +
+		"  alpha  Add this tag\n" +
+		"  beta   Add this tag\n" +
+		"  <cr>")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "tag alpha beta " {
+		t.Fatal("inline tag help did not show choices and <cr>")
+	}
+}
