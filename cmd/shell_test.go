@@ -114,6 +114,29 @@ func TestAmbiguousCompletionExtendsCommonPrefix(t *testing.T) {
 	}
 }
 
+func TestClearScreenPreservesInput(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, confirm := range []bool{false, true} {
+		input := textinput.New()
+		input.Prompt = session.Prompt()
+		if confirm {
+			input.Prompt = "Delete task 1? [y/N] "
+		}
+		input.Focus()
+		input.SetValue("answer")
+		input.SetCursor(3)
+		m := shellModel{session: session, input: input, confirm: confirm, deleteTask: 1, history: []string{"version"}, pos: 1, draft: "draft"}
+		updated, command := m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
+		got := updated.(shellModel)
+		if command == nil ||
+			got.input.Value() != "answer" || got.input.Position() != 3 || got.input.Prompt != input.Prompt ||
+			got.confirm != confirm || got.deleteTask != 1 || got.pos != 1 || got.draft != "draft" ||
+			!reflect.DeepEqual(got.history, m.history) {
+			t.Fatalf("Ctrl+L changed shell state (confirmation=%v)", confirm)
+		}
+	}
+}
+
 func TestTaskDeletionConfirmation(t *testing.T) {
 	r := nruntime.New(model.Default())
 	session := interpreter.New(r, "v1")

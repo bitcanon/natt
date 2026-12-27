@@ -114,6 +114,27 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 			}
 		}
 	}
+	awaitClearedScreen := func(want string) {
+		t.Helper()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			display := ansi.Strip(screen.Render())
+			if strings.TrimSpace(display) == want {
+				return
+			}
+			select {
+			case <-ticker.C:
+			case chunk, ok := <-chunks:
+				if !ok {
+					t.Fatal("terminal closed while waiting for Ctrl+L")
+				}
+				output.WriteString(chunk)
+			case <-ctx.Done():
+				t.Fatalf("waiting for cleared screen %q: %v; screen: %q", want, ctx.Err(), display)
+			}
+		}
+	}
 
 	await("NATT# ")
 	if _, err := io.WriteString(stdin, "show proj\t"); err != nil {
@@ -148,6 +169,17 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 		await("NATT# " + step.command + "\r\n")
 		await(step.result)
 	}
+	if _, err := io.WriteString(stdin, "show projcts\x1b[D\x1b[D\x1b[D"); err != nil {
+		t.Fatal(err)
+	}
+	awaitScreen("NATT# show projcts")
+	if _, err := io.WriteString(stdin, "\x0c"); err != nil {
+		t.Fatal(err)
+	}
+	awaitClearedScreen("NATT# show projcts")
+	send("e")
+	await("NATT# show projects\r\n")
+	await("Total: 0 projects")
 	send("configure terminal")
 	await("NATT# configure terminal\r\n")
 	if _, err := io.WriteString(stdin, "project ?"); err != nil {
@@ -210,6 +242,10 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	send("reload")
 	await("NATT*# reload\r\n")
 	awaitScreen("Discard unsaved changes? [y/N]")
+	if _, err := io.WriteString(stdin, "\x0c"); err != nil {
+		t.Fatal(err)
+	}
+	awaitClearedScreen("Discard unsaved changes? [y/N]")
 	send("n")
 	await("Reload cancelled.")
 	send("reload")

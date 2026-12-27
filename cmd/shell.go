@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/bitcanon/natt/internal/interpreter"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type shellModel struct {
@@ -38,6 +39,9 @@ func (m shellModel) Init() tea.Cmd { return textinput.Blink }
 func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if key, ok := msg.(tea.KeyPressMsg); ok {
 		switch key.String() {
+		case "ctrl+l":
+			// The inline renderer only clears its own view, not earlier output.
+			return m, tea.Sequence(tea.Raw(ansi.CursorHomePosition+ansi.EraseEntireScreen), tea.ClearScreen)
 		case "ctrl+c":
 			m.input.SetValue("")
 			m.pos = len(m.history)
