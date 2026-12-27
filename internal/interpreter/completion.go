@@ -233,7 +233,12 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			case taskMode, workTaskMode:
 				choices = taskRemoveChoices
 			}
-		case len(words) == 2 && s.mode == configMode && (command == "project" || command == "tag" || command == "user"):
+		case len(words) == 2 && s.mode == configMode && command == "project":
+			choices = s.resourceChoices(command, "")
+			for i := range choices {
+				choices[i].Description = "Edit the " + choices[i].Value + " project"
+			}
+		case len(words) == 2 && s.mode == configMode && (command == "tag" || command == "user"):
 			choices = s.resourceChoices(command, editResourceDescriptions[command])
 		case len(words) == 3 && command == "no" && s.mode == configMode:
 			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user"})

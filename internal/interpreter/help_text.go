@@ -106,7 +106,7 @@ var showProjectStatusChoices = []Completion{
 	{"completed", "show completed projects"},
 	{"archived", "show archived projects"},
 }
-var editResourceDescriptions = map[string]string{"project": "Edit this project", "tag": "Edit this tag", "user": "Edit this user"}
+var editResourceDescriptions = map[string]string{"tag": "Edit this tag", "user": "Edit this user"}
 var deleteResourceDescriptions = map[string]string{"project": "Delete this project", "tag": "Delete this tag", "user": "Delete this user"}
 var showResourceDescriptions = map[string]string{"project": "Show project details", "tag": "Show tag details"}
 var showTagBriefDescription = "Show tags"

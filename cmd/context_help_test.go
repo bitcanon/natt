@@ -168,7 +168,7 @@ func TestProjectArgumentContextHelp(t *testing.T) {
 	m.input.CursorEnd()
 	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
-	expected = tea.Println("NATT(config)*# proj ?\n% usage: project <name>\n  project  Create or edit a project\n  demo     Edit this project")
+	expected = tea.Println("NATT(config)*# proj ?\n% usage: project <name>\n  project  Create or edit a project\n  demo     Edit the demo project")
 	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "proj " {
 		t.Fatal("abbreviated project help did not include usage and existing names")
 	}
@@ -177,7 +177,7 @@ func TestProjectArgumentContextHelp(t *testing.T) {
 	m.input.SetCursor(len("project "))
 	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
-	expected = tea.Println("NATT(config)*# project ?TAIL\n% usage: project <name>\n  project  Create or edit a project\n  demo     Edit this project")
+	expected = tea.Println("NATT(config)*# project ?TAIL\n% usage: project <name>\n  project  Create or edit a project\n  demo     Edit the demo project")
 	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "project TAIL" || m.input.Position() != len("project ") {
 		t.Fatal("usage help did not preserve the suffix and cursor")
 	}
@@ -367,9 +367,9 @@ func TestProjectAndTagHelpUseSameFormat(t *testing.T) {
 	}{
 		{"project ", "NATT(config)# project ?\n% usage: project <name>\n" +
 			"  project     Create or edit a project\n" +
-			"  home        Edit this project\n" +
-			"  homelab     Edit this project\n" +
-			"  management  Edit this project"},
+			"  home        Edit the home project\n" +
+			"  homelab     Edit the homelab project\n" +
+			"  management  Edit the management project"},
 		{"tag ", "NATT(config)# tag ?\n% usage: tag <name>\n" +
 			"  tag         Create or edit a tag\n" +
 			"  household   Edit this tag\n" +
@@ -383,6 +383,30 @@ func TestProjectAndTagHelpUseSameFormat(t *testing.T) {
 		if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != tc.line {
 			t.Errorf("%q did not show the expected help", tc.line)
 		}
+	}
+}
+
+func TestProjectHelpUsesFullNames(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{
+		{Name: "home lab", Status: model.ProjectActive},
+		{Name: "homelab", Status: model.ProjectActive},
+		{Name: "中", Status: model.ProjectActive},
+	}
+	session := interpreter.New(nruntime.New(cfg), "dev")
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+	want := []interpreter.Completion{
+		{Value: "home lab", Description: "Edit the home lab project"},
+		{Value: "homelab", Description: "Edit the homelab project"},
+	}
+	if got := session.CompletionHelp("project ho"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("filtered project help = %+v, want %+v", got, want)
+	}
+	want = []interpreter.Completion{{Value: "中", Description: "Edit the 中 project"}}
+	if got := session.CompletionHelp("project 中"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Unicode project help = %+v, want %+v", got, want)
 	}
 }
 
