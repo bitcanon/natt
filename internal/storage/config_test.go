@@ -97,7 +97,11 @@ func TestTaskPersistenceAndFailedSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(string(before), "task 7\n title \"Replace switch\"\n") {
+		t.Fatalf("saved task title is not in its section:\n%s", before)
+	}
 	for _, invalid := range []model.Config{
+		func() model.Config { c := cfg.Clone(); c.Tasks[0].Title = ""; return c }(),
 		func() model.Config { c := cfg.Clone(); c.NextTaskID = 7; return c }(),
 		func() model.Config { c := cfg.Clone(); c.Tasks[0].Project = "missing"; return c }(),
 		func() model.Config { c := cfg.Clone(); c.Tasks[0].Due = "2027-02-29"; return c }(),

@@ -90,18 +90,22 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 			continue
 		}
 		if s.mode == configMode && strings.EqualFold(words[0], "task") {
-			if len(words) != 3 || strings.TrimSpace(words[2]) == "" {
-				return model.Config{}, fmt.Errorf("line %d: expected task <id> <title>", line)
+			if len(words) < 2 || len(words) > 3 || (len(words) == 3 && strings.TrimSpace(words[2]) == "") {
+				return model.Config{}, fmt.Errorf("line %d: expected task <id> [<legacy title>]", line)
 			}
 			id, err := parseTaskID(words[1])
 			if err != nil {
 				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
 			}
+			title := ""
+			if len(words) == 3 {
+				title = words[2]
+			}
 			if err := r.Update(func(cfg *model.Config) error {
 				if findTask(cfg, id) != nil {
 					return fmt.Errorf("duplicate task %d", id)
 				}
-				cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: words[2], Status: model.TaskPending, Priority: model.PriorityNormal})
+				cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: title, Status: model.TaskPending, Priority: model.PriorityNormal})
 				return nil
 			}); err != nil {
 				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
@@ -148,6 +152,9 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 		return model.Config{}, fmt.Errorf("rename the existing project %q before loading tasks", "default")
 	}
 	for _, task := range cfg.Tasks {
+		if strings.TrimSpace(task.Title) == "" {
+			return model.Config{}, fmt.Errorf("task %d requires a title", task.ID)
+		}
 		if !seenNextID || cfg.NextTaskID <= task.ID {
 			return model.Config{}, fmt.Errorf("next task ID must be greater than every task ID")
 		}
@@ -201,7 +208,7 @@ func Format(cfg model.Config) string {
 		out.WriteString("!\n")
 	}
 	for _, task := range cfg.Tasks {
-		fmt.Fprintf(&out, "task %d %s\n status %s\n priority %s\n", task.ID, strconv.Quote(task.Title), task.Status, task.Priority)
+		fmt.Fprintf(&out, "task %d\n title %s\n status %s\n priority %s\n", task.ID, strconv.Quote(task.Title), task.Status, task.Priority)
 		if task.Project != "" {
 			fmt.Fprintf(&out, " project %s\n", configWord(task.Project))
 		}

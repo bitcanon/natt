@@ -216,6 +216,9 @@ func TestTaskConfigurationRoundTripAndValidation(t *testing.T) {
 		}},
 	}
 	text := Format(cfg)
+	if !strings.Contains(text, "task 7\n title \"Migrate \\\"nät\\\"\"\n status in-progress\n") {
+		t.Fatalf("task title is not in its section:\n%s", text)
+	}
 	got, err := ParseConfig(strings.NewReader(text))
 	if err != nil || !reflect.DeepEqual(got, cfg) || Format(got) != text {
 		t.Fatalf("round trip: %#v, %v\n%s", got, err, text)
@@ -224,7 +227,15 @@ func TestTaskConfigurationRoundTripAndValidation(t *testing.T) {
 	if cfg.Tasks[0].Tags[0] != "network" {
 		t.Fatal("task tag slices were shared")
 	}
+	legacy := strings.Replace(text, "task 7\n title \"Migrate \\\"nät\\\"\"\n", "task 7 \"Migrate \\\"nät\\\"\"\n", 1)
+	if loaded, err := ParseConfig(strings.NewReader(legacy)); err != nil || !reflect.DeepEqual(loaded, cfg) || Format(loaded) != text {
+		t.Fatalf("legacy task title did not load and normalize: %#v, %v", loaded, err)
+	}
 	for _, input := range []string{
+		"version v1\nnext-task-id 2\n!\ntask 1\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\ntask 1\n title \"\"\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\ntask 1\n title \"   \"\n!\nend\n",
+		"version v1\nnext-task-id 3\n!\ntask 1\n title valid\n!\ntask 2\n!\nend\n",
 		"version v1\nnext-task-id 1\n!\ntask 1 title\n!\nend\n",
 		"version v1\n!\ntask 1 title\n!\nend\n",
 		"version v1\nnext-task-id 3\n!\ntask 1 one\n!\ntask 1 two\n!\nend\n",

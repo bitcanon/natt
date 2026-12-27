@@ -126,7 +126,7 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 			waitFor("first configuration page", func(display string) bool {
 				return strings.Contains(display, "--More--") && strings.Contains(display, "Building configuration...")
 			})
-			if display := ansi.Strip(screen.Render()); strings.Contains(display, `task 40 "task 40"`) {
+			if display := ansi.Strip(screen.Render()); strings.Contains(display, "task 40") {
 				t.Fatalf("configuration was printed past the first page:\n%s", display)
 			}
 			for pages := 0; ; pages++ {
@@ -163,20 +163,27 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 				}
 				history.WriteByte('\n')
 			}
-			for _, want := range []string{"NATT# show run", "Building configuration...", "hostname NATT", `task 1 "task 1"`} {
+			for _, want := range []string{"NATT# show run", "Building configuration...", "hostname NATT", `title "task 1"`} {
 				if !strings.Contains(history.String(), want) {
 					t.Errorf("scrollback missing %q:\n%s", want, history.String())
 				}
 			}
 			visibleAndHistory := history.String() + ansi.Strip(screen.Render())
+			rows := strings.Split(visibleAndHistory, "\n")
 			last := -1
 			for i := 1; i <= 40; i++ {
-				want := fmt.Sprintf("task %d \"task %d\"", i, i)
-				position := strings.Index(visibleAndHistory, want)
-				if strings.Count(visibleAndHistory, want) != 1 || position <= last {
-					t.Errorf("paged output did not contain %q exactly once in order", want)
+				for _, want := range []string{fmt.Sprintf("task %d", i), fmt.Sprintf("title \"task %d\"", i)} {
+					position, count := -1, 0
+					for index, row := range rows {
+						if strings.TrimSpace(row) == want {
+							position, count = index, count+1
+						}
+					}
+					if count != 1 || position <= last {
+						t.Errorf("paged output did not contain %q exactly once in order", want)
+					}
+					last = position
 				}
-				last = position
 			}
 			if _, err := io.WriteString(stdin, "show status\r"); err != nil {
 				t.Fatal(err)

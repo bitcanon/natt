@@ -410,7 +410,18 @@ Indentation is optional. A standalone `!` separates sections; other lines
 beginning with `!` or `#` are comments. Quoted strings are supported;
 unquoted descriptions may contain spaces. Double-quoted strings use Go-style
 escapes. When tasks have been created, `next-task-id` preserves the ID counter
-and task sections contain their title, status, priority, and optional fields.
+and task sections contain their title, status, priority, and optional fields:
+
+```text
+task 1
+ title "Clean the room"
+ status pending
+ priority high
+!
+```
+
+Configurations with the title on the `task` line remain readable and are
+written in the new format when saved.
 
 ## Shell completion
 
