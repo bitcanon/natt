@@ -497,7 +497,7 @@ func TestShowPager(t *testing.T) {
 	updated, _ = m.Update(pagePrintedMsg{})
 	m = updated.(shellModel)
 	enter("work project default")
-	enter("sh task brief")
+	enter("sh tasks")
 	if m.page == "" {
 		t.Fatal("project-mode show output did not start the pager")
 	}

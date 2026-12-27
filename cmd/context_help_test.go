@@ -524,17 +524,35 @@ func TestWorkModeContextHelpAndCompletion(t *testing.T) {
 	input := textinput.New()
 	input.Prompt = session.Prompt()
 	input.Focus()
-	input.SetValue("show task brief ")
+	input.SetValue("show task ")
 	input.CursorEnd()
 	updated, print := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
-	expected := tea.Println("NATT(project-home)*# show task brief ?\n" +
+	expected := tea.Println("NATT(project-home)*# show task ?\n  1  Show task details")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show task " {
+		t.Fatal("work-mode show task help did not list the current project's tasks")
+	}
+	input.SetValue("show ")
+	input.CursorEnd()
+	updated, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected = tea.Println("NATT(project-home)*# show ?\n" +
+		"  task   Show a task in this project\n" +
+		"  tasks  Show tasks in this project")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show " {
+		t.Fatal("work-mode show help did not include both task commands")
+	}
+	input.SetValue("show tasks ")
+	input.CursorEnd()
+	updated, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected = tea.Println("NATT(project-home)*# show tasks ?\n" +
 		"  all          Show all tasks\n" +
 		"  completed    Show completed tasks\n" +
 		"  in-progress  Show tasks in progress\n" +
 		"  pending      Show pending tasks\n" +
+		"  project      Filter tasks by project\n" +
+		"  tag          Filter tasks by tag\n" +
 		"  <cr>")
-	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show task brief " {
-		t.Fatal("work-mode context help did not show scoped filters and <cr>")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show tasks " {
+		t.Fatal("work-mode show tasks help did not show filters and <cr>")
 	}
 	input.SetValue("task ")
 	input.CursorEnd()

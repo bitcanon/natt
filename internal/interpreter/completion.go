@@ -194,7 +194,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			}
 		case len(words) == 2 && command == "show":
 			if s.mode == workProjectMode {
-				choices = []Completion{workShowTaskChoice}
+				choices = []Completion{workShowTaskChoice, workShowTasksChoice}
 			} else if s.mode == execMode {
 				choices = showChoices
 				if !s.readOnly() {
@@ -280,10 +280,14 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				}
 			}
 		case len(words) == 3 && command == "show" && s.mode == workProjectMode:
-			if _, err := resolve(words[1], []string{"task"}); err == nil {
-				choices = append([]Completion{workShowBriefChoice}, s.taskChoices(taskShowDescription)...)
+			sub, _ := resolve(words[1], []string{"task", "tasks"})
+			switch sub {
+			case "task":
+				choices = s.taskChoices(taskShowDescription)
+			case "tasks":
+				choices = taskFilterChoices
 			}
-		case len(words) == 3 && command == "show":
+		case len(words) == 3 && command == "show" && s.mode == execMode:
 			sub, _ := resolve(words[1], []string{"projects", "project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
 			switch sub {
 			case "projects":
@@ -302,13 +306,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			case "tasks":
 				choices = taskFilterChoices
 			}
-		case len(words) == 4 && command == "show" && s.mode == workProjectMode:
-			if _, err := resolve(words[1], []string{"task"}); err == nil {
-				if _, err := resolve(words[2], []string{"brief"}); err == nil {
-					choices = taskFilterChoices[:4]
-				}
-			}
-		case len(words) == 4 && command == "show":
+		case len(words) == 4 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
 			sub, _ := resolve(words[1], []string{"projects", "project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
 			if sub == "tasks" {
 				filter, _ := resolve(words[2], []string{"all", "pending", "in-progress", "completed", "project", "tag"})

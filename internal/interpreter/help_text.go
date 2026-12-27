@@ -31,7 +31,7 @@ const (
 	usageShowTask      = "usage: show task <id>"
 	usageWorkProject   = "usage: work project <name>"
 	usageWorkTask      = "usage: task <id>"
-	usageWorkShowTask  = "usage: show task <id> | brief [all|pending|in-progress|completed]"
+	usageWorkShowTask  = "usage: show task <id> | tasks [filter]"
 	usageDue           = "usage: due <YYYY-MM-DD>"
 
 	showHelp = "show version | status | projects | project | tag | tasks | task | running-config | startup-config\n"
@@ -135,8 +135,8 @@ var workTaskDescription = "Edit a task in this project"
 var workProjectChoice = Completion{"project", "Select a project to work on"}
 var workProjectDescription = "Work on this project"
 var workDefaultDescription = "Work on unassigned tasks"
-var workShowTaskChoice = Completion{"task", "Show tasks in this project"}
-var workShowBriefChoice = Completion{"brief", "Show the project task list"}
+var workShowTaskChoice = Completion{"task", "Show a task in this project"}
+var workShowTasksChoice = Completion{"tasks", "Show tasks in this project"}
 var taskDeleteDescription = "Delete this task"
 var taskProjectDescription = "Assign this project"
 var taskTagDescription = "Add this tag"

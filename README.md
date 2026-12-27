@@ -127,17 +127,19 @@ configuration mode:
 
 ```text
 NATT# work project homelab
-NATT(project-homelab)# show task brief
+NATT(project-homelab)# show tasks
 NATT(project-homelab)# task 1
 NATT(project-homelab-task-1)*# status completed
 NATT(project-homelab-task-1)*# exit
-NATT(project-homelab)*# show task brief completed
+NATT(project-homelab)*# show tasks completed
 NATT(project-homelab)*# end
 NATT*# write memory
 ```
 
-`show task brief` lists the selected project's pending and in-progress tasks;
-use `all`, `pending`, `in-progress`, or `completed` to filter it.
+`show tasks` lists the selected project's pending and in-progress tasks; use
+`all`, `pending`, `in-progress`, or `completed` to
+filter them. `show tasks` also supports project and tag filters, but never
+lists tasks outside the selected project.
 `show task <id>` displays details, and `task <id>` opens a task for editing;
 both accept only tasks in the selected project. Project work mode also supports
 `description`, `status`, `color`, `no description`, and `no color`.

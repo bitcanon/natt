@@ -30,26 +30,16 @@ func (s *Session) workProject(args []string) error {
 }
 
 func (s *Session) showWorkProject(args []string) (Result, error) {
-	if len(args) < 2 {
+	if len(args) == 0 {
 		return Result{}, fmt.Errorf(usageWorkShowTask)
 	}
-	if _, err := resolve(args[0], []string{"task"}); err != nil {
+	command, err := resolve(args[0], []string{"task", "tasks"})
+	if err != nil {
 		return Result{}, err
 	}
 	cfg := s.runtime.Running()
-	if _, err := resolve(args[1], []string{"brief"}); err == nil {
-		if len(args) > 3 {
-			return Result{}, fmt.Errorf(usageWorkShowTask)
-		}
-		var filters []string
-		if len(args) == 3 {
-			filter, err := resolve(args[2], []string{"all", "pending", "in-progress", "completed"})
-			if err != nil {
-				return Result{}, fmt.Errorf("invalid task status %q", args[2])
-			}
-			filters = []string{filter}
-		}
-		return showTasks(cfg, filters, s.name)
+	if command == "tasks" {
+		return showTasks(cfg, args[1:], s.name)
 	}
 	if len(args) != 2 {
 		return Result{}, fmt.Errorf(usageWorkShowTask)
