@@ -44,6 +44,11 @@ func TestCLI(t *testing.T) {
 		t.Setenv("APPDATA", filepath.Join(t.TempDir(), "config"))
 		testLongOutputPrompt(t, binary, dir)
 	})
+	t.Run("dedicated SSH client", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+		t.Setenv("APPDATA", filepath.Join(t.TempDir(), "config"))
+		testSSHClient(t, binary, dir)
+	})
 	t.Run("loads startup and executes piped input", func(t *testing.T) {
 		paths, err := config.UserPaths()
 		if err != nil {

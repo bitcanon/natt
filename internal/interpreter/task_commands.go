@@ -242,6 +242,9 @@ func (s *Session) requestDeleteTask(words []string) (Result, error) {
 
 // ConfirmDeleteTask deletes a task after the caller has confirmed.
 func (s *Session) ConfirmDeleteTask(id int) (Result, error) {
+	if s.readOnly() {
+		return Result{}, fmt.Errorf("permission denied")
+	}
 	if s.mode != configMode {
 		return Result{}, fmt.Errorf("tasks can only be deleted in configuration mode")
 	}

@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 	"unicode"
@@ -11,41 +14,112 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/bitcanon/natt/internal/interpreter"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 )
 
+// The repeated home sequence identifies a clear after Bubble Tea flushes it.
+const clearScreenSequence = ansi.CursorHomePosition + ansi.EraseEntireScreen + ansi.CursorHomePosition
+
+type shellOutput struct {
+	io.Writer
+	cleared chan struct{}
+	done    chan struct{}
+}
+
+func (w *shellOutput) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	if n != len(p) && err == nil {
+		err = io.ErrShortWrite
+	}
+	if err == nil && bytes.Contains(p, []byte(clearScreenSequence)) {
+		select {
+		case w.cleared <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
+}
+
+type terminalShellOutput struct {
+	term.File
+	*shellOutput
+}
+
+func (w terminalShellOutput) Write(p []byte) (int, error) { return w.shellOutput.Write(p) }
+
+func newShellOutput(output io.Writer) (*shellOutput, io.Writer) {
+	w := &shellOutput{Writer: output, cleared: make(chan struct{}, 1), done: make(chan struct{})}
+	if file, ok := output.(term.File); ok {
+		return w, terminalShellOutput{File: file, shellOutput: w}
+	}
+	return w, w
+}
+
 type shellModel struct {
-	session    *interpreter.Session
-	input      textinput.Model
-	history    []string
-	pos        int
-	draft      string
-	quit       bool
-	confirm    bool
-	deleteTask int
-	width      int
-	height     int
-	page       string
-	paging     bool
-	pageBusy   bool
-	pageQueue  int
-	pageQuit   bool
+	session       *interpreter.Session
+	input         textinput.Model
+	history       []string
+	pos           int
+	draft         string
+	quit          bool
+	confirm       bool
+	deleteTask    int
+	width         int
+	height        int
+	page          string
+	paging        bool
+	pageBusy      bool
+	pageQueue     int
+	pageQuit      bool
+	passwordStage int
+	passwordFirst string
+	clearing      bool
+	clearInput    []tea.Msg
+	output        *shellOutput
 }
 
 type pagePrintedMsg struct{}
+type screenClearedMsg struct{}
 
 func runShell(session *interpreter.Session) error {
-	input := textinput.New()
-	input.Prompt = session.Prompt()
-	input.Focus()
-	if _, err := tea.NewProgram(shellModel{session: session, input: input}).Run(); err != nil {
+	input := newShellInput(session)
+	output, writer := newShellOutput(os.Stdout)
+	defer close(output.done)
+	if _, err := tea.NewProgram(shellModel{session: session, input: input, output: output}, tea.WithOutput(writer)).Run(); err != nil {
 		return fmt.Errorf("run interactive prompt: %w", err)
 	}
 	return nil
 }
 
+func newShellInput(session *interpreter.Session) textinput.Model {
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	return input
+}
+
 func (m shellModel) Init() tea.Cmd { return textinput.Blink }
 
 func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(screenClearedMsg); ok {
+		pending := m.clearInput
+		m.clearing = false
+		m.clearInput = nil
+		var commands []tea.Cmd
+		for _, input := range pending {
+			updated, command := m.Update(input)
+			m = updated.(shellModel)
+			commands = append(commands, command)
+		}
+		return m, tea.Sequence(commands...)
+	}
+	if m.clearing {
+		switch msg.(type) {
+		case tea.KeyPressMsg, tea.PasteMsg:
+			m.clearInput = append(m.clearInput, msg)
+			return m, nil
+		}
+	}
 	if _, ok := msg.(pagePrintedMsg); ok {
 		m.pageBusy = false
 		if m.page == "" || m.pageQuit {
@@ -71,8 +145,47 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if key, ok := msg.(tea.KeyPressMsg); ok {
 		if key.String() == "ctrl+l" {
-			// The inline renderer only clears its own view, not earlier output.
-			return m, tea.Sequence(tea.Raw(ansi.CursorHomePosition+ansi.EraseEntireScreen), tea.ClearScreen)
+			m.clearing = true
+			return m, tea.Sequence(tea.Raw(clearScreenSequence), tea.ClearScreen, func() tea.Msg {
+				select {
+				case <-m.output.cleared:
+					return screenClearedMsg{}
+				case <-m.output.done:
+					return nil
+				}
+			})
+		}
+		if m.passwordStage != 0 {
+			switch key.String() {
+			case "ctrl+c", "ctrl+d", "esc":
+				m.resetPassword()
+				return m, tea.Println("Password change cancelled.")
+			case "enter":
+				password := m.input.Value()
+				m.input.SetValue("")
+				if m.passwordStage == 1 {
+					if password == "" {
+						return m, tea.Println("% Password must not be empty.")
+					}
+					m.passwordFirst = password
+					m.passwordStage = 2
+					m.input.Prompt = "Confirm password: "
+					return m, nil
+				}
+				if password != m.passwordFirst {
+					m.resetPassword()
+					return m, tea.Println("% Passwords do not match.")
+				}
+				err := m.session.SetPassword(password)
+				m.resetPassword()
+				if err != nil {
+					return m, tea.Println("% " + err.Error())
+				}
+				return m, tea.Println("Password updated.")
+			}
+			var command tea.Cmd
+			m.input, command = m.input.Update(msg)
+			return m, command
 		}
 		if m.paging {
 			if m.pageBusy {
@@ -148,6 +261,10 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			line := m.input.Value()
 			transcript := m.input.Prompt + line
+			sensitive := m.session.IsPasswordCommand(line)
+			if sensitive && len(strings.Fields(line)) > 1 {
+				transcript = m.input.Prompt + "password [redacted]"
+			}
 			if m.confirm {
 				answer := strings.ToLower(strings.TrimSpace(line))
 				m.input.SetValue("")
@@ -175,7 +292,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				message := m.cancelConfirmation()
 				return m, tea.Println(transcript + "\n" + message)
 			}
-			if strings.TrimSpace(line) != "" {
+			if strings.TrimSpace(line) != "" && !sensitive {
 				m.history = append(m.history, line)
 				m.pos = len(m.history)
 				m.draft = ""
@@ -183,9 +300,18 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			result, err := m.session.Execute(line)
 			m.input.Prompt = m.session.Prompt()
 			if err != nil {
+				if sensitive {
+					m.input.SetValue("")
+				}
 				return m, tea.Println(transcript + "\n% " + err.Error())
 			}
 			m.input.SetValue("")
+			if result.RequestPassword {
+				m.passwordStage = 1
+				m.input.EchoMode = textinput.EchoNone
+				m.input.Prompt = "Password: "
+				return m, tea.Println(transcript)
+			}
 			if result.ConfirmReload {
 				m.confirm = true
 				m.input.Prompt = "Discard unsaved changes? [y/N] "
@@ -214,6 +340,14 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var command tea.Cmd
 	m.input, command = m.input.Update(msg)
 	return m, command
+}
+
+func (m *shellModel) resetPassword() {
+	m.passwordStage = 0
+	m.passwordFirst = ""
+	m.input.SetValue("")
+	m.input.EchoMode = textinput.EchoNormal
+	m.input.Prompt = m.session.Prompt()
 }
 
 func (m shellModel) nextPage() (tea.Model, tea.Cmd) {

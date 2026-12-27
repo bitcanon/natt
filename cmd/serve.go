@@ -1,0 +1,417 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/bitcanon/natt/internal/auth"
+	"github.com/bitcanon/natt/internal/config"
+	"github.com/bitcanon/natt/internal/interpreter"
+	nruntime "github.com/bitcanon/natt/internal/runtime"
+	"github.com/bitcanon/natt/internal/storage"
+	"golang.org/x/crypto/ssh"
+)
+
+func serveCommand(args []string, paths config.Paths, state *nruntime.Runtime, store storage.File) error {
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	listen := flags.String("listen", "127.0.0.1:2222", "SSH listen address")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("usage: natt serve [--listen host:port]")
+	}
+	if !auth.HasAdmin(state.Running()) {
+		return fmt.Errorf("configure and save an administrator with a password or SSH key before starting the server")
+	}
+	signer, err := loadHostKey(filepath.Join(paths.Directory, "ssh_host_ed25519_key"))
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return fmt.Errorf("listen for SSH: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if _, err := fmt.Fprintf(os.Stderr, "NATT SSH server listening on %s\nSSH host key fingerprint: %s\n",
+		listener.Addr(), ssh.FingerprintSHA256(signer.PublicKey())); err != nil {
+		return errors.Join(fmt.Errorf("report SSH server address: %w", err), listener.Close())
+	}
+	return serveSSH(ctx, listener, state, store, signer)
+}
+
+func loadHostKey(path string) (ssh.Signer, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		_, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, fmt.Errorf("generate SSH host key: %w", err)
+		}
+		encoded, err := x509.MarshalPKCS8PrivateKey(private)
+		if err != nil {
+			return nil, fmt.Errorf("encode SSH host key: %w", err)
+		}
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("create SSH host key: %w", err)
+		}
+		data = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded})
+		if _, err := file.Write(data); err != nil {
+			return nil, errors.Join(fmt.Errorf("write SSH host key: %w", err), file.Close())
+		}
+		if err := file.Sync(); err != nil {
+			return nil, errors.Join(fmt.Errorf("sync SSH host key: %w", err), file.Close())
+		}
+		if err := file.Close(); err != nil {
+			return nil, fmt.Errorf("close SSH host key: %w", err)
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("read SSH host key: %w", err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat SSH host key: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("SSH host key %q is not a regular file", path)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("SSH host key %q must not be accessible to group or others", path)
+	}
+	signer, err := ssh.ParsePrivateKey(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse SSH host key: %w", err)
+	}
+	return signer, nil
+}
+
+type authAttempts struct {
+	mu       sync.Mutex
+	failures map[string][]time.Time
+}
+
+func (a *authAttempts) allowed(addr net.Addr, failed bool) bool {
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for ip, times := range a.failures {
+		if len(times) == 0 || now.Sub(times[len(times)-1]) >= time.Minute {
+			delete(a.failures, ip)
+		}
+	}
+	times := a.failures[host]
+	start := 0
+	for start < len(times) && now.Sub(times[start]) >= time.Minute {
+		start++
+	}
+	times = times[start:]
+	if len(times) >= 5 || len(a.failures) >= 4096 && len(times) == 0 {
+		return false
+	}
+	if failed {
+		a.failures[host] = append(times, now)
+	}
+	return true
+}
+
+func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtime, store storage.File, signer ssh.Signer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	defer func() {
+		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Printf("close SSH listener: %v", err)
+		}
+	}()
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return fmt.Errorf("initialize SSH authentication: %w", err)
+	}
+	dummyHash, err := auth.HashPassword(string(secret))
+	if err != nil {
+		return err
+	}
+	clear(secret)
+	attempts := &authAttempts{failures: make(map[string][]time.Time)}
+	denied := errors.New("authentication failed")
+	cfg := &ssh.ServerConfig{
+		MaxAuthTries: 3,
+		PasswordCallback: func(conn ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			if !attempts.allowed(conn.RemoteAddr(), false) {
+				return nil, denied
+			}
+			user := auth.FindUser(state.Running(), conn.User())
+			hash := dummyHash
+			if user != nil && user.PasswordHash != "" {
+				hash = user.PasswordHash
+			}
+			ok, err := auth.VerifyPassword(hash, string(password))
+			if err != nil {
+				log.Printf("SSH password verification error: %v", err)
+			}
+			if err != nil || !ok || user == nil || user.PasswordHash == "" {
+				attempts.allowed(conn.RemoteAddr(), true)
+				return nil, denied
+			}
+			return &ssh.Permissions{Extensions: map[string]string{"method": "password", "credential": hash}}, nil
+		},
+		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			user := auth.FindUser(state.Running(), conn.User())
+			if user != nil {
+				for _, value := range user.SSHKeys {
+					stored, _, _, _, err := ssh.ParseAuthorizedKey([]byte(value))
+					if err != nil {
+						log.Printf("invalid stored SSH public key: %v", err)
+						continue
+					}
+					if bytes.Equal(stored.Marshal(), key.Marshal()) {
+						return &ssh.Permissions{Extensions: map[string]string{"method": "key", "credential": value}}, nil
+					}
+				}
+			}
+			return nil, denied
+		},
+	}
+	cfg.AddHostKey(signer)
+	connections := make(chan struct{}, 4)
+	sessions := make(chan struct{}, 1)
+	go func() {
+		<-ctx.Done()
+		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Printf("close SSH listener: %v", err)
+		}
+	}()
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("accept SSH connection: %w", err)
+		}
+		select {
+		case connections <- struct{}{}:
+		default:
+			if err := conn.Close(); err != nil {
+				log.Printf("close excess SSH connection: %v", err)
+			}
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-connections }()
+			handleSSHConnection(ctx, conn, cfg, state, store, sessions)
+		}()
+	}
+}
+
+func credentialStillValid(state *nruntime.Runtime, conn *ssh.ServerConn) bool {
+	user := auth.FindUser(state.Running(), conn.User())
+	if user == nil || conn.Permissions == nil {
+		return false
+	}
+	credential := conn.Permissions.Extensions["credential"]
+	switch conn.Permissions.Extensions["method"] {
+	case "password":
+		return credential != "" && user.PasswordHash == credential
+	case "key":
+		for _, key := range user.SSHKeys {
+			if key == credential {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerConfig, state *nruntime.Runtime, store storage.File, sessions chan struct{}) {
+	defer netConn.Close()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			netConn.Close()
+		case <-done:
+		}
+	}()
+	if err := netConn.SetDeadline(time.Now().Add(90 * time.Second)); err != nil {
+		log.Printf("set SSH handshake deadline: %v", err)
+		return
+	}
+	conn, channels, requests, err := ssh.NewServerConn(netConn, cfg)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	if err := netConn.SetDeadline(time.Time{}); err != nil {
+		log.Printf("clear SSH handshake deadline: %v", err)
+		return
+	}
+	go ssh.DiscardRequests(requests)
+	for channel := range channels {
+		if channel.ChannelType() != "session" {
+			if err := channel.Reject(ssh.UnknownChannelType, "only interactive sessions are supported"); err != nil {
+				log.Printf("reject SSH channel: %v", err)
+			}
+			continue
+		}
+		handleSSHSession(ctx, conn, channel, state, store, sessions)
+	}
+}
+
+type sshPTY struct {
+	Term                    string
+	Width, Height           uint32
+	PixelWidth, PixelHeight uint32
+	Modes                   string
+}
+
+type sshWindow struct {
+	Width, Height           uint32
+	PixelWidth, PixelHeight uint32
+}
+
+func validTerminal(term string, width, height uint32) bool {
+	if len(term) == 0 || len(term) > 64 || width == 0 || height == 0 || width > 4096 || height > 4096 || uint64(width)*uint64(height) > 1<<20 {
+		return false
+	}
+	for _, r := range term {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.+", r)) {
+			return false
+		}
+	}
+	return true
+}
+
+func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.NewChannel, state *nruntime.Runtime, store storage.File, sessions chan struct{}) {
+	channel, requests, err := request.Accept()
+	if err != nil {
+		log.Printf("accept SSH session: %v", err)
+		return
+	}
+	defer channel.Close()
+	sessionCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var terminal sshPTY
+	var program *tea.Program
+	var finished <-chan struct{}
+	for req := range requests {
+		switch req.Type {
+		case "pty-req":
+			var requested sshPTY
+			ok := program == nil && ssh.Unmarshal(req.Payload, &requested) == nil &&
+				validTerminal(requested.Term, requested.Width, requested.Height)
+			if ok {
+				terminal = requested
+			}
+			if err := req.Reply(ok, nil); err != nil {
+				log.Printf("reply to SSH terminal request: %v", err)
+				return
+			}
+		case "shell":
+			ok := program == nil && terminal.Term != "" && credentialStillValid(state, conn)
+			if ok {
+				select {
+				case sessions <- struct{}{}:
+				default:
+					ok = false
+					if _, err := io.WriteString(channel, "Another NATT session is already active.\r\n"); err != nil {
+						log.Printf("write SSH session rejection: %v", err)
+					}
+				}
+			}
+			if err := req.Reply(ok, nil); err != nil {
+				if ok {
+					<-sessions
+				}
+				log.Printf("reply to SSH shell request: %v", err)
+				return
+			}
+			if !ok {
+				return
+			}
+			session := interpreter.New(state, appVersion())
+			session.SetStore(store)
+			if err := session.SetRemoteUser(conn.User()); err != nil {
+				<-sessions
+				log.Printf("initialize SSH session: %v", err)
+				return
+			}
+			input := newShellInput(session)
+			output, writer := newShellOutput(channel)
+			program = tea.NewProgram(shellModel{session: session, input: input, output: output},
+				tea.WithContext(sessionCtx), tea.WithInput(channel), tea.WithOutput(writer),
+				tea.WithEnvironment([]string{"TERM=" + terminal.Term}),
+				tea.WithWindowSize(int(terminal.Width), int(terminal.Height)), tea.WithoutSignalHandler())
+			done := make(chan struct{})
+			finished = done
+			go func() {
+				defer close(done)
+				defer close(output.done)
+				defer func() { <-sessions }()
+				status := uint32(0)
+				if _, err := program.Run(); err != nil {
+					log.Printf("SSH interactive session: %v", err)
+					status = 1
+				}
+				if _, err := channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status})); err != nil {
+					log.Printf("send SSH exit status: %v", err)
+				}
+				if err := channel.Close(); err != nil && !errors.Is(err, io.EOF) {
+					log.Printf("close SSH session: %v", err)
+				}
+			}()
+		case "window-change":
+			var size sshWindow
+			ok := program != nil && ssh.Unmarshal(req.Payload, &size) == nil &&
+				validTerminal(terminal.Term, size.Width, size.Height)
+			if ok {
+				program.Send(tea.WindowSizeMsg{Width: int(size.Width), Height: int(size.Height)})
+			}
+			if req.WantReply {
+				if err := req.Reply(ok, nil); err != nil {
+					log.Printf("reply to SSH resize: %v", err)
+					return
+				}
+			}
+		default:
+			if req.WantReply {
+				if err := req.Reply(false, nil); err != nil {
+					log.Printf("reject SSH request: %v", err)
+					return
+				}
+			}
+		}
+	}
+	if finished != nil {
+		cancel()
+		<-finished
+	}
+}

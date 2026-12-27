@@ -164,6 +164,70 @@ Task changes, including confirmed deletion, are not saved until `write memory`.
 Saved task IDs are not reused after deletion. Discarding unsaved changes with
 `reload` also discards IDs allocated only in those changes.
 
+## SSH server and users
+
+NATT can run locally as before, or serve its interactive shell over SSH. First,
+use the local shell under the OS account that will run the server to create
+and save an administrator:
+
+```text
+NATT# configure terminal
+NATT(config)# user admin
+NATT(config-user)*# privilege admin
+NATT(config-user)*# password
+Password:
+Confirm password:
+Password updated.
+NATT(config-user)*# end
+NATT*# write memory
+NATT# exit
+```
+
+Password entry is hidden and does not enter command history. Passwords are
+stored as salted Argon2id hashes, not plaintext. `password encrypted <hash>`
+is the saved configuration syntax; `encrypted` is retained as a Cisco-style
+keyword and the hash cannot be decrypted.
+
+Users may authenticate with either their password or an SSH public key. To add
+a key, enter user configuration mode and run `ssh-key "<public-key>"` with an
+OpenSSH-format public key. Multiple keys are supported. `no password` and
+`no ssh-key "<public-key>"` remove login methods; `no user <name>` removes a
+user. A new user defaults to `privilege read-only`; use `privilege admin` for
+full access. Read-only users can run `show`, `version`, `help`, and `exit`,
+but cannot change configuration. Their running and startup configuration
+displays redact password hashes and SSH keys; redacted output cannot be
+imported as configuration.
+
+Start the server and connect from another terminal:
+
+```sh
+./natt serve --listen 127.0.0.1:2222
+./natt connect admin@127.0.0.1 --port 2222
+```
+
+The server defaults to `127.0.0.1:2222`; select an appropriate private
+interface explicitly for remote access. The server requires at least one saved
+administrator with a password or key, permits one interactive session at a
+time, and does not provide an OS shell, command execution, or port forwarding.
+While the server is running, other local NATT processes cannot access the same
+configuration; use `natt connect` instead. The server holds running changes
+across disconnects, but, as in local mode, a restart discards changes that
+were not saved with `write memory`.
+
+The server prints its host-key fingerprint at startup. On first connection,
+verify the displayed fingerprint independently before entering `yes`.
+Accepted host keys are stored in the user's NATT `known_hosts`; a changed key
+is rejected. The server's private host key is stored separately as
+`ssh_host_ed25519_key` in the NATT configuration directory and should be
+protected and backed up. `natt connect` uses SSH agent keys when available;
+`--identity <path>` additionally selects a private key. Standard SSH clients
+can also connect, for example `ssh -p 2222 admin@127.0.0.1`.
+
+The configuration directory and files must be protected by the operating
+system. On Unix, NATT rejects a configuration directory writable by group or
+others and requires the SSH host key to be private. Anyone with local access
+to the server account and configuration can administer the installation.
+
 ## Configuration and persistence
 
 Changes apply to running-config in memory. `*` indicates unsaved changes.

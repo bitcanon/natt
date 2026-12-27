@@ -120,7 +120,7 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 		defer ticker.Stop()
 		for {
 			display := ansi.Strip(screen.Render())
-			if strings.TrimSpace(display) == want {
+			if strings.HasPrefix(display, want) && strings.TrimSpace(display) == want {
 				return
 			}
 			select {

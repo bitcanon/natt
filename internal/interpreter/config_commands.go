@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 )
 
@@ -15,12 +16,31 @@ func (s *Session) configure(words []string) error {
 	if s.mode == taskMode || s.mode == workTaskMode {
 		return s.configureTask(words)
 	}
+	if s.mode == userMode {
+		return s.configureUser(words)
+	}
 	if s.mode == configMode {
 		if len(words) != 2 || strings.TrimSpace(words[1]) == "" {
 			return fmt.Errorf(usageName, words[0])
 		}
 		name := words[1]
 		switch words[0] {
+		case "user":
+			if err := validUserName(name); err != nil {
+				return err
+			}
+			err := s.runtime.Update(func(c *model.Config) error {
+				if user := auth.FindUser(*c, name); user != nil {
+					name = user.Name
+				} else {
+					c.Users = append(c.Users, model.User{Name: name, Privilege: model.PrivilegeReadOnly})
+				}
+				return nil
+			})
+			if err == nil {
+				s.name, s.mode = name, userMode
+			}
+			return err
 		case "hostname":
 			for _, r := range name {
 				if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' {
@@ -118,15 +138,29 @@ func (s *Session) remove(words []string) error {
 	if len(words) == 0 {
 		return fmt.Errorf(usageNoSetting)
 	}
+	if s.mode == userMode {
+		return s.removeUserField(words)
+	}
 	if s.mode == configMode {
 		if len(words) != 2 {
 			return fmt.Errorf(usageNoResource)
 		}
-		kind, err := resolve(words[0], []string{"project", "tag"})
+		kind, err := resolve(words[0], []string{"project", "tag", "user"})
 		if err != nil {
 			return err
 		}
 		name := words[1]
+		if kind == "user" {
+			return s.updateUsers(func(cfg *model.Config) error {
+				for i, user := range cfg.Users {
+					if strings.EqualFold(user.Name, name) {
+						cfg.Users = append(cfg.Users[:i], cfg.Users[i+1:]...)
+						return nil
+					}
+				}
+				return fmt.Errorf("user %q not found", name)
+			})
+		}
 		return s.runtime.Update(func(c *model.Config) error {
 			if kind == "project" {
 				for i, project := range c.Projects {

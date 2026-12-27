@@ -1,0 +1,365 @@
+package cmd
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"charm.land/cvt"
+	"github.com/bitcanon/natt/internal/auth"
+	"github.com/bitcanon/natt/internal/model"
+	nruntime "github.com/bitcanon/natt/internal/runtime"
+	"github.com/bitcanon/natt/internal/storage"
+	"github.com/charmbracelet/x/ansi"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+func testSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+func TestHostKeysArePersistentAndVerified(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "host_key")
+	first, err := loadHostKey(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := loadHostKey(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first.PublicKey().Marshal()) != string(second.PublicKey().Marshal()) {
+		t.Fatal("server host key changed across restarts")
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadHostKey(path); err == nil {
+			t.Fatal("insecure host-key permissions accepted")
+		}
+	}
+	known := filepath.Join(dir, "known_hosts")
+	address := "127.0.0.1:2222"
+	if err := os.WriteFile(known, []byte(knownhosts.Line([]string{address}, first.PublicKey())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 2222}
+	check := hostKeyCallback(known)
+	if err := check(address, remote, first.PublicKey()); err != nil {
+		t.Fatalf("known SSH host was rejected: %v", err)
+	}
+	if err := check(address, remote, testSigner(t).PublicKey()); err == nil {
+		t.Fatal("changed SSH host key was accepted")
+	}
+}
+
+func TestSSHServerSessions(t *testing.T) {
+	hostKey, userKey := testSigner(t), testSigner(t)
+	adminHash, err := auth.HashPassword("administrator password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readerHash, err := auth.HashPassword("reader password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(userKey.PublicKey())))
+	cfg := model.Default()
+	cfg.Version = "test"
+	cfg.Users = []model.User{
+		{Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: adminHash},
+		{Name: "reader", Privilege: model.PrivilegeReadOnly, PasswordHash: readerHash, SSHKeys: []string{key}},
+	}
+	store := storage.File{Path: filepath.Join(t.TempDir(), "startup.config")}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(cfg)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- serveSSH(ctx, listener, state, store, hostKey) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-serverDone:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("SSH server did not stop")
+		}
+	}()
+	dial := func(username string, method ssh.AuthMethod) (*ssh.Client, error) {
+		return ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+			User: username, Auth: []ssh.AuthMethod{method}, Timeout: 5 * time.Second,
+			HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+				if string(key.Marshal()) != string(hostKey.PublicKey().Marshal()) {
+					return fmt.Errorf("unexpected host key")
+				}
+				return nil
+			},
+		})
+	}
+	if client, err := dial("admin", ssh.Password("wrong")); err == nil {
+		client.Close()
+		t.Fatal("incorrect password accepted")
+	}
+	client, err := dial("admin", ssh.Password("administrator password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Run("echo forbidden"); err == nil {
+		t.Fatal("SSH exec request was accepted")
+	}
+	session.Close()
+
+	admin := openTestSSHScreen(t, client)
+	admin.await("NATT# ")
+	admin.send("configure terminal\r")
+	admin.await("NATT(config)# ")
+	admin.send("project remote\r")
+	admin.await("NATT(config-project)*# ")
+	admin.send("end\r")
+	admin.await("NATT*# ")
+
+	second, err := dial("reader", ssh.PublicKeys(userKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy, err := second.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := busy.RequestPty("xterm-256color", 24, 80, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := busy.Shell(); err == nil {
+		t.Fatal("second simultaneous interactive session was accepted")
+	}
+	busy.Close()
+	second.Close()
+	stale, err := dial("reader", ssh.Password("reader password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		input string
+		want  string
+	}{
+		{"configure terminal\r", "NATT(config)*# "},
+		{"user reader\r", "NATT(config-user)*# "},
+		{"password\r", "Password: "},
+		{"updated password\r", "Confirm password: "},
+		{"updated password\r", "Password updated."},
+		{"end\r", "NATT*# "},
+	} {
+		admin.send(step.input)
+		admin.await(step.want)
+	}
+	admin.send("exit\r")
+	admin.wait(t)
+	client.Close()
+
+	staleSession, err := stale.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := staleSession.RequestPty("xterm-256color", 24, 80, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := staleSession.Shell(); err == nil {
+		t.Fatal("session authenticated with a replaced password was accepted")
+	}
+	staleSession.Close()
+	stale.Close()
+	if rejected, err := dial("reader", ssh.Password("reader password")); err == nil {
+		rejected.Close()
+		t.Fatal("replaced password was accepted")
+	}
+	passwordClient, err := dial("reader", ssh.Password("updated password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	passwordClient.Close()
+
+	reader, err := dial("reader", ssh.PublicKeys(userKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := openTestSSHScreen(t, reader)
+	screen.await("NATT*# ")
+	screen.send("show projects\r")
+	screen.await("remote")
+	screen.send("configure terminal\r")
+	screen.await("% unknown command")
+	screen.send("\x03show running-config\r")
+	screen.await("password encrypted <redacted>")
+	display := ansi.Strip(screen.screen.Render())
+	newReaderHash := auth.FindUser(state.Running(), "reader").PasswordHash
+	for _, secret := range []string{adminHash, readerHash, newReaderHash, key} {
+		if strings.Contains(display, secret) {
+			t.Fatal("read-only SSH session exposed credentials")
+		}
+	}
+	screen.screen.Resize(30, 8)
+	if err := screen.session.WindowChange(8, 30); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := screen.session.SendRequest("natt-test-sync", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	screen.send("\x0c")
+	screen.awaitOnly("NATT*#")
+	screen.send("version\r")
+	screen.await("natt dev")
+	screen.send("\x0c\x0c")
+	screen.awaitOnly("NATT*#")
+	screen.send("\x0cshow version\r")
+	screen.await("--More--")
+	screen.await("NATT Software")
+	screen.send("q")
+	screen.awaitPagerClosed()
+	screen.send("\x0c")
+	screen.awaitOnly("NATT*#")
+	screen.send("exit\r")
+	screen.wait(t)
+	reader.Close()
+}
+
+type testSSHScreen struct {
+	t       *testing.T
+	session *ssh.Session
+	input   io.WriteCloser
+	screen  *cvt.SafeEmulator
+}
+
+func openTestSSHScreen(t *testing.T, client *ssh.Client) *testSSHScreen {
+	t.Helper()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := session.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := session.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.RequestPty("xterm-256color", 24, 80, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	screen := cvt.NewSafeEmulator(80, 24)
+	t.Cleanup(func() { screen.Close() })
+	go io.Copy(io.Discard, screen)
+	go io.Copy(screen, output)
+	return &testSSHScreen{t: t, session: session, input: input, screen: screen}
+}
+
+func (s *testSSHScreen) send(text string) {
+	s.t.Helper()
+	if _, err := io.WriteString(s.input, text); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *testSSHScreen) await(text string) {
+	s.t.Helper()
+	deadline := time.After(5 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		display := ansi.Strip(s.screen.Render())
+		if strings.Contains(display, text) {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			s.t.Fatalf("waiting for %q; screen:\n%s", text, display)
+		}
+	}
+}
+
+func (s *testSSHScreen) awaitOnly(text string) {
+	s.t.Helper()
+	deadline := time.After(5 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		display := ansi.Strip(s.screen.Render())
+		if strings.HasPrefix(display, text) && strings.TrimSpace(display) == text {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			s.t.Fatalf("waiting for cleared screen %q; screen:\n%s", text, display)
+		}
+	}
+}
+
+func (s *testSSHScreen) awaitPagerClosed() {
+	s.t.Helper()
+	deadline := time.After(5 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		display := ansi.Strip(s.screen.Render())
+		if !strings.Contains(display, "--More--") && strings.Contains(display, "NATT*#") {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			s.t.Fatalf("waiting for pager to close; screen:\n%s", display)
+		}
+	}
+}
+
+func (s *testSSHScreen) wait(t *testing.T) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- s.session.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("SSH session: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SSH session did not exit")
+	}
+}

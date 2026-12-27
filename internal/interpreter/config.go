@@ -42,11 +42,11 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 	scanner := bufio.NewScanner(strings.NewReader(text))
 	scanner.Buffer(make([]byte, 4096), 4*1024*1024)
 	line, seenVersion, seenNextID, ended := offset, false, false, false
-	var projects, tags []string
+	var projects, tags, users []string
 	for scanner.Scan() {
 		line++
 		text := scanner.Text()
-		if strings.TrimSpace(text) == "!" && (s.mode == projectMode || s.mode == tagMode || s.mode == taskMode) {
+		if strings.TrimSpace(text) == "!" && (s.mode == projectMode || s.mode == tagMode || s.mode == taskMode || s.mode == userMode) {
 			if _, err := s.Execute("exit"); err != nil {
 				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
 			}
@@ -116,10 +116,12 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 		if command == "exit" || command == "help" || command == "no" || command == "rename" || command == "task" {
 			return model.Config{}, fmt.Errorf("line %d: command %q is not valid in a configuration file", line, words[0])
 		}
-		if s.mode == configMode && len(words) == 2 && (command == "project" || command == "tag") {
+		if s.mode == configMode && len(words) == 2 && (command == "project" || command == "tag" || command == "user") {
 			seen := &projects
 			if command == "tag" {
 				seen = &tags
+			} else if command == "user" {
+				seen = &users
 			}
 			for _, name := range *seen {
 				if strings.EqualFold(name, words[1]) {
@@ -170,6 +172,16 @@ func Format(cfg model.Config) string {
 		fmt.Fprintf(&out, "next-task-id %d\n", cfg.NextTaskID)
 	}
 	out.WriteString("!\n")
+	for _, user := range cfg.Users {
+		fmt.Fprintf(&out, "user %s\n privilege %s\n", configWord(user.Name), user.Privilege)
+		if user.PasswordHash != "" {
+			fmt.Fprintf(&out, " password encrypted %s\n", user.PasswordHash)
+		}
+		for _, key := range user.SSHKeys {
+			fmt.Fprintf(&out, " ssh-key %s\n", strconv.Quote(key))
+		}
+		out.WriteString("!\n")
+	}
 	for _, p := range cfg.Projects {
 		fmt.Fprintf(&out, "project %s\n", configWord(p.Name))
 		if p.Description != "" {

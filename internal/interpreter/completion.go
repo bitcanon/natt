@@ -36,7 +36,7 @@ func (s *Session) CompletionUsage(line string) string {
 		if err != nil {
 			return ""
 		}
-		if s.mode == configMode && (command == "project" || command == "tag") {
+		if s.mode == configMode && (command == "project" || command == "tag" || command == "user") {
 			return fmt.Sprintf(usageName, command)
 		}
 		if s.mode == configMode && command == "task" {
@@ -81,7 +81,7 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 		return nil
 	}
 	if command, err := resolve(words[0], s.keywords()); err == nil {
-		if (command == "project" || command == "tag" || command == "task") && s.mode == configMode ||
+		if (command == "project" || command == "tag" || command == "task" || command == "user") && s.mode == configMode ||
 			command == "task" && s.mode == workProjectMode ||
 			command == "description" && (s.mode == projectMode || s.mode == tagMode || s.mode == workProjectMode) ||
 			(command == "project" || command == "tag" || command == "title" || command == "notes" || command == "due") && (s.mode == taskMode || s.mode == workTaskMode) {
@@ -158,6 +158,8 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			}
 		case len(words) == 2 && command == "priority" && (s.mode == taskMode || s.mode == workTaskMode):
 			choices = taskPriorityChoices
+		case len(words) == 2 && command == "privilege" && s.mode == userMode:
+			choices = []Completion{{"admin", "Full access"}, {"read-only", "Read-only access"}}
 		case len(words) == 2 && command == "project" && (s.mode == taskMode || s.mode == workTaskMode):
 			choices = append([]Completion{{"default", taskDefaultProjectDescription}}, s.resourceChoices("project", taskProjectDescription)...)
 		case command == "tag" && (s.mode == taskMode || s.mode == workTaskMode):
@@ -176,13 +178,15 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				choices = removeProjectFieldChoices
 			case tagMode:
 				choices = removeTagFieldChoices
+			case userMode:
+				choices = []Completion{{"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}}
 			case taskMode, workTaskMode:
 				choices = taskRemoveChoices
 			}
-		case len(words) == 2 && s.mode == configMode && (command == "project" || command == "tag"):
+		case len(words) == 2 && s.mode == configMode && (command == "project" || command == "tag" || command == "user"):
 			choices = s.resourceChoices(command, editResourceDescriptions[command])
 		case len(words) == 3 && command == "no" && s.mode == configMode:
-			kind, _ := resolve(words[1], []string{"project", "tag", "task"})
+			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user"})
 			if kind == "task" {
 				choices = s.taskChoices(taskDeleteDescription)
 			} else {
@@ -287,6 +291,10 @@ func (s *Session) resourceChoices(kind, description string) []Completion {
 	} else if kind == "tag" {
 		for _, tag := range cfg.Tags {
 			choices = append(choices, Completion{tag.Name, description})
+		}
+	} else if kind == "user" {
+		for _, user := range cfg.Users {
+			choices = append(choices, Completion{user.Name, description})
 		}
 	}
 	return choices

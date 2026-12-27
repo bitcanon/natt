@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 )
@@ -19,6 +20,7 @@ const (
 	taskMode
 	workProjectMode
 	workTaskMode
+	userMode
 )
 
 // Store provides startup-config persistence.
@@ -29,14 +31,15 @@ type Store interface {
 
 // Session executes commands against an in-memory runtime.
 type Session struct {
-	runtime *nruntime.Runtime
-	mode    mode
-	name    string
-	taskID  int
-	version string
-	started time.Time
-	store   Store
-	loading bool
+	runtime   *nruntime.Runtime
+	mode      mode
+	name      string
+	taskID    int
+	version   string
+	started   time.Time
+	principal string
+	store     Store
+	loading   bool
 }
 
 // New creates a command session.
@@ -46,6 +49,23 @@ func New(r *nruntime.Runtime, version string) *Session {
 
 // SetStore supplies startup-config persistence for this session.
 func (s *Session) SetStore(store Store) { s.store = store }
+
+// SetRemoteUser enables authorization for an authenticated remote user.
+func (s *Session) SetRemoteUser(name string) error {
+	if name == "" || auth.FindUser(s.runtime.Running(), name) == nil {
+		return fmt.Errorf("authenticated user is unavailable")
+	}
+	s.principal = name
+	return nil
+}
+
+func (s *Session) readOnly() bool {
+	if s.principal == "" {
+		return false
+	}
+	user := auth.FindUser(s.runtime.Running(), s.principal)
+	return user == nil || user.Privilege != model.PrivilegeAdmin
+}
 
 // Prompt returns the current mode and unsaved-state indicator.
 func (s *Session) Prompt() string {
@@ -63,6 +83,8 @@ func (s *Session) Prompt() string {
 		label = fmt.Sprintf("(project-%s)", s.name)
 	case workTaskMode:
 		label = fmt.Sprintf("(project-%s-task-%d)", s.name, s.taskID)
+	case userMode:
+		label = "(config-user)"
 	}
 	dirty := ""
 	if s.runtime.Dirty() {
@@ -78,10 +100,14 @@ type Result struct {
 	Exit              bool
 	ConfirmReload     bool
 	ConfirmDeleteTask int
+	RequestPassword   bool
 }
 
 // Execute parses and executes one command.
 func (s *Session) Execute(line string) (Result, error) {
+	if s.principal != "" && auth.FindUser(s.runtime.Running(), s.principal) == nil {
+		return Result{}, fmt.Errorf("authenticated user is no longer available")
+	}
 	words, err := tokenize(line)
 	if err != nil {
 		return Result{}, err
@@ -176,13 +202,17 @@ func (s *Session) Execute(line string) (Result, error) {
 		}
 	case "no":
 		if s.mode == configMode && len(words) >= 2 {
-			kind, err := resolve(words[1], []string{"project", "tag", "task"})
+			kind, err := resolve(words[1], []string{"project", "tag", "task", "user"})
 			if err != nil {
 				return Result{}, err
 			}
 			if kind == "task" {
 				return s.requestDeleteTask(words[2:])
 			}
+		}
+	case "password":
+		if s.mode == userMode && len(words) == 1 && !s.loading {
+			return Result{RequestPassword: true}, nil
 		}
 	case "rename":
 		return Result{}, s.renameProject(words[1:])
@@ -192,6 +222,9 @@ func (s *Session) Execute(line string) (Result, error) {
 
 // ApplyConfiguration replaces running-config without saving it.
 func (s *Session) ApplyConfiguration(cfg model.Config) error {
+	if s.readOnly() {
+		return fmt.Errorf("permission denied")
+	}
 	if s.mode != execMode {
 		return fmt.Errorf("configuration can only be loaded in privileged mode")
 	}
@@ -206,6 +239,9 @@ func (s *Session) ApplyConfiguration(cfg model.Config) error {
 
 // ConfirmReload reloads startup-config after the caller has confirmed.
 func (s *Session) ConfirmReload() (Result, error) {
+	if s.readOnly() {
+		return Result{}, fmt.Errorf("permission denied")
+	}
 	if s.store == nil {
 		return Result{}, fmt.Errorf("startup-config storage is unavailable")
 	}
@@ -238,16 +274,21 @@ func resolve(word string, choices []string) (string, error) {
 }
 
 func (s *Session) keywords() []string {
+	if s.readOnly() {
+		return []string{"show", "version", "help", "exit", "quit"}
+	}
 	common := []string{"exit", "end", "help"}
 	switch s.mode {
 	case execMode:
 		return append(common, "show", "configure", "work", "write", "reload", "version", "quit")
 	case configMode:
-		return append(common, "project", "tag", "task", "rename", "hostname", "no")
+		return append(common, "project", "tag", "task", "user", "rename", "hostname", "no")
 	case projectMode:
 		return append(common, "description", "status", "color", "no")
 	case tagMode:
 		return append(common, "description", "no")
+	case userMode:
+		return append(common, "privilege", "password", "ssh-key", "no")
 	case taskMode, workTaskMode:
 		return append(common, "title", "project", "tag", "status", "priority", "due", "notes", "no")
 	case workProjectMode:

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -126,7 +127,8 @@ func TestClearScreenPreservesInput(t *testing.T) {
 		input.Focus()
 		input.SetValue("answer")
 		input.SetCursor(3)
-		m := shellModel{session: session, input: input, confirm: confirm, deleteTask: 1, history: []string{"version"}, pos: 1, draft: "draft"}
+		output, _ := newShellOutput(io.Discard)
+		m := shellModel{session: session, input: input, output: output, confirm: confirm, deleteTask: 1, history: []string{"version"}, pos: 1, draft: "draft"}
 		updated, command := m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
 		got := updated.(shellModel)
 		if command == nil ||
@@ -135,6 +137,53 @@ func TestClearScreenPreservesInput(t *testing.T) {
 			!reflect.DeepEqual(got.history, m.history) {
 			t.Fatalf("Ctrl+L changed shell state (confirmation=%v)", confirm)
 		}
+		updated, _ = got.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+		got = updated.(shellModel)
+		if got.input.Value() != "answer" {
+			t.Fatal("input was processed before the screen was cleared")
+		}
+		updated, _ = got.Update(screenClearedMsg{})
+		got = updated.(shellModel)
+		if got.input.Value() != "ansxwer" {
+			t.Fatalf("queued input was not restored: %q", got.input.Value())
+		}
+	}
+}
+
+func TestPasswordEntryIsHidden(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, line := range []string{"configure terminal", "user admin", "privilege admin"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	m := shellModel{session: session, input: input}
+	enter := func(value string) {
+		t.Helper()
+		m.input.SetValue(value)
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+	}
+	enter("password")
+	if m.passwordStage != 1 || m.input.EchoMode != textinput.EchoNone {
+		t.Fatal("password prompt is not hidden")
+	}
+	m.input.SetValue("sensitive-password")
+	if strings.Contains(m.View().Content, "sensitive-password") {
+		t.Fatal("password visible in the prompt")
+	}
+	enter("sensitive-password")
+	enter("sensitive-password")
+	if m.passwordStage != 0 || m.passwordFirst != "" || m.input.EchoMode != textinput.EchoNormal ||
+		strings.Contains(strings.Join(m.history, " "), "sensitive-password") {
+		t.Fatal("password remained in shell state or history")
+	}
+	enter("password plaintext-is-invalid")
+	if m.input.Value() != "" || strings.Contains(strings.Join(m.history, " "), "plaintext-is-invalid") {
+		t.Fatal("invalid inline password remained in input or history")
 	}
 }
 

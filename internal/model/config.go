@@ -12,6 +12,7 @@ type Config struct {
 	Projects   []Project
 	Tags       []Tag
 	Tasks      []Task
+	Users      []User
 	NextTaskID int
 }
 
@@ -26,8 +27,12 @@ func (c Config) Clone() Config {
 	copy.Projects = append([]Project(nil), c.Projects...)
 	copy.Tags = append([]Tag(nil), c.Tags...)
 	copy.Tasks = append([]Task(nil), c.Tasks...)
+	copy.Users = append([]User(nil), c.Users...)
 	for i := range copy.Tasks {
 		copy.Tasks[i].Tags = append([]string(nil), c.Tasks[i].Tags...)
+	}
+	for i := range copy.Users {
+		copy.Users[i].SSHKeys = append([]string(nil), c.Users[i].SSHKeys...)
 	}
 	return copy
 }
@@ -46,6 +51,9 @@ func (c *Config) Normalize() {
 	if len(c.Tasks) == 0 {
 		c.Tasks = nil
 	}
+	if len(c.Users) == 0 {
+		c.Users = nil
+	}
 	sort.Slice(c.Projects, func(i, j int) bool {
 		return strings.ToLower(c.Projects[i].Name) < strings.ToLower(c.Projects[j].Name)
 	})
@@ -61,4 +69,13 @@ func (c *Config) Normalize() {
 		})
 	}
 	sort.Slice(c.Tasks, func(i, j int) bool { return c.Tasks[i].ID < c.Tasks[j].ID })
+	sort.Slice(c.Users, func(i, j int) bool {
+		return strings.ToLower(c.Users[i].Name) < strings.ToLower(c.Users[j].Name)
+	})
+	for i := range c.Users {
+		if len(c.Users[i].SSHKeys) == 0 {
+			c.Users[i].SSHKeys = nil
+		}
+		sort.Strings(c.Users[i].SSHKeys)
+	}
 }

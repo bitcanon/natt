@@ -18,7 +18,7 @@ const (
 	usageName          = "usage: %s <name>"
 	usageValue         = "usage: %s <value>"
 	usageNoSetting     = "usage: no <setting>"
-	usageNoResource    = "usage: no project|tag <name>"
+	usageNoResource    = "usage: no project|tag|user <name>"
 	usageShowProject   = "usage: show project <name>"
 	usageShowTag       = "usage: show tag <name>|brief"
 	usageShowProjects  = "usage: show projects [active|completed|archived]"
@@ -38,9 +38,10 @@ const (
 
 	showHelp        = "show version | status | projects | project | tag | tasks | task | running-config | startup-config\n"
 	execHelp        = "show [version|status|projects|project|tag|tasks|task|running-config|startup-config]\nconfigure terminal\nwork project <name>\nwrite memory\nreload\nversion\nhelp\nexit\n"
-	configHelp      = "project <name>\ntag <name>\ntask new <title>\ntask <id>\nhostname <name>\nno project <name>\nno tag <name>\nno task <id>\nrename project <old-name> <new-name>\nexit\nend\n"
+	configHelp      = "project <name>\ntag <name>\ntask new <title>\ntask <id>\nuser <name>\nhostname <name>\nno project <name>\nno tag <name>\nno task <id>\nno user <name>\nrename project <old-name> <new-name>\nexit\nend\n"
 	projectHelp     = "description <text>\nstatus <active|completed|archived>\ncolor <color>\nno description\nno color\nexit\nend\n"
 	tagHelp         = "description <text>\nno description\nexit\nend\n"
+	userHelp        = "privilege <admin|read-only>\npassword\npassword encrypted <hash>\nssh-key <public-key>\nno password\nno ssh-key <public-key>\nexit\nend\n"
 	taskHelp        = "title <text>\nproject <name>\ntag <name> [<name>...]\nstatus <pending|in-progress|completed>\npriority <low|normal|high>\ndue <YYYY-MM-DD>\nnotes <text>\nno project\nno tag <name>\nno priority\nno due\nno notes\nexit\nend\n"
 	workProjectHelp = "show task brief [all|pending|in-progress|completed]\nshow task <id>\ntask <id>\ndescription <text>\nstatus <active|completed|archived>\ncolor <color>\nno description\nno color\nexit\nend\n"
 	workDefaultHelp = "show task brief [all|pending|in-progress|completed]\nshow task <id>\ntask <id>\nexit\nend\n"
@@ -66,6 +67,10 @@ var keywordDescriptions = map[string]string{
 	"color":       "Set the project color",
 	"task":        "Create or edit a task",
 	"rename":      "Rename a project",
+	"user":        "Create or edit a user",
+	"privilege":   "Set the user's privilege",
+	"password":    "Set the user's password",
+	"ssh-key":     "Add an SSH public key",
 	"title":       "Set the task title",
 	"priority":    "Set the task priority",
 	"due":         "Set the due date",
@@ -97,7 +102,7 @@ var projectStatusChoices = []Completion{
 	{"completed", "Set the project status to completed"},
 	{"archived", "Set the project status to archived"},
 }
-var removeResourceChoices = []Completion{{"project", "Delete a project"}, {"tag", "Delete a tag"}, {"task", "Delete a task"}}
+var removeResourceChoices = []Completion{{"project", "Delete a project"}, {"tag", "Delete a tag"}, {"task", "Delete a task"}, {"user", "Delete a user"}}
 var removeProjectFieldChoices = []Completion{{"description", "Remove the description"}, {"color", "Remove the color"}}
 var removeTagFieldChoices = []Completion{{"description", "Remove the description"}}
 var showProjectStatusChoices = []Completion{
@@ -105,8 +110,8 @@ var showProjectStatusChoices = []Completion{
 	{"completed", "show completed projects"},
 	{"archived", "show archived projects"},
 }
-var editResourceDescriptions = map[string]string{"project": "Edit this project", "tag": "Edit this tag"}
-var deleteResourceDescriptions = map[string]string{"project": "Delete this project", "tag": "Delete this tag"}
+var editResourceDescriptions = map[string]string{"project": "Edit this project", "tag": "Edit this tag", "user": "Edit this user"}
+var deleteResourceDescriptions = map[string]string{"project": "Delete this project", "tag": "Delete this tag", "user": "Delete this user"}
 var showResourceDescriptions = map[string]string{"project": "Show project details", "tag": "Show tag details"}
 var showTagBriefDescription = "Show tags"
 var taskStatusChoices = []Completion{
@@ -155,6 +160,9 @@ var renameProjectChoice = Completion{"project", "Rename a project"}
 
 // Help describes commands in the current mode.
 func (s *Session) Help() string {
+	if s.readOnly() {
+		return "show [version|status|projects|project|tag|tasks|task|running-config|startup-config]\nversion\nhelp\nexit\n"
+	}
 	switch s.mode {
 	case configMode:
 		return configHelp
@@ -162,6 +170,8 @@ func (s *Session) Help() string {
 		return projectHelp
 	case tagMode:
 		return tagHelp
+	case userMode:
+		return userHelp
 	case taskMode, workTaskMode:
 		return taskHelp
 	case workProjectMode:

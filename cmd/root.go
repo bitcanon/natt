@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -16,6 +17,7 @@ import (
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
 	"github.com/charmbracelet/x/term"
+	"github.com/gofrs/flock"
 )
 
 var buildVersion string
@@ -36,31 +38,56 @@ func appVersion() string {
 }
 
 // Execute starts the CLI and loads startup-config once for the session.
-func Execute() error {
+func Execute() (resultErr error) {
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "connect" {
+		return connect(args[1:])
+	}
 	paths, err := config.UserPaths()
 	if err != nil {
 		return err
 	}
+	if err := ensureConfigDir(paths.Directory); err != nil {
+		return err
+	}
+	lock := flock.New(filepath.Join(paths.Directory, "startup.lock"))
+	locked, err := lock.TryLock()
+	if err != nil {
+		return fmt.Errorf("lock configuration: %w", err)
+	}
+	if !locked {
+		return fmt.Errorf("configuration is in use by another NATT process")
+	}
+	defer func() {
+		if err := lock.Close(); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("unlock configuration: %w", err))
+		}
+	}()
 	store := storage.File{Path: paths.StartupConfig}
 	startup, err := store.Load()
 	if err != nil {
 		return err
 	}
-	session := interpreter.New(nruntime.New(startup), appVersion())
+	runtime := nruntime.New(startup)
+	session := interpreter.New(runtime, appVersion())
 	session.SetStore(store)
-	args := os.Args[1:]
 	if len(args) > 0 {
 		switch args[0] {
+		case "serve":
+			return serveCommand(args[1:], paths, runtime, store)
 		case "--version":
 			if len(args) != 1 {
 				return fmt.Errorf(interpreter.UsageVersionFlag)
 			}
 			args = []string{"version"}
-		case "--help", "-h":
-			if len(args) != 1 {
+		case "--help", "-h", "help":
+			if len(args) == 1 {
+				_, err := io.WriteString(os.Stdout, session.Help()+"\nCLI: natt serve [--listen host:port]\n     natt connect [--port port] [--identity key] user@host\n")
+				return err
+			}
+			if args[0] != "help" {
 				return fmt.Errorf(interpreter.UsageHelpFlag)
 			}
-			args = []string{"help"}
 		case "shell":
 			if len(args) != 1 {
 				return fmt.Errorf(interpreter.UsageShell)
@@ -87,6 +114,9 @@ func Execute() error {
 		}
 		if result.ConfirmDeleteTask != 0 {
 			return fmt.Errorf("task deletion requires interactive confirmation")
+		}
+		if result.RequestPassword {
+			return fmt.Errorf("password entry requires an interactive prompt")
 		}
 		_, err = io.WriteString(os.Stdout, result.Output)
 		return err
@@ -136,6 +166,9 @@ func runInput(session *interpreter.Session, input io.Reader, output, errorOutput
 		if err == nil && result.ConfirmDeleteTask != 0 {
 			err = fmt.Errorf("task deletion requires interactive confirmation")
 		}
+		if err == nil && result.RequestPassword {
+			err = fmt.Errorf("password entry requires an interactive prompt")
+		}
 		if err != nil {
 			if _, writeErr := fmt.Fprintf(errorOutput, "line %d: %v\n", line, err); writeErr != nil {
 				return writeErr
@@ -181,7 +214,7 @@ func completeArgs(session *interpreter.Session, args []string, out io.Writer) er
 		args = []string{""}
 	}
 	if len(args) == 1 {
-		for _, candidate := range []string{"completion", "shell"} {
+		for _, candidate := range []string{"completion", "connect", "serve", "shell"} {
 			if strings.HasPrefix(candidate, args[0]) {
 				if _, err := fmt.Fprintln(out, candidate); err != nil {
 					return err
@@ -206,6 +239,23 @@ func completeArgs(session *interpreter.Session, args []string, out io.Writer) er
 		if _, err := fmt.Fprintln(out, candidate); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func ensureConfigDir(path string) error {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return fmt.Errorf("create configuration directory: %w", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("stat configuration directory: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("configuration path %q is not a directory", path)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("configuration directory %q must not be writable by group or others", path)
 	}
 	return nil
 }

@@ -123,6 +123,16 @@ func (s *Session) displayConfig(cfg model.Config) string {
 	if cfg.Version == "" {
 		cfg.Version = s.version
 	}
+	if s.readOnly() {
+		for i := range cfg.Users {
+			if cfg.Users[i].PasswordHash != "" {
+				cfg.Users[i].PasswordHash = "<redacted>"
+			}
+			for j := range cfg.Users[i].SSHKeys {
+				cfg.Users[i].SSHKeys[j] = "<redacted>"
+			}
+		}
+	}
 	body := Format(cfg)
 	return fmt.Sprintf("Building configuration...\nCurrent configuration : %d bytes\n%s", len(body), body)
 }

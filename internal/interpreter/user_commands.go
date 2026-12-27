@@ -1,0 +1,160 @@
+package interpreter
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/bitcanon/natt/internal/auth"
+	"github.com/bitcanon/natt/internal/model"
+)
+
+func validUserName(name string) error {
+	if len(name) == 0 || len(name) > 64 {
+		return fmt.Errorf("username must be between 1 and 64 characters")
+	}
+	for i, r := range name {
+		alphanumeric := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+		if !alphanumeric && (i == 0 || r != '-' && r != '_' && r != '.') {
+			return fmt.Errorf("username must start with a letter or digit and contain only letters, digits, '.', '_' or '-'")
+		}
+	}
+	return nil
+}
+
+// IsPasswordCommand identifies password commands so the shell does not record them.
+func (s *Session) IsPasswordCommand(line string) bool {
+	if s.mode != userMode {
+		return false
+	}
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return false
+	}
+	command, err := resolve(fields[0], s.keywords())
+	return err == nil && command == "password"
+}
+
+func (s *Session) updateUsers(change func(*model.Config) error) error {
+	return s.runtime.Update(func(cfg *model.Config) error {
+		if err := change(cfg); err != nil {
+			return err
+		}
+		if s.principal != "" && !auth.HasAdmin(*cfg) {
+			return fmt.Errorf("at least one administrator with a login method is required")
+		}
+		return nil
+	})
+}
+
+func (s *Session) configureUser(words []string) error {
+	switch words[0] {
+	case "privilege":
+		if len(words) != 2 {
+			return fmt.Errorf("usage: privilege admin|read-only")
+		}
+		role, err := resolve(words[1], []string{"admin", "read-only"})
+		if err != nil {
+			return err
+		}
+		return s.updateUsers(func(cfg *model.Config) error {
+			user := auth.FindUser(*cfg, s.name)
+			if user == nil {
+				return fmt.Errorf("user %q not found", s.name)
+			}
+			user.Privilege = model.Privilege(role)
+			return nil
+		})
+	case "password":
+		if len(words) != 3 {
+			return fmt.Errorf("usage: password | password encrypted <hash>")
+		}
+		if _, err := resolve(words[1], []string{"encrypted"}); err != nil {
+			return err
+		}
+		if err := auth.ValidateHash(words[2]); err != nil {
+			return err
+		}
+		return s.setPasswordHash(words[2])
+	case "ssh-key":
+		if len(words) < 2 {
+			return fmt.Errorf("usage: ssh-key <public-key>")
+		}
+		key, err := auth.NormalizeKey(strings.Join(words[1:], " "))
+		if err != nil {
+			return err
+		}
+		return s.updateUsers(func(cfg *model.Config) error {
+			user := auth.FindUser(*cfg, s.name)
+			if user == nil {
+				return fmt.Errorf("user %q not found", s.name)
+			}
+			for _, existing := range user.SSHKeys {
+				if existing == key {
+					return nil
+				}
+			}
+			user.SSHKeys = append(user.SSHKeys, key)
+			return nil
+		})
+	}
+	return fmt.Errorf("unknown user setting %q", words[0])
+}
+
+// SetPassword hashes a password entered through the interactive hidden prompt.
+func (s *Session) SetPassword(password string) error {
+	if s.mode != userMode || s.readOnly() {
+		return fmt.Errorf("permission denied")
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	return s.setPasswordHash(hash)
+}
+
+func (s *Session) setPasswordHash(hash string) error {
+	return s.updateUsers(func(cfg *model.Config) error {
+		user := auth.FindUser(*cfg, s.name)
+		if user == nil {
+			return fmt.Errorf("user %q not found", s.name)
+		}
+		user.PasswordHash = hash
+		return nil
+	})
+}
+
+func (s *Session) removeUserField(words []string) error {
+	if len(words) == 0 {
+		return fmt.Errorf("usage: no password | ssh-key <public-key>")
+	}
+	field, err := resolve(words[0], []string{"password", "ssh-key"})
+	if err != nil {
+		return err
+	}
+	if field == "password" {
+		if len(words) != 1 {
+			return fmt.Errorf("usage: no password")
+		}
+		return s.setPasswordHash("")
+	}
+	if len(words) < 2 {
+		return fmt.Errorf("usage: no ssh-key <public-key>")
+	}
+	key, err := auth.NormalizeKey(strings.Join(words[1:], " "))
+	if err != nil {
+		return err
+	}
+	return s.updateUsers(func(cfg *model.Config) error {
+		user := auth.FindUser(*cfg, s.name)
+		if user == nil {
+			return fmt.Errorf("user %q not found", s.name)
+		}
+		for i, existing := range user.SSHKeys {
+			if existing == key {
+				user.SSHKeys = append(user.SSHKeys[:i], user.SSHKeys[i+1:]...)
+				return nil
+			}
+		}
+		return fmt.Errorf("SSH key not found")
+	})
+}
