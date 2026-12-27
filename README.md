@@ -19,7 +19,8 @@ descriptions, Up/Down for history, and Ctrl+L to clear the screen. Tab fills the
 common prefix when choices are ambiguous. Commands can be abbreviated when
 unambiguous. Commands and output remain in terminal scrollback.
 Long interactive `show` output pauses at `--More--`; press Space for the next
-page or `q` to stop. Piped and one-shot output is not paged.
+page, Enter for the next line, or `q` to stop. Piped and one-shot output is
+not paged.
 In configuration mode, `project ?` and `tag ?` display usage, a command
 description, and existing names. Context help displays `<cr>` when the entered
 command can be executed by pressing Enter.

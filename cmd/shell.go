@@ -69,7 +69,7 @@ type shellModel struct {
 	page          string
 	paging        bool
 	pageBusy      bool
-	pageQueue     int
+	pageQueue     []pageAdvance
 	pageQuit      bool
 	passwordStage int
 	passwordFirst string
@@ -80,6 +80,13 @@ type shellModel struct {
 
 type pagePrintedMsg struct{}
 type screenClearedMsg struct{}
+
+type pageAdvance uint8
+
+const (
+	pageScreen pageAdvance = iota
+	pageLine
+)
 
 func runShell(session *interpreter.Session) error {
 	input := newShellInput(session)
@@ -125,13 +132,14 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.page == "" || m.pageQuit {
 			m.page = ""
 			m.paging = false
-			m.pageQueue = 0
+			m.pageQueue = nil
 			m.pageQuit = false
 			return m, nil
 		}
-		if m.pageQueue > 0 {
-			m.pageQueue--
-			return m.nextPage()
+		if len(m.pageQueue) > 0 {
+			advance := m.pageQueue[0]
+			m.pageQueue = m.pageQueue[1:]
+			return m.nextPage(advance)
 		}
 		return m, nil
 	}
@@ -190,19 +198,25 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.paging {
 			if m.pageBusy {
 				switch key.String() {
-				case "space":
+				case "space", "enter":
 					if !m.pageQuit {
-						m.pageQueue++
+						advance := pageScreen
+						if key.String() == "enter" {
+							advance = pageLine
+						}
+						m.pageQueue = append(m.pageQueue, advance)
 					}
 				case "q", "ctrl+c":
-					m.pageQueue = 0
+					m.pageQueue = nil
 					m.pageQuit = true
 				}
 				return m, nil
 			}
 			switch key.String() {
 			case "space":
-				return m.nextPage()
+				return m.nextPage(pageScreen)
+			case "enter":
+				return m.nextPage(pageLine)
 			case "q", "ctrl+c":
 				m.page = ""
 				m.paging = false
@@ -328,7 +342,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if result.PageOutput {
 				m.page = transcript
-				return m.nextPage()
+				return m.nextPage(pageScreen)
 			}
 			if result.Exit {
 				m.quit = true
@@ -350,7 +364,7 @@ func (m *shellModel) resetPassword() {
 	m.input.Prompt = m.session.Prompt()
 }
 
-func (m shellModel) nextPage() (tea.Model, tea.Cmd) {
+func (m shellModel) nextPage(advance pageAdvance) (tea.Model, tea.Cmd) {
 	width, height := m.width, m.height
 	if width <= 0 {
 		width = 80
@@ -358,7 +372,11 @@ func (m shellModel) nextPage() (tea.Model, tea.Cmd) {
 	if height <= 0 {
 		height = 24
 	}
-	page, rest := splitPage(m.page, width, max(1, height-1))
+	rows := max(1, height-1)
+	if advance == pageLine {
+		rows = 1
+	}
+	page, rest := splitPage(m.page, width, rows)
 	m.page = rest
 	print := tea.Println(strings.TrimSuffix(page, "\n"))
 	if !m.paging && rest == "" {

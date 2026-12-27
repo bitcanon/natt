@@ -235,12 +235,12 @@ func TestShowPager(t *testing.T) {
 	}
 	updated, command = m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 	m = updated.(shellModel)
-	if command != nil || m.page != remaining || m.pageQueue != 1 {
+	if command != nil || m.page != remaining || len(m.pageQueue) != 1 {
 		t.Fatal("space was not queued while the previous page was printing")
 	}
 	updated, command = m.Update(pagePrintedMsg{})
 	m = updated.(shellModel)
-	if command == nil || len(m.page) >= len(remaining) || m.pageQueue != 0 {
+	if command == nil || len(m.page) >= len(remaining) || len(m.pageQueue) != 0 {
 		t.Fatal("queued space did not advance the pager")
 	}
 	updated, _ = m.Update(pagePrintedMsg{})
@@ -257,7 +257,7 @@ func TestShowPager(t *testing.T) {
 	m = updated.(shellModel)
 	updated, _ = m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 	m = updated.(shellModel)
-	if !m.pageQuit || m.pageQueue != 0 {
+	if !m.pageQuit || len(m.pageQueue) != 0 {
 		t.Fatal("quit did not cancel queued pages")
 	}
 	updated, _ = m.Update(pagePrintedMsg{})
@@ -283,6 +283,58 @@ func TestShowPager(t *testing.T) {
 	enter("sh task brief")
 	if m.page == "" {
 		t.Fatal("project-mode show output did not start the pager")
+	}
+}
+
+func TestPagerLineAdvance(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	input := newShellInput(session)
+	m := shellModel{
+		session: session, input: input, width: 4, height: 4,
+		page: "abcdefgh\n\nxyz\nlonger\nend\nlast", paging: true, pageBusy: true,
+	}
+	send := func(msg tea.Msg) tea.Cmd {
+		t.Helper()
+		updated, command := m.Update(msg)
+		m = updated.(shellModel)
+		return command
+	}
+	for _, key := range []tea.KeyPressMsg{
+		{Code: tea.KeyEnter},
+		{Code: tea.KeySpace, Text: " "},
+		{Code: tea.KeyEnter},
+	} {
+		if command := send(key); command != nil {
+			t.Fatal("input was not queued while output was printing")
+		}
+	}
+	for _, remaining := range []string{
+		"efgh\n\nxyz\nlonger\nend\nlast",
+		"longer\nend\nlast",
+		"er\nend\nlast",
+	} {
+		if command := send(pagePrintedMsg{}); command == nil || m.page != remaining {
+			t.Fatalf("queued pager advance left %q, want %q", m.page, remaining)
+		}
+	}
+	send(pagePrintedMsg{})
+	if command := send(tea.KeyPressMsg{Code: tea.KeyEnter}); command == nil || m.page != "end\nlast" {
+		t.Fatalf("Enter did not advance one remaining display line: %q", m.page)
+	}
+	send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	send(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	send(pagePrintedMsg{})
+	if m.paging || m.page != "" || len(m.pageQueue) != 0 || !strings.Contains(m.View().Content, "NATT#") {
+		t.Fatal("quit did not discard queued line advances and restore the prompt")
+	}
+
+	m.page, m.paging = "last", true
+	if command := send(tea.KeyPressMsg{Code: tea.KeyEnter}); command == nil || m.page != "" {
+		t.Fatal("Enter did not print the final line")
+	}
+	send(pagePrintedMsg{})
+	if m.paging || !strings.Contains(m.View().Content, "NATT#") {
+		t.Fatal("final line did not restore the prompt")
 	}
 }
 
