@@ -25,6 +25,7 @@ type FlashStore interface {
 	Read(string) (string, error)
 	Load(string) (model.Config, error)
 	Save(string, model.Config, bool) error
+	Copy(string, string, bool) error
 	Delete(string) error
 }
 
@@ -62,8 +63,10 @@ type flashAction uint8
 
 const (
 	flashOverwrite flashAction = iota + 1
+	flashCopyOverwrite
 	flashDelete
 	flashRestore
+	flashLoadRunning
 )
 
 // FlashConfirmation describes a pending destructive flash operation.
@@ -71,12 +74,15 @@ type FlashConfirmation struct {
 	Prompt string
 	action flashAction
 	name   string
+	source string
 }
 
 type configCopy struct {
 	startup bool
 	restore bool
+	running bool
 	name    string
+	source  string
 }
 
 func flashArgument(value string, requirePrefix bool) (string, error) {
@@ -97,7 +103,7 @@ func flashReadArgument(value string) (string, error) {
 
 func parseConfigCopy(args []string) (configCopy, error) {
 	if len(args) != 2 {
-		return configCopy{}, fmt.Errorf("usage: copy running-config startup-config|flash:<name> | copy flash:<name> startup-config")
+		return configCopy{}, fmt.Errorf("usage: copy running-config startup-config|[flash:]<name> | copy flash:<name> startup-config|running-config|[flash:]<name>")
 	}
 	startup := strings.EqualFold(args[1], "start") || strings.EqualFold(args[1], "startup-config")
 	if _, err := resolve(args[0], []string{"running-config"}); err == nil {
@@ -107,11 +113,28 @@ func parseConfigCopy(args []string) (configCopy, error) {
 		name, err := flashArgument(args[1], false)
 		return configCopy{name: name}, err
 	}
-	if strings.HasPrefix(strings.ToLower(args[0]), "flash:") && startup {
-		name, err := flashArgument(args[0], true)
-		return configCopy{restore: true, name: name}, err
+	if strings.HasPrefix(strings.ToLower(args[0]), "flash:") {
+		if startup {
+			name, err := flashArgument(args[0], true)
+			return configCopy{restore: true, name: name}, err
+		}
+		source, err := flashReadArgument(args[0])
+		if err != nil {
+			return configCopy{}, err
+		}
+		if strings.EqualFold(args[1], "running-config") {
+			return configCopy{running: true, name: source}, nil
+		}
+		name, err := flashArgument(args[1], false)
+		if err != nil {
+			return configCopy{}, err
+		}
+		if source == name {
+			return configCopy{}, fmt.Errorf("source and destination are the same flash file")
+		}
+		return configCopy{source: source, name: name}, nil
 	}
-	return configCopy{}, fmt.Errorf("copy source must be running-config or a flash: backup")
+	return configCopy{}, fmt.Errorf("copy source must be running-config or a flash: file")
 }
 
 func (s *Session) writeMemory() (Result, error) {
@@ -139,6 +162,13 @@ func (s *Session) saveFlash(name string, overwrite bool) (Result, error) {
 	return Result{Output: fmt.Sprintf("Configuration saved to flash:%s.\n", name)}, nil
 }
 
+func (s *Session) copyFlashFile(source, name string, overwrite bool) (Result, error) {
+	if err := s.flash.Copy(source, name, overwrite); err != nil {
+		return Result{}, err
+	}
+	return Result{Output: fmt.Sprintf("Copied flash:%s to flash:%s.\n", source, name)}, nil
+}
+
 func (s *Session) copyConfig(args []string) (Result, error) {
 	copy, err := parseConfigCopy(args)
 	if err != nil {
@@ -149,6 +179,15 @@ func (s *Session) copyConfig(args []string) (Result, error) {
 	}
 	if s.flash == nil {
 		return Result{}, fmt.Errorf("flash storage is unavailable")
+	}
+	if copy.running {
+		if _, err := s.flash.Load(copy.name); err != nil {
+			return Result{}, err
+		}
+		return Result{ConfirmFlash: &FlashConfirmation{
+			Prompt: fmt.Sprintf("Replace running-config with flash:%s? [y/N] ", copy.name),
+			action: flashLoadRunning, name: copy.name,
+		}}, nil
 	}
 	if copy.restore {
 		if s.store == nil {
@@ -162,15 +201,31 @@ func (s *Session) copyConfig(args []string) (Result, error) {
 			action: flashRestore, name: copy.name,
 		}}, nil
 	}
+	if copy.source != "" {
+		exists, err := s.flash.Exists(copy.source)
+		if err != nil {
+			return Result{}, err
+		}
+		if !exists {
+			return Result{}, fmt.Errorf("flash:%s not found", copy.source)
+		}
+	}
 	exists, err := s.flash.Exists(copy.name)
 	if err != nil {
 		return Result{}, err
 	}
 	if exists {
+		action := flashOverwrite
+		if copy.source != "" {
+			action = flashCopyOverwrite
+		}
 		return Result{ConfirmFlash: &FlashConfirmation{
 			Prompt: fmt.Sprintf("Overwrite flash:%s? [y/N] ", copy.name),
-			action: flashOverwrite, name: copy.name,
+			action: action, name: copy.name, source: copy.source,
 		}}, nil
+	}
+	if copy.source != "" {
+		return s.copyFlashFile(copy.source, copy.name, false)
 	}
 	return s.saveFlash(copy.name, false)
 }
@@ -247,6 +302,20 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (Result, error) 
 	switch confirmation.action {
 	case flashOverwrite:
 		return s.saveFlash(confirmation.name, true)
+	case flashCopyOverwrite:
+		return s.copyFlashFile(confirmation.source, confirmation.name, true)
+	case flashLoadRunning:
+		cfg, err := s.flash.Load(confirmation.name)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := s.runtime.Update(func(running *model.Config) error {
+			*running = cfg
+			return nil
+		}); err != nil {
+			return Result{}, err
+		}
+		return Result{Output: "Running configuration replaced. Use write memory to save it.\n"}, nil
 	case flashDelete:
 		if err := s.flash.Delete(confirmation.name); err != nil {
 			return Result{}, err

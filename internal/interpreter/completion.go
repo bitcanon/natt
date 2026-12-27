@@ -83,6 +83,9 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 			if _, err := resolve(words[1], []string{"running-config"}); err == nil {
 				return []Completion{{"<name>", "Save to flash with this name"}}
 			}
+			if _, err := flashReadArgument(words[1]); err == nil {
+				return []Completion{{"<name>", "Copy to flash with this name"}}
+			}
 		}
 	}
 	if len(words) != 1 {
@@ -337,7 +340,12 @@ func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 	valid := len(words) == 2 && (command == "copy" || command == "delete" || command == "more")
 	if len(words) == 3 && command == "copy" {
 		_, err := resolve(words[1], []string{"running-config"})
-		valid = err == nil
+		if err == nil {
+			valid = true
+		} else {
+			_, err = flashReadArgument(words[1])
+			valid = err == nil
+		}
 	}
 	prefix := words[len(words)-1]
 	if !valid || !strings.HasPrefix(strings.ToLower(prefix), "flash:") {
@@ -352,13 +360,13 @@ func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 	}
 	var choices []Completion
 	for _, entry := range entries {
-		if entry.Name == StartupFlashName && command != "more" {
+		if entry.Name == StartupFlashName && command != "more" && !(command == "copy" && len(words) == 2) {
 			continue
 		}
 		name := "flash:" + entry.Name
 		if strings.HasPrefix(strings.ToLower(name), strings.ToLower(prefix)) {
 			description := "Configuration backup"
-			if command == "more" {
+			if command == "more" || entry.Name == StartupFlashName {
 				description = "Configuration file"
 			}
 			choices = append(choices, Completion{name, description})

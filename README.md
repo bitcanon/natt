@@ -264,11 +264,13 @@ Administrators can use virtual `flash:` storage from the interactive prompt:
 ```text
 NATT# copy run start
 NATT# copy run backup-1234
+NATT# copy flash:backup-1234.config test-copy
 NATT# dir flash:
 NATT# show flash:
 NATT# more flash:startup-config
 NATT# more flash:backup-1234.config
 NATT# copy flash:backup-1234.config start
+NATT# copy flash:backup-1234.config running-config
 NATT# delete flash:backup-1234.config
 ```
 
@@ -281,8 +283,14 @@ visible in `dir flash:` but cannot be deleted or overwritten as a backup.
 Overwriting a backup, restoring startup-config, and deleting a backup require
 confirmation. Restoring changes startup-config on disk but leaves running-config
 untouched; use `reload` to apply it. Previously saved task IDs remain reserved.
+Copying a valid flash configuration to `running-config` asks for
+confirmation and replaces rather than merges the current running configuration.
+Startup-config stays unchanged until `write memory`. In an SSH session, loading
+a configuration can also change the current user's access.
 
-Only running-config can be copied into flash, and only flash backups can be
+Running-config and files already in flash can be copied to a flash backup.
+Flash-to-flash copies preserve the file contents, and `flash:startup-config`
+can be a source but not a backup destination. Only valid flash backups can be
 copied back to startup-config. Host paths (such as `/etc/passwd`) are not copy
 sources or destinations. Flash backups contain the full configuration, including
 password hashes and SSH public keys; protect them accordingly. On Unix the flash
@@ -294,6 +302,8 @@ is on the server, not the client; read-only users cannot access it.
 a valid configuration. Only administrators can use it.
 Creating a backup or migrating an existing startup configuration requires
 filesystem support for hard links.
+When copying from flash, use `flash:running-config` to create a backup with
+that name; the unprefixed `running-config` selects the running configuration.
 
 By default flash is in the NATT user configuration directory, such as
 `~/.config/natt/flash` on Linux. Override it with an absolute path in

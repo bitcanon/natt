@@ -122,9 +122,9 @@ func (f Flash) List() (entries []interpreter.FlashEntry, resultErr error) {
 	return entries, nil
 }
 
-// Exists checks whether a regular flash backup exists.
+// Exists checks whether a regular flash configuration file exists.
 func (f Flash) Exists(input string) (exists bool, resultErr error) {
-	name, err := interpreter.FlashName(input)
+	name, err := interpreter.FlashReadName(input)
 	if err != nil {
 		return false, err
 	}
@@ -143,9 +143,9 @@ func (f Flash) Exists(input string) (exists bool, resultErr error) {
 	return true, nil
 }
 
-// Load parses a configuration backup without following links outside flash.
+// Load parses a flash configuration without following links outside flash.
 func (f Flash) Load(input string) (cfg model.Config, resultErr error) {
-	name, err := interpreter.FlashName(input)
+	name, err := interpreter.FlashReadName(input)
 	if err != nil {
 		return model.Config{}, err
 	}
@@ -216,6 +216,51 @@ func (f Flash) save(name string, cfg model.Config, overwrite, allowMissing bool)
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	return writeFlash(root, name, strings.NewReader(text), overwrite, allowMissing)
+}
+
+// Copy copies a flash configuration file without changing its contents.
+func (f Flash) Copy(source, destination string, overwrite bool) (resultErr error) {
+	source, err := interpreter.FlashReadName(source)
+	if err != nil {
+		return err
+	}
+	destination, err = interpreter.FlashName(destination)
+	if err != nil {
+		return err
+	}
+	if source == destination {
+		return fmt.Errorf("source and destination are the same flash file")
+	}
+	root, err := f.open(false)
+	if err != nil {
+		return err
+	}
+	if root == nil {
+		return fmt.Errorf("open flash:%s: %w", source, os.ErrNotExist)
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	file, err := openFlashFile(root, source)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
+	sourceInfo, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("stat flash:%s: %w", source, err)
+	}
+	destinationInfo, err := flashFile(root, destination)
+	if err == nil && os.SameFile(sourceInfo, destinationInfo) {
+		return fmt.Errorf("source and destination are the same flash file")
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check flash:%s: %w", destination, err)
+	}
+	return writeFlash(root, destination, file, overwrite, false)
+}
+
+func writeFlash(root *os.Root, name string, content io.Reader, overwrite, allowMissing bool) (resultErr error) {
+	var err error
 	var file *os.File
 	var temporary string
 	for range 10 {
@@ -237,7 +282,7 @@ func (f Flash) save(name string, cfg model.Config, overwrite, allowMissing bool)
 			resultErr = errors.Join(resultErr, fmt.Errorf("remove temporary flash file: %w", err))
 		}
 	}()
-	if _, err := io.WriteString(file, text); err != nil {
+	if _, err := io.Copy(file, content); err != nil {
 		return errors.Join(fmt.Errorf("write flash:%s: %w", name, err), file.Close())
 	}
 	if err := file.Sync(); err != nil {

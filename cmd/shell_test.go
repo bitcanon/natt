@@ -86,10 +86,13 @@ func TestFlashCompletionAndConfirmation(t *testing.T) {
 	if err := flash.Save("backup", cfg, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := (storage.FlashStartup{Flash: flash}).Save(cfg); err != nil {
+	startup := cfg
+	startup.Hostname = "SAVED"
+	if err := (storage.FlashStartup{Flash: flash}).Save(startup); err != nil {
 		t.Fatal(err)
 	}
-	session := interpreter.New(nruntime.New(cfg), "test")
+	state := nruntime.New(cfg)
+	session := interpreter.New(state, "test")
 	session.SetFlashStore(flash)
 	m := shellModel{session: session, input: newShellInput(session)}
 	for _, tt := range []struct{ input, want string }{
@@ -101,7 +104,12 @@ func TestFlashCompletionAndConfirmation(t *testing.T) {
 		{"more fl", "more flash:"},
 		{"more flash:st", "more flash:startup-config "},
 		{"more flash:ba", "more flash:backup.config "},
-		{"copy flash:", "copy flash:backup.config "},
+		{"copy flash:", "copy flash:"},
+		{"copy flash:st", "copy flash:startup-config "},
+		{"copy flash:ba", "copy flash:backup.config "},
+		{"copy flash:startup-config ru", "copy flash:startup-config running-config "},
+		{"copy flash:startup-config fl", "copy flash:startup-config flash:"},
+		{"copy flash:startup-config flash:ba", "copy flash:startup-config flash:backup.config "},
 		{"delete flash:", "delete flash:backup.config "},
 		{"copy run flash:", "copy run flash:backup.config "},
 	} {
@@ -151,6 +159,39 @@ func TestFlashCompletionAndConfirmation(t *testing.T) {
 		updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = updated.(shellModel)
 		return command
+	}
+	oldBackup, err := flash.Read("backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enter("copy flash:startup-config flash:backup")
+	if !m.confirm || m.input.Prompt != "Overwrite flash:backup.config? [y/N] " {
+		t.Fatal("flash-to-flash overwrite did not prompt")
+	}
+	enter("n")
+	if content, err := flash.Read("backup"); err != nil || content != oldBackup || m.confirm {
+		t.Fatalf("declining overwrite changed backup: %v", err)
+	}
+	enter("copy flash:startup-config backup")
+	enter("y")
+	startupText, startupErr := flash.Read("startup-config")
+	backupText, backupErr := flash.Read("backup")
+	if startupErr != nil || backupErr != nil || backupText != startupText || m.confirm {
+		t.Fatalf("confirmed flash overwrite: %v, %v", startupErr, backupErr)
+	}
+	enter("copy flash:startup-config running-config")
+	if !m.confirm || m.input.Prompt != "Replace running-config with flash:startup-config? [y/N] " {
+		t.Fatal("loading running-config did not prompt")
+	}
+	enter("n")
+	if m.confirm || state.Running().Hostname != cfg.Hostname || state.Dirty() {
+		t.Fatal("declining load changed running-config")
+	}
+	enter("copy flash:startup-config running-config")
+	enter("y")
+	if m.confirm || state.Running().Hostname != startup.Hostname || state.Startup().Hostname != cfg.Hostname ||
+		!state.Dirty() || m.input.Prompt != "SAVED*# " {
+		t.Fatal("confirmed load did not replace only running-config")
 	}
 	enter("delete flash:backup")
 	if !m.confirm || m.input.Prompt != "Delete flash:backup.config? [y/N] " {

@@ -3,6 +3,7 @@ package interpreter_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -11,6 +12,266 @@ import (
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
 )
+
+func TestCopyFlashToRunning(t *testing.T) {
+	startup := model.Default()
+	startup.Version = "v1"
+	startup.Hostname = "SAVED"
+	startup.NextTaskID = 10
+	startup.Users = []model.User{{Name: "reader", Privilege: model.PrivilegeReadOnly}}
+	backup := model.Default()
+	backup.Version = "v0"
+	backup.Hostname = "LOADED"
+	backup.NextTaskID = 2
+	backup.Tasks = []model.Task{{ID: 1, Title: "old", Status: model.TaskPending, Priority: model.PriorityNormal}}
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	store := storage.FlashStartup{Flash: flash}
+	if err := store.Save(startup); err != nil {
+		t.Fatal(err)
+	}
+	startupPath := filepath.Join(flash.Directory, "startup-config")
+	startupBytes, err := os.ReadFile(startupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.Save("basic-test", backup, false); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(startup)
+	session := interpreter.New(state, "v2")
+	session.SetFlashStore(flash)
+	session.SetStore(store)
+	for _, line := range []string{"configure terminal", "hostname DIRTY", "end"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	before, saved := state.Running(), state.Startup()
+	if !session.CanExecute("copy flash:basic-test.config running-config ") || !reflect.DeepEqual(before, state.Running()) {
+		t.Fatal("context help changed running configuration")
+	}
+	var pending *interpreter.FlashConfirmation
+	for _, line := range []string{"copy flash:basic-test.config running-config", "copy flash:basic-test RUNNING-CONFIG"} {
+		result, err := session.Execute(line)
+		if err != nil || result.ConfirmFlash == nil ||
+			result.ConfirmFlash.Prompt != "Replace running-config with flash:basic-test.config? [y/N] " ||
+			!reflect.DeepEqual(before, state.Running()) || !reflect.DeepEqual(saved, state.Startup()) {
+			t.Fatalf("%s: %+v, %v", line, result, err)
+		}
+		pending = result.ConfirmFlash
+	}
+	reader := interpreter.New(nruntime.New(startup), "v1")
+	reader.SetFlashStore(flash)
+	if err := reader.SetRemoteUser("reader"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Execute("copy flash:basic-test running-config"); err == nil {
+		t.Fatal("read-only user could load running configuration")
+	}
+	if _, err := reader.ConfirmFlash(pending); err == nil {
+		t.Fatal("read-only user could confirm loading running configuration")
+	}
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.ConfirmFlash(pending); err == nil {
+		t.Fatal("load was confirmed outside privileged mode")
+	}
+	if _, err := session.Execute("end"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := session.ConfirmFlash(pending)
+	if err != nil || !strings.Contains(result.Output, "write memory") ||
+		!reflect.DeepEqual(state.Running(), backup) || !reflect.DeepEqual(state.Startup(), saved) || !state.Dirty() {
+		t.Fatalf("load running configuration: %+v, %v", result, err)
+	}
+	if disk, err := store.Load(); err != nil || !reflect.DeepEqual(disk, saved) {
+		t.Fatalf("startup changed during load: %+v, %v", disk, err)
+	}
+	if disk, err := os.ReadFile(startupPath); err != nil || !reflect.DeepEqual(disk, startupBytes) {
+		t.Fatalf("startup file changed during load: %v", err)
+	}
+	if _, err := session.Execute("write memory"); err != nil {
+		t.Fatal(err)
+	}
+	if disk, err := store.Load(); err != nil || disk.Hostname != "LOADED" || disk.NextTaskID != 10 || state.Dirty() {
+		t.Fatalf("saved running configuration: %+v, %v", disk, err)
+	}
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+	created, err := session.Execute("task new next")
+	if err != nil || created.Output != "Created task 10.\n" {
+		t.Fatalf("saved task ID was reused: %+v, %v", created, err)
+	}
+}
+
+func TestCopyFlashToRunningFailsSafely(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "v1"
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	store := storage.FlashStartup{Flash: flash}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.Save("valid", cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(flash.Directory, "invalid.config"), []byte("invalid configuration\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(cfg)
+	session := interpreter.New(state, "v1")
+	session.SetFlashStore(flash)
+	session.SetStore(store)
+	before := state.Running()
+	for _, line := range []string{
+		"copy flash:missing running-config",
+		"copy flash:invalid running-config",
+		"copy /etc/passwd running-config",
+		"copy flash:../outside running-config",
+	} {
+		if _, err := session.Execute(line); err == nil {
+			t.Errorf("accepted %q", line)
+		}
+	}
+	pending, err := session.Execute("copy flash:valid running-config")
+	if err != nil || pending.ConfirmFlash == nil {
+		t.Fatalf("valid load confirmation: %+v, %v", pending, err)
+	}
+	if err := os.WriteFile(filepath.Join(flash.Directory, "valid.config"), []byte("invalid configuration\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.ConfirmFlash(pending.ConfirmFlash); err == nil {
+		t.Fatal("accepted a configuration corrupted after confirmation was requested")
+	}
+	if err := flash.Save("valid", cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = session.Execute("copy flash:valid running-config")
+	if err != nil || pending.ConfirmFlash == nil {
+		t.Fatalf("valid load confirmation: %+v, %v", pending, err)
+	}
+	if err := os.Remove(filepath.Join(flash.Directory, "valid.config")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.ConfirmFlash(pending.ConfirmFlash); err == nil {
+		t.Fatal("accepted a configuration removed after confirmation was requested")
+	}
+	if !reflect.DeepEqual(before, state.Running()) || !reflect.DeepEqual(before, state.Startup()) || state.Dirty() {
+		t.Fatal("failed load changed configuration")
+	}
+	result, err := session.Execute("copy flash:startup-config running-config")
+	if err != nil || result.ConfirmFlash == nil {
+		t.Fatalf("load startup from flash: %+v, %v", result, err)
+	}
+	if _, err := session.ConfirmFlash(result.ConfirmFlash); err != nil || state.Dirty() {
+		t.Fatalf("load identical startup: %v", err)
+	}
+}
+
+func TestFlashToFlashCopy(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "v1"
+	cfg.Users = []model.User{{Name: "reader", Privilege: model.PrivilegeReadOnly}}
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := (storage.FlashStartup{Flash: flash}).Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	source := []byte("! comment\r\ninvalid configuration\n")
+	if err := os.WriteFile(filepath.Join(flash.Directory, "basic-test.config"), source, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(cfg)
+	session := interpreter.New(state, "v1")
+	session.SetFlashStore(flash)
+	session.SetStore(storage.FlashStartup{Flash: flash})
+	before := state.Running()
+	if !session.CanExecute("copy flash:basic-test.config preview ") {
+		t.Fatal("valid flash copy was not recognized")
+	}
+	if exists, err := flash.Exists("preview"); err != nil || exists {
+		t.Fatalf("context help copied a file: %v, %v", exists, err)
+	}
+	created, err := session.Execute("copy flash:basic-test.config test-config")
+	if err != nil || created.ConfirmFlash != nil || !strings.Contains(created.Output, "flash:test-config.config") {
+		t.Fatalf("copy to bare name: %+v, %v", created, err)
+	}
+	target := filepath.Join(flash.Directory, "test-config.config")
+	if data, err := os.ReadFile(target); err != nil || !reflect.DeepEqual(data, source) {
+		t.Fatalf("copied contents: %q, %v", data, err)
+	}
+	for _, destination := range []string{"run", "flash:running-config"} {
+		result, err := session.Execute("copy flash:basic-test " + destination)
+		if err != nil || result.ConfirmFlash != nil {
+			t.Fatalf("copy to %s: %+v, %v", destination, result, err)
+		}
+	}
+	for _, name := range []string{"run", "running-config"} {
+		if data, err := flash.Read(name); err != nil || !reflect.DeepEqual([]byte(data), source) {
+			t.Fatalf("copy to flash:%s: %q, %v", name, data, err)
+		}
+	}
+	if err := os.WriteFile(target, []byte("previous destination\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var overwrite *interpreter.FlashConfirmation
+	for _, line := range []string{
+		"copy flash:basic-test.config flash:test-config",
+		"copy flash:basic-test.config flash:test-config.config",
+	} {
+		result, err := session.Execute(line)
+		if err != nil || result.ConfirmFlash == nil ||
+			result.ConfirmFlash.Prompt != "Overwrite flash:test-config.config? [y/N] " {
+			t.Fatalf("%s: %+v, %v", line, result, err)
+		}
+		overwrite = result.ConfirmFlash
+		if data, err := os.ReadFile(target); err != nil || string(data) != "previous destination\n" {
+			t.Fatalf("destination changed before confirmation: %q, %v", data, err)
+		}
+		if strings.HasSuffix(line, ".config") {
+			if _, err := session.ConfirmFlash(result.ConfirmFlash); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if data, err := os.ReadFile(target); err != nil || !reflect.DeepEqual(data, source) {
+		t.Fatalf("confirmed copy: %q, %v", data, err)
+	}
+	if _, err := session.Execute("copy flash:startup-config flash:startup-backup"); err != nil {
+		t.Fatalf("copy startup configuration: %v", err)
+	}
+	startup, err := flash.Read("startup-config")
+	if backup, readErr := flash.Read("startup-backup"); err != nil || readErr != nil || backup != startup {
+		t.Fatalf("startup copy differs: %v, %v", err, readErr)
+	}
+	for _, line := range []string{
+		"copy flash:missing flash:test-config",
+		"copy flash:basic-test.config flash:basic-test",
+		"copy flash:basic-test /etc/passwd",
+		"copy flash:basic-test flash:../outside",
+		"copy flash:../outside flash:stolen",
+		"copy flash:basic-test flash:startup-config",
+	} {
+		if _, err := session.Execute(line); err == nil {
+			t.Errorf("accepted %q", line)
+		}
+	}
+	reader := interpreter.New(nruntime.New(cfg), "v1")
+	reader.SetFlashStore(flash)
+	if err := reader.SetRemoteUser("reader"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Execute("copy flash:basic-test.config other"); err == nil {
+		t.Fatal("read-only user copied a flash file")
+	}
+	if _, err := reader.ConfirmFlash(overwrite); err == nil {
+		t.Fatal("read-only user confirmed a flash copy")
+	}
+	if !reflect.DeepEqual(before, state.Running()) || !reflect.DeepEqual(before, state.Startup()) || state.Dirty() {
+		t.Fatal("flash-to-flash copy changed the configuration")
+	}
+}
 
 func TestFlashCommands(t *testing.T) {
 	dir := t.TempDir()

@@ -11,6 +11,50 @@ import (
 	"github.com/bitcanon/natt/internal/model"
 )
 
+func TestFlashCopyPreservesFiles(t *testing.T) {
+	flash := Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := flash.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	source := []byte("! original comment\r\nnot a configuration\x00\n")
+	if err := os.WriteFile(filepath.Join(flash.Directory, "source.config"), source, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.Copy("source", "destination", false); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(flash.Directory, "destination.config")
+	if got, err := os.ReadFile(target); err != nil || string(got) != string(source) {
+		t.Fatalf("copied contents: %q, %v", got, err)
+	}
+	if info, err := os.Stat(target); err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("copied file permissions: %v, %v", info, err)
+	}
+	if err := os.WriteFile(filepath.Join(flash.Directory, "source.config"), []byte("updated\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.Copy("source", "destination", false); err == nil {
+		t.Fatal("unconfirmed overwrite succeeded")
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != string(source) {
+		t.Fatalf("unconfirmed overwrite changed target: %q, %v", got, err)
+	}
+	if err := flash.Copy("source", "destination", true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "updated\n" {
+		t.Fatalf("confirmed overwrite: %q, %v", got, err)
+	}
+	for _, tt := range []struct{ source, destination string }{
+		{"source", "source.config"}, {"../outside", "new"}, {"/etc/passwd", "new"},
+		{"source", "../outside"}, {"source", "/etc/passwd"}, {"source", "startup-config"},
+	} {
+		if err := flash.Copy(tt.source, tt.destination, true); err == nil {
+			t.Errorf("accepted copy %q to %q", tt.source, tt.destination)
+		}
+	}
+}
+
 func TestFlashBackupLifecycle(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "flash")
 	flash := Flash{Directory: dir}
@@ -104,6 +148,18 @@ func TestFlashRejectsExternalPathsAndLinks(t *testing.T) {
 	}
 	if entries, err := flash.List(); err != nil || len(entries) != 0 {
 		t.Fatalf("symlink was listed: %+v, %v", entries, err)
+	}
+	if err := flash.Save("safe", cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.Copy("link", "copy", false); err == nil {
+		t.Fatal("copied an external symlink")
+	}
+	if err := flash.Copy("safe", "link", true); err == nil {
+		t.Fatal("copied onto an external symlink")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != string(original) {
+		t.Fatalf("copy changed external file: %q, %v", data, err)
 	}
 }
 

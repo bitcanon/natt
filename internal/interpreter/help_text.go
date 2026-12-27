@@ -92,7 +92,7 @@ var writeChoices = []Completion{{"memory", "Save the running configuration"}}
 var flashChoice = Completion{"flash:", "Configuration storage"}
 var copySourceChoices = []Completion{{"running-config", "Running configuration"}, flashChoice}
 var copyDestinationChoices = []Completion{{"startup-config", "Startup configuration"}, flashChoice}
-var copyRestoreChoices = []Completion{{"startup-config", "Startup configuration"}}
+var copyRestoreChoices = []Completion{{"startup-config", "Startup configuration"}, {"running-config", "Running configuration"}, flashChoice}
 var projectStatusChoices = []Completion{
 	{"active", "Set the project status to active"},
 	{"completed", "Set the project status to completed"},
