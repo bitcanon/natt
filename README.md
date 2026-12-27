@@ -210,8 +210,8 @@ Only share the `.pub` public key, never the private key. Multiple keys are
 supported. `no password` and
 `no ssh-key "<public-key>"` remove login methods; `no user <name>` removes a
 user. A new user defaults to `privilege read-only`; use `privilege admin` for
-full access. Read-only users can run `show`, `help`, and `exit`,
-but cannot change configuration. Their running and startup configuration
+full access. Read-only users can run `show` and `exit`, and use `?` for context
+help, but cannot change configuration. Their running and startup configuration
 displays redact password hashes and SSH keys; redacted output cannot be
 imported as configuration.
 

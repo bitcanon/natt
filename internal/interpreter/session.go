@@ -182,11 +182,6 @@ func (s *Session) Execute(line string) (Result, error) {
 		}
 		s.mode = execMode
 		return Result{}, nil
-	case "help":
-		if len(words) != 1 {
-			return Result{}, fmt.Errorf(usageHelp)
-		}
-		return Result{Output: s.Help()}, nil
 	case "write":
 		if len(words) != 2 {
 			return Result{}, fmt.Errorf(usageWrite)
@@ -274,9 +269,9 @@ func resolve(word string, choices []string) (string, error) {
 
 func (s *Session) keywords() []string {
 	if s.readOnly() {
-		return []string{"show", "help", "exit", "quit"}
+		return []string{"show", "exit", "quit"}
 	}
-	common := []string{"exit", "end", "help"}
+	common := []string{"exit", "end"}
 	switch s.mode {
 	case execMode:
 		return append(common, "show", "configure", "work", "write", "reload", "quit")

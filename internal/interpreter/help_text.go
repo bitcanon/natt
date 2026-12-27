@@ -11,7 +11,6 @@ const (
 	usageConfigure     = "usage: configure terminal"
 	usageExit          = "usage: exit"
 	usageEnd           = "usage: end"
-	usageHelp          = "usage: help"
 	usageWrite         = "usage: write memory"
 	usageReload        = "usage: reload"
 	usageName          = "usage: %s <name>"
@@ -35,22 +34,13 @@ const (
 	usageWorkShowTask  = "usage: show task <id> | brief [all|pending|in-progress|completed]"
 	usageDue           = "usage: due <YYYY-MM-DD>"
 
-	showHelp        = "show version | status | projects | project | tag | tasks | task | running-config | startup-config\n"
-	execHelp        = "show [version|status|projects|project|tag|tasks|task|running-config|startup-config]\nconfigure terminal\nwork project <name>\nwrite memory\nreload\nhelp\nexit\n"
-	configHelp      = "project <name>\ntag <name>\ntask new <title>\ntask <id>\nuser <name>\nhostname <name>\nno project <name>\nno tag <name>\nno task <id>\nno user <name>\nrename project <old-name> <new-name>\nexit\nend\n"
-	projectHelp     = "description <text>\nstatus <active|completed|archived>\ncolor <color>\nno description\nno color\nexit\nend\n"
-	tagHelp         = "description <text>\nno description\nexit\nend\n"
-	userHelp        = "privilege <admin|read-only>\npassword\npassword encrypted <hash>\nssh-key <public-key>\nno password\nno ssh-key <public-key>\nexit\nend\n"
-	taskHelp        = "title <text>\nproject <name>\ntag <name> [<name>...]\nstatus <pending|in-progress|completed>\npriority <low|normal|high>\ndue <YYYY-MM-DD>\nnotes <text>\nno project\nno tag <name>\nno priority\nno due\nno notes\nexit\nend\n"
-	workProjectHelp = "show task brief [all|pending|in-progress|completed]\nshow task <id>\ntask <id>\ndescription <text>\nstatus <active|completed|archived>\ncolor <color>\nno description\nno color\nexit\nend\n"
-	workDefaultHelp = "show task brief [all|pending|in-progress|completed]\nshow task <id>\ntask <id>\nexit\nend\n"
+	showHelp = "show version | status | projects | project | tag | tasks | task | running-config | startup-config\n"
 )
 
 var keywordDescriptions = map[string]string{
 	"show":        "Show application information",
 	"exit":        "Leave the current mode",
 	"end":         "Return to privileged mode",
-	"help":        "Show commands for the current mode",
 	"configure":   "Enter configuration mode",
 	"work":        "Enter project work mode",
 	"write":       "Save the configuration",
@@ -155,29 +145,3 @@ var taskRemoveChoices = []Completion{
 }
 var taskRemoveTagDescription = "Remove this tag"
 var renameProjectChoice = Completion{"project", "Rename a project"}
-
-// Help describes commands in the current mode.
-func (s *Session) Help() string {
-	if s.readOnly() {
-		return "show [version|status|projects|project|tag|tasks|task|running-config|startup-config]\nhelp\nexit\n"
-	}
-	switch s.mode {
-	case configMode:
-		return configHelp
-	case projectMode:
-		return projectHelp
-	case tagMode:
-		return tagHelp
-	case userMode:
-		return userHelp
-	case taskMode, workTaskMode:
-		return taskHelp
-	case workProjectMode:
-		if s.name == "default" {
-			return workDefaultHelp
-		}
-		return workProjectHelp
-	default:
-		return execHelp
-	}
-}

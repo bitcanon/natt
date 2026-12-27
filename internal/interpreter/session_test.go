@@ -95,7 +95,7 @@ func TestShowVersion(t *testing.T) {
 	if _, err := s.Execute("version"); err == nil {
 		t.Fatal("standalone version command was accepted")
 	}
-	if choices := s.Complete("ver"); len(choices) != 0 || strings.Contains(s.Help(), "\nversion\n") {
+	if choices := s.Complete("ver"); len(choices) != 0 {
 		t.Fatal("removed version command is still advertised")
 	}
 
@@ -123,6 +123,52 @@ func TestShowVersion(t *testing.T) {
 		if !strings.Contains(result.Output, want) {
 			t.Errorf("server version missing %q:\n%s", want, result.Output)
 		}
+	}
+}
+
+func TestHelpCommandRemoved(t *testing.T) {
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "reader", Privilege: model.PrivilegeReadOnly}}
+	for _, tc := range []struct {
+		name     string
+		mode     mode
+		readOnly bool
+		want     string
+	}{
+		{"exec", execMode, false, "show"},
+		{"config", configMode, false, "project"},
+		{"project", projectMode, false, "description"},
+		{"tag", tagMode, false, "description"},
+		{"task", taskMode, false, "title"},
+		{"user", userMode, false, "privilege"},
+		{"work project", workProjectMode, false, "show"},
+		{"work task", workTaskMode, false, "title"},
+		{"read-only", execMode, true, "show"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New(nruntime.New(cfg), "v1")
+			s.mode = tc.mode
+			if tc.readOnly {
+				if err := s.SetRemoteUser("reader"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.Execute("help"); err == nil || !strings.Contains(err.Error(), `unknown command "help"`) {
+				t.Fatalf("help command: %v", err)
+			}
+			found := false
+			for _, choice := range s.CompletionHelp("") {
+				if choice.Value == "help" {
+					t.Fatal("help is still offered as a command")
+				}
+				if choice.Value == tc.want {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("context help no longer offers %q", tc.want)
+			}
+		})
 	}
 }
 

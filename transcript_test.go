@@ -116,6 +116,29 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 			}
 		}
 	}
+	awaitPrompt := func(prompt string) {
+		t.Helper()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			display := ansi.Strip(screen.Render())
+			rows := strings.Split(display, "\n")
+			for i := len(rows) - 1; i >= 0; i-- {
+				if strings.TrimSpace(rows[i]) == "" {
+					continue
+				}
+				if strings.TrimSpace(rows[i]) == strings.TrimSpace(prompt) {
+					return
+				}
+				break
+			}
+			select {
+			case <-ticker.C:
+			case <-ctx.Done():
+				t.Fatalf("waiting for prompt %q: %v; screen: %q", prompt, ctx.Err(), display)
+			}
+		}
+	}
 	awaitClearedScreen := func(want string) {
 		t.Helper()
 		ticker := time.NewTicker(10 * time.Millisecond)
@@ -139,6 +162,18 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	}
 
 	await("NATT# ")
+	send("help")
+	await("NATT# help\r\n")
+	await(`% unknown command "help"`)
+	if _, err := io.WriteString(stdin, "\x03"); err != nil {
+		t.Fatal(err)
+	}
+	awaitPrompt("NATT# ")
+	if _, err := io.WriteString(stdin, "?"); err != nil {
+		t.Fatal(err)
+	}
+	await("NATT# ?\r\n")
+	await("Show application information")
 	if _, err := io.WriteString(stdin, "show proj\t"); err != nil {
 		t.Fatal(err)
 	}

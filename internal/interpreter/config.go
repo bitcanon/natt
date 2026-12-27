@@ -113,7 +113,7 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 		if err != nil {
 			return model.Config{}, fmt.Errorf("line %d: %w", line, err)
 		}
-		if command == "exit" || command == "help" || command == "no" || command == "rename" || command == "task" {
+		if command == "exit" || command == "no" || command == "rename" || command == "task" {
 			return model.Config{}, fmt.Errorf("line %d: command %q is not valid in a configuration file", line, words[0])
 		}
 		if s.mode == configMode && len(words) == 2 && (command == "project" || command == "tag" || command == "user") {
