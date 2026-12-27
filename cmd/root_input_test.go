@@ -63,7 +63,7 @@ func TestRunInputCommandScript(t *testing.T) {
 	r := nruntime.New(model.Default())
 	s := interpreter.New(r, "v1")
 	var output, errors bytes.Buffer
-	script := "! comment\nversion\nconfigure terminal\nproject home\nend\nshow project brief\n"
+	script := "! comment\nversion\nconfigure terminal\nproject home\nend\nshow projects\n"
 	if err := runInput(s, strings.NewReader(script), &output, &errors); err != nil || !strings.Contains(output.String(), "natt v1\n") || !strings.Contains(output.String(), "home") || errors.Len() != 0 {
 		t.Fatalf("command script: %v, output %q, errors %q", err, output.String(), errors.String())
 	}

@@ -39,8 +39,8 @@ func TestProjectsTagsAndModes(t *testing.T) {
 		command string
 		want    string
 	}{
-		{"show project brief", "HomeLab"},
-		{"show project brief active", "My Home Lab"},
+		{"show projects", "HomeLab"},
+		{"show projects active", "My Home Lab"},
 		{"show project HOMELAB", "Status:      active"},
 		{"show tag brief", "Network infrastructure"},
 		{"show tag network", "Network infrastructure"},
@@ -52,7 +52,7 @@ func TestProjectsTagsAndModes(t *testing.T) {
 			t.Errorf("%s: %q, %v", tc.command, result.Output, err)
 		}
 	}
-	if result, err := s.Execute("show project brief completed"); err != nil || strings.Contains(result.Output, "HomeLab") {
+	if result, err := s.Execute("show projects completed"); err != nil || strings.Contains(result.Output, "HomeLab") {
 		t.Fatalf("status filter: %q, %v", result.Output, err)
 	}
 	if _, err := s.Execute("show project missing"); err == nil {
@@ -257,11 +257,11 @@ func TestCompletionAndQuoting(t *testing.T) {
 	}
 }
 
-func TestShowBriefCommands(t *testing.T) {
+func TestShowProjectsAndTagBrief(t *testing.T) {
 	cfg := model.Config{
 		Hostname: "NATT",
 		Projects: []model.Project{
-			{Name: "brief", Status: model.ProjectActive, Description: "reserved project"},
+			{Name: "brief", Status: model.ProjectActive, Description: "brief project"},
 			{Name: "b", Status: model.ProjectArchived, Description: "short project"},
 		},
 		Tags: []model.Tag{
@@ -274,9 +274,10 @@ func TestShowBriefCommands(t *testing.T) {
 		command string
 		want    string
 	}{
-		{"show project brief", "Total: 2 projects"},
-		{"show proj BRIEF arch", "Total: 1 projects"},
-		{"show project bri active", "reserved project"},
+		{"show projects", "Total: 2 projects"},
+		{"show PROJECTS arch", "Total: 1 projects"},
+		{"show projects aC", "brief project"},
+		{"show project brief", "Project: brief\n"},
 		{"show project b", "Project: b\n"},
 		{"show tag brief", "Total: 2 tags"},
 		{"show tag bri", "Total: 2 tags"},
@@ -288,8 +289,9 @@ func TestShowBriefCommands(t *testing.T) {
 		}
 	}
 	for _, command := range []string{
-		"show projects", "show tags", "show project brief invalid",
-		"show project brief active extra", "show tag brief extra",
+		"show proj", "show tags", "show projects invalid",
+		"show projects active extra", "show tag brief extra",
+		"show project brief active",
 	} {
 		if _, err := s.Execute(command); err == nil {
 			t.Errorf("%q unexpectedly succeeded", command)
@@ -301,7 +303,8 @@ func TestShowBriefCommands(t *testing.T) {
 	}{
 		{"show project ", []string{"b", "brief"}},
 		{"show tag ", []string{"b", "brief"}},
-		{"show project bri ", []string{"active", "archived", "completed"}},
+		{"show projects ", []string{"active", "archived", "completed"}},
+		{"show project bri ", nil},
 		{"show project b ", nil},
 		{"show tag brief ", nil},
 	} {
@@ -318,7 +321,7 @@ func TestCanExecuteDoesNotModifySessionOrStore(t *testing.T) {
 	s.SetStore(store)
 	execute(t, s, "configure terminal", "project demo", "end")
 	before, startup, prompt := r.Running(), r.Startup(), s.Prompt()
-	for _, line := range []string{"write memory ", "reload ", "configure terminal ", "exit ", "show project brief "} {
+	for _, line := range []string{"write memory ", "reload ", "configure terminal ", "exit ", "show projects "} {
 		if !s.CanExecute(line) {
 			t.Errorf("%q should be executable", line)
 		}
@@ -348,18 +351,18 @@ func TestShowProjectsTable(t *testing.T) {
 		"homelab   active   The Home Lab project\n" +
 		"\nTotal: 1 projects\n"
 	single := New(nruntime.New(model.Config{Hostname: "NATT", Projects: cfg.Projects[:1]}), "v1")
-	result, err := single.Execute("show project brief")
+	result, err := single.Execute("show projects")
 	if err != nil || result.Output != want {
 		t.Fatalf("projects: %v\n%q\nwant:\n%q", err, result.Output, want)
 	}
 
 	s := New(nruntime.New(cfg), "v1")
-	result, err = s.Execute("show project brief active")
+	result, err = s.Execute("show projects active")
 	if err != nil || result.Output != want {
 		t.Fatalf("filtered projects: %v\n%q\nwant:\n%q", err, result.Output, want)
 	}
 
-	result, err = s.Execute("show project brief completed")
+	result, err = s.Execute("show projects completed")
 	want = "NAME      STATUS   DESCRIPTION\n" +
 		"--------- -------- --------------------------\n" +
 		"\nTotal: 0 projects\n"

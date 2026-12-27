@@ -94,7 +94,7 @@ func TestCLI(t *testing.T) {
 		if output, err := run(input); err != nil || !strings.Contains(output, "Configuration saved.") {
 			t.Fatalf("write: %v\n%s", err, output)
 		}
-		output, err := run("show project brief\nshow tag brief\nshow startup-config\n")
+		output, err := run("show projects\nshow tag brief\nshow startup-config\n")
 		if err != nil || !strings.Contains(output, "homelab") || !strings.Contains(output, "Network infrastructure") || !strings.Contains(output, "version v1.2.3") {
 			t.Fatalf("restart: %v\n%s", err, output)
 		}

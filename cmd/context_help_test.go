@@ -17,43 +17,43 @@ func TestProjectStatusContextHelp(t *testing.T) {
 	input := textinput.New()
 	input.Prompt = session.Prompt()
 	input.Focus()
-	input.SetValue("show project brief")
+	input.SetValue("show projects")
 	input.CursorEnd()
 	m := shellModel{session: session, input: input}
 
 	updated, print := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = updated.(shellModel)
-	expectedTab := tea.Println("NATT# show project brief\n  active  archived  completed")
-	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show project brief " {
+	expectedTab := tea.Println("NATT# show projects\n  active  archived  completed")
+	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show projects " {
 		t.Fatal("Tab did not retain the compact status list")
 	}
 
 	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = updated.(shellModel)
-	expectedTab = tea.Println("NATT# show project brief \n  active  archived  completed")
-	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show project brief " {
+	expectedTab = tea.Println("NATT# show projects \n  active  archived  completed")
+	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show projects " {
 		t.Fatal("Tab after a space did not retain the compact status list")
 	}
 
 	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
-	expectedHelp := tea.Println("NATT# show project brief ?\n" +
+	expectedHelp := tea.Println("NATT# show projects ?\n" +
 		"  active     show active projects\n" +
 		"  archived   show archived projects\n" +
 		"  completed  show completed projects\n" +
 		"  <cr>")
-	if print == nil || !reflect.DeepEqual(print(), expectedHelp()) || m.input.Value() != "show project brief " {
+	if print == nil || !reflect.DeepEqual(print(), expectedHelp()) || m.input.Value() != "show projects " {
 		t.Fatal("context help did not show descriptions or retain the input")
 	}
 
-	m.input.SetValue("show project brief aTAIL")
-	m.input.SetCursor(len("show project brief a"))
+	m.input.SetValue("show projects aTAIL")
+	m.input.SetCursor(len("show projects a"))
 	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
-	expectedPartial := tea.Println("NATT# show project brief a?TAIL\n" +
+	expectedPartial := tea.Println("NATT# show projects a?TAIL\n" +
 		"  active    show active projects\n" +
 		"  archived  show archived projects")
-	if print == nil || !reflect.DeepEqual(print(), expectedPartial()) || m.input.Value() != "show project brief aTAIL" || m.input.Position() != len("show project brief a") {
+	if print == nil || !reflect.DeepEqual(print(), expectedPartial()) || m.input.Value() != "show projects aTAIL" || m.input.Position() != len("show projects a") {
 		t.Fatal("partial context help did not filter choices or retain the cursor")
 	}
 
@@ -86,10 +86,9 @@ func TestProjectStatusContextHelp(t *testing.T) {
 	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
 	expectedNames := tea.Println("NATT*# show project ?\n" +
-		"  ab     Show project details\n" +
-		"  brief  Show projects\n" +
-		"  demo   Show project details\n" +
-		"  中     Show project details")
+		"  ab    Show project details\n" +
+		"  demo  Show project details\n" +
+		"  中    Show project details")
 	if print == nil || !reflect.DeepEqual(print(), expectedNames()) || m.input.Value() != "show project " {
 		t.Fatal("resource help columns were not aligned")
 	}
@@ -101,7 +100,6 @@ func TestBriefContextHelp(t *testing.T) {
 		line string
 		want string
 	}{
-		{"show project ", "NATT# show project ?\n  brief  Show projects"},
 		{"show tag ", "NATT# show tag ?\n  brief  Show tags"},
 		{"show tag brief ", "NATT# show tag brief ?\n  <cr>"},
 	} {
@@ -125,11 +123,11 @@ func TestNoMatchingCompletionIsSilent(t *testing.T) {
 		input := textinput.New()
 		input.Prompt = session.Prompt()
 		input.Focus()
-		input.SetValue("show project brief zTAIL")
-		input.SetCursor(len("show project brief z"))
+		input.SetValue("show projects zTAIL")
+		input.SetCursor(len("show projects z"))
 		updated, command := (shellModel{session: session, input: input}).Update(key)
 		got := updated.(shellModel).input
-		if command != nil || got.Value() != "show project brief zTAIL" || got.Position() != len("show project brief z") {
+		if command != nil || got.Value() != "show projects zTAIL" || got.Position() != len("show projects z") {
 			t.Errorf("%s changed input or printed output", key.String())
 		}
 	}

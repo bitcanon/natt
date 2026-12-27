@@ -19,8 +19,9 @@ const (
 	usageValue         = "usage: %s <value>"
 	usageNoSetting     = "usage: no <setting>"
 	usageNoResource    = "usage: no project|tag <name>"
-	usageShowName      = "usage: show %s <name>|brief"
-	usageShowProjects  = "usage: show project brief [active|completed|archived]"
+	usageShowProject   = "usage: show project <name>"
+	usageShowTag       = "usage: show tag <name>|brief"
+	usageShowProjects  = "usage: show projects [active|completed|archived]"
 	usageShowTags      = "usage: show tag brief"
 	usageTask          = "usage: task <id> | task new <title>"
 	usageTaskNew       = "usage: task new <title>"
@@ -35,8 +36,8 @@ const (
 	usageWorkShowTask  = "usage: show task <id> | brief [all|pending|in-progress|completed]"
 	usageDue           = "usage: due <YYYY-MM-DD>"
 
-	showHelp        = "show version | status | project | tag | tasks | task | running-config | startup-config\n"
-	execHelp        = "show [version|status|project|tag|tasks|task|running-config|startup-config]\nconfigure terminal\nwork project <name>\nwrite memory\nreload\nversion\nhelp\nexit\n"
+	showHelp        = "show version | status | projects | project | tag | tasks | task | running-config | startup-config\n"
+	execHelp        = "show [version|status|projects|project|tag|tasks|task|running-config|startup-config]\nconfigure terminal\nwork project <name>\nwrite memory\nreload\nversion\nhelp\nexit\n"
 	configHelp      = "project <name>\ntag <name>\ntask new <title>\ntask <id>\nhostname <name>\nno project <name>\nno tag <name>\nno task <id>\nrename project <old-name> <new-name>\nexit\nend\n"
 	projectHelp     = "description <text>\nstatus <active|completed|archived>\ncolor <color>\nno description\nno color\nexit\nend\n"
 	tagHelp         = "description <text>\nno description\nexit\nend\n"
@@ -80,7 +81,8 @@ var taskFieldDescriptions = map[string]string{
 var showChoices = []Completion{
 	{"version", "Show the application version"},
 	{"status", "Show configuration status"},
-	{"project", "Show projects or project details"},
+	{"projects", "Show projects"},
+	{"project", "Show project details"},
 	{"tag", "Show tags or tag details"},
 	{"tasks", "Show tasks"},
 	{"task", "Show a task"},
@@ -106,7 +108,7 @@ var showProjectStatusChoices = []Completion{
 var editResourceDescriptions = map[string]string{"project": "Edit this project", "tag": "Edit this tag"}
 var deleteResourceDescriptions = map[string]string{"project": "Delete this project", "tag": "Delete this tag"}
 var showResourceDescriptions = map[string]string{"project": "Show project details", "tag": "Show tag details"}
-var showBriefDescriptions = map[string]string{"project": "Show projects", "tag": "Show tags"}
+var showTagBriefDescription = "Show tags"
 var taskStatusChoices = []Completion{
 	{"pending", "Set the task status to pending"},
 	{"in-progress", "Set the task status to in progress"},

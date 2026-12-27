@@ -12,7 +12,7 @@ func (s *Session) show(args []string) (Result, error) {
 	if len(args) == 0 {
 		return Result{Output: showHelp}, nil
 	}
-	command, err := resolve(args[0], []string{"version", "status", "project", "tag", "tasks", "task", "running-config", "startup-config"})
+	command, err := resolve(args[0], []string{"version", "status", "projects", "project", "tag", "tasks", "task", "running-config", "startup-config"})
 	if err != nil {
 		return Result{}, err
 	}
@@ -33,54 +33,51 @@ func (s *Session) show(args []string) (Result, error) {
 		return Result{Output: showTask(*task)}, nil
 	case "tasks":
 		return showTasks(cfg, args[1:], "")
-	case "project", "tag":
-		if len(args) < 2 {
-			return Result{}, fmt.Errorf(usageShowName, command)
+	case "projects":
+		if len(args) > 2 {
+			return Result{}, fmt.Errorf(usageShowProjects)
 		}
-		// Exact resource names take precedence over abbreviations of "brief".
-		brief := strings.EqualFold(args[1], "brief")
-		if command == "project" {
-			for _, project := range cfg.Projects {
-				if !brief && strings.EqualFold(project.Name, args[1]) {
-					if len(args) != 2 {
-						return Result{}, fmt.Errorf(usageShowName, command)
-					}
-					return Result{Output: fmt.Sprintf("Project: %s\n\nDescription: %s\nStatus:      %s\nColor:       %s\n", project.Name, project.Description, project.Status, project.Color)}, nil
-				}
+		filter := ""
+		if len(args) == 2 {
+			filter, err = resolve(args[1], []string{"active", "completed", "archived"})
+			if err != nil {
+				return Result{}, fmt.Errorf("invalid project status %q", args[1])
 			}
-		} else {
-			for _, tag := range cfg.Tags {
-				if !brief && strings.EqualFold(tag.Name, args[1]) {
-					if len(args) != 2 {
-						return Result{}, fmt.Errorf(usageShowName, command)
-					}
-					return Result{Output: fmt.Sprintf("Tag: %s\n\nDescription: %s\n", tag.Name, tag.Description)}, nil
+		}
+		return Result{Output: showProjects(cfg.Projects, filter)}, nil
+	case "project":
+		if len(args) != 2 {
+			return Result{}, fmt.Errorf(usageShowProject)
+		}
+		for _, project := range cfg.Projects {
+			if strings.EqualFold(project.Name, args[1]) {
+				return Result{Output: fmt.Sprintf("Project: %s\n\nDescription: %s\nStatus:      %s\nColor:       %s\n", project.Name, project.Description, project.Status, project.Color)}, nil
+			}
+		}
+		return Result{}, fmt.Errorf("project %q not found", args[1])
+	case "tag":
+		if len(args) < 2 {
+			return Result{}, fmt.Errorf(usageShowTag)
+		}
+		brief := strings.EqualFold(args[1], "brief")
+		for _, tag := range cfg.Tags {
+			if !brief && strings.EqualFold(tag.Name, args[1]) {
+				if len(args) != 2 {
+					return Result{}, fmt.Errorf(usageShowTag)
 				}
+				return Result{Output: fmt.Sprintf("Tag: %s\n\nDescription: %s\n", tag.Name, tag.Description)}, nil
 			}
 		}
 		if _, err := resolve(args[1], []string{"brief"}); err == nil {
-			if command == "tag" {
-				if len(args) != 2 {
-					return Result{}, fmt.Errorf(usageShowTags)
-				}
-				return Result{Output: showTags(cfg.Tags)}, nil
+			if len(args) != 2 {
+				return Result{}, fmt.Errorf(usageShowTags)
 			}
-			if len(args) > 3 {
-				return Result{}, fmt.Errorf(usageShowProjects)
-			}
-			filter := ""
-			if len(args) == 3 {
-				filter, err = resolve(args[2], []string{"active", "completed", "archived"})
-				if err != nil {
-					return Result{}, fmt.Errorf("invalid project status %q", args[2])
-				}
-			}
-			return Result{Output: showProjects(cfg.Projects, filter)}, nil
+			return Result{Output: showTags(cfg.Tags)}, nil
 		}
 		if len(args) != 2 {
-			return Result{}, fmt.Errorf(usageShowName, command)
+			return Result{}, fmt.Errorf(usageShowTag)
 		}
-		return Result{}, fmt.Errorf("%s %q not found", command, args[1])
+		return Result{}, fmt.Errorf("tag %q not found", args[1])
 	default:
 		if len(args) != 1 {
 			return Result{}, fmt.Errorf("unexpected arguments to show %s", command)

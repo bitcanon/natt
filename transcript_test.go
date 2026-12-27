@@ -119,24 +119,24 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	if _, err := io.WriteString(stdin, "show proj\t"); err != nil {
 		t.Fatal(err)
 	}
-	send("brief")
-	await("NATT# show project brief\r\n")
+	send("s")
+	await("NATT# show projects\r\n")
 	await("Total: 0 projects")
-	if _, err := io.WriteString(stdin, "show project brief\t"); err != nil {
+	if _, err := io.WriteString(stdin, "show projects\t"); err != nil {
 		t.Fatal(err)
 	}
-	await("NATT# show project brief\r\n")
+	await("NATT# show projects\r\n")
 	await("active  archived  completed")
 	if _, err := io.WriteString(stdin, "?"); err != nil {
 		t.Fatal(err)
 	}
-	await("NATT# show project brief ?\r\n")
+	await("NATT# show projects ?\r\n")
 	await("active     show active projects")
 	await("archived   show archived projects")
 	await("completed  show completed projects")
 	await("<cr>")
 	send("active")
-	await("NATT# show project brief active\r\n")
+	await("NATT# show projects active\r\n")
 	await("Total: 0 projects")
 	for _, step := range []struct {
 		command string
@@ -172,8 +172,8 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	await("NATT(config-project)*# description Home lab\r\n")
 	send("end")
 	await("NATT(config-project)*# end\r\n")
-	send("show project brief")
-	await("NATT*# show project brief\r\n")
+	send("show projects")
+	await("NATT*# show projects\r\n")
 	await("NAME      STATUS   DESCRIPTION\r\n")
 	await("--------- -------- --------------------------\r\n")
 	await("test      active   Home lab\r\n")

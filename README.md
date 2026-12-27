@@ -10,7 +10,7 @@ Requires Go 1.26 or later.
 go build -o natt .
 ./natt                    # Interactive prompt
 ./natt help
-./natt show project brief
+./natt show projects
 ./natt < commands.config  # Execute commands from standard input
 ```
 
@@ -36,7 +36,7 @@ NATT(config-project)*# exit
 NATT(config)*# tag networking
 NATT(config-tag)*# description Network infrastructure
 NATT(config-tag)*# end
-NATT*# show project brief
+NATT*# show projects
 NATT*# show tag brief
 NATT*# write memory
 NATT#
@@ -49,15 +49,14 @@ mode, and `no project <name>` or `no tag <name>` in global configuration
 mode to remove a resource. `hostname <name>` changes the prompt.
 
 Other show commands include `show`, `show version`, `show status`,
-`show project brief <status>`, `show project <name>`, `show tag <name>`,
+`show projects <status>`, `show project <name>`, `show tag <name>`,
 `show running-config`, and `show startup-config`.
 
-The word `brief` is reserved for listing in `show project` and `show tag`;
-resources with that name remain editable in configuration mode but cannot be
-shown individually.
+The word `brief` is reserved for listing in `show tag`; a tag with that name
+remains editable in configuration mode but cannot be shown individually.
 
 Tabular output uses headers and dashed separators by default. For example,
-`show project brief` displays:
+`show projects` displays:
 
 ```text
 NAME      STATUS   DESCRIPTION
@@ -132,7 +131,7 @@ editing commands continue to work. All changes remain unsaved until
 `write memory`.
 
 Tasks without an assigned project use the implicit `default` project, which
-does not appear in `show project brief`. `project default` or `no project` clears
+does not appear in `show projects`. `project default` or `no project` clears
 an assignment. Use `work project default` to update unassigned tasks; the
 implicit project has no editable properties. A real project named `default`
 cannot be created. If an older

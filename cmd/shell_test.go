@@ -31,7 +31,8 @@ func TestShellCompletionAndError(t *testing.T) {
 	updated, command = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
 	want := tea.Println("NATT# show ?\n" +
-		"  project         Show projects or project details\n" +
+		"  project         Show project details\n" +
+		"  projects        Show projects\n" +
 		"  running-config  Show the running configuration\n" +
 		"  startup-config  Show the startup configuration\n" +
 		"  status          Show configuration status\n" +

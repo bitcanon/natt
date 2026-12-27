@@ -218,10 +218,14 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				choices = append([]Completion{workShowBriefChoice}, s.taskChoices(taskShowDescription)...)
 			}
 		case len(words) == 3 && command == "show":
-			sub, _ := resolve(words[1], []string{"project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
+			sub, _ := resolve(words[1], []string{"projects", "project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
 			switch sub {
-			case "project", "tag":
-				choices = append(choices, Completion{"brief", showBriefDescriptions[sub]})
+			case "projects":
+				choices = showProjectStatusChoices
+			case "project":
+				choices = s.resourceChoices(sub, showResourceDescriptions[sub])
+			case "tag":
+				choices = append(choices, Completion{"brief", showTagBriefDescription})
 				for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
 					if !strings.EqualFold(choice.Value, "brief") {
 						choices = append(choices, choice)
@@ -239,7 +243,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				}
 			}
 		case len(words) == 4 && command == "show":
-			sub, _ := resolve(words[1], []string{"project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
+			sub, _ := resolve(words[1], []string{"projects", "project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
 			if sub == "tasks" {
 				filter, _ := resolve(words[2], []string{"all", "pending", "in-progress", "completed", "project", "tag"})
 				switch filter {
@@ -248,8 +252,6 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				case "tag":
 					choices = s.resourceChoices("tag", taskFilterTagDescription)
 				}
-			} else if sub == "project" && s.isProjectBrief(words[2]) {
-				choices = showProjectStatusChoices
 			}
 		}
 	}
@@ -262,18 +264,6 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].Value < matches[j].Value })
 	return matches
-}
-
-func (s *Session) isProjectBrief(word string) bool {
-	if !strings.EqualFold(word, "brief") {
-		for _, project := range s.runtime.Running().Projects {
-			if strings.EqualFold(project.Name, word) {
-				return false
-			}
-		}
-	}
-	_, err := resolve(word, []string{"brief"})
-	return err == nil
 }
 
 func (s *Session) taskChoices(description string) []Completion {
