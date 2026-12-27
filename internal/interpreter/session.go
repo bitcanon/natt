@@ -72,6 +72,7 @@ func (s *Session) Prompt() string {
 // Result contains a command's output and any interaction request.
 type Result struct {
 	Output            string
+	PageOutput        bool
 	Exit              bool
 	ConfirmReload     bool
 	ConfirmDeleteTask int
@@ -92,10 +93,14 @@ func (s *Session) Execute(line string) (Result, error) {
 	}
 	switch words[0] {
 	case "show":
+		var result Result
 		if s.mode == workProjectMode {
-			return s.showWorkProject(words[1:])
+			result, err = s.showWorkProject(words[1:])
+		} else {
+			result, err = s.show(words[1:])
 		}
-		return s.show(words[1:])
+		result.PageOutput = err == nil && result.Output != ""
+		return result, err
 	case "work":
 		return Result{}, s.workProject(words[1:])
 	case "configure":

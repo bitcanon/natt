@@ -37,11 +37,27 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 	var body strings.Builder
 	body.WriteString("version v1\nhostname NATT\nnext-task-id 41\n!\n")
 	for i := 1; i <= 40; i++ {
-		fmt.Fprintf(&body, "task %d \"task %d\"\n status pending\n priority normal\n notes \"%s\"\n!\n", i, i, strings.Repeat("x", 105))
+		fmt.Fprintf(&body, "task %d \"task %d\"\n status pending\n priority normal\n notes \"%s\"\n!\n", i, i, strings.Repeat(fmt.Sprintf("T%02d", i), 35))
 	}
 	body.WriteString("end\n")
 	if err := os.WriteFile(paths.StartupConfig, []byte(body.String()), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	var runningOutput string
+	for _, args := range [][]string{{"show", "run"}, {"show", "tasks"}} {
+		output, err := exec.Command(binary, args...).CombinedOutput()
+		if err != nil || strings.Contains(string(output), "--More--") || !strings.Contains(string(output), "task 40") {
+			t.Fatalf("non-interactive %v: %v\n%s", args, err, output)
+		}
+		if args[1] == "run" {
+			runningOutput = string(output)
+		}
+	}
+	piped := exec.Command(binary)
+	piped.Stdin = strings.NewReader("show run\n")
+	output, err := piped.CombinedOutput()
+	if err != nil || string(output) != runningOutput {
+		t.Fatalf("piped show run differs from one-shot output: %v\n%s", err, output)
 	}
 
 	for _, size := range []struct {
@@ -109,8 +125,45 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 			waitFor("initial prompt", func(display string) bool {
 				return activePrompt(display, "NATT# ")
 			})
+			if _, err := io.WriteString(stdin, "show tasks\r"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor("tasks pager", func(display string) bool {
+				return strings.Contains(display, "--More--") && strings.Contains(display, "NATT# show tasks")
+			})
+			if _, err := io.WriteString(stdin, "q"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor("prompt after pager quit", func(display string) bool {
+				return !strings.Contains(display, "--More--") && activePrompt(display, "NATT# ")
+			})
 			if _, err := io.WriteString(stdin, "show run\r"); err != nil {
 				t.Fatal(err)
+			}
+			waitFor("first configuration page", func(display string) bool {
+				return strings.Contains(display, "--More--") && strings.Contains(display, "Building configuration...")
+			})
+			if display := ansi.Strip(screen.Render()); strings.Contains(display, `task 40 "task 40"`) {
+				t.Fatalf("configuration was printed past the first page:\n%s", display)
+			}
+			for pages := 0; ; pages++ {
+				if pages > 100 {
+					t.Fatal("configuration pager did not finish")
+				}
+				before := ansi.Strip(screen.Render())
+				keys := " "
+				if pages == 0 {
+					keys = "  "
+				}
+				if _, err := io.WriteString(stdin, keys); err != nil {
+					t.Fatal(err)
+				}
+				waitFor("next configuration page", func(display string) bool {
+					return display != before && (strings.Contains(display, "--More--") || activePrompt(display, "NATT# "))
+				})
+				if activePrompt(ansi.Strip(screen.Render()), "NATT# ") {
+					break
+				}
 			}
 			waitFor("configuration end and prompt", func(display string) bool {
 				rows := strings.Split(strings.TrimSpace(display), "\n")
@@ -131,6 +184,16 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 				if !strings.Contains(history.String(), want) {
 					t.Errorf("scrollback missing %q:\n%s", want, history.String())
 				}
+			}
+			visibleAndHistory := history.String() + ansi.Strip(screen.Render())
+			last := -1
+			for i := 1; i <= 40; i++ {
+				want := fmt.Sprintf("task %d \"task %d\"", i, i)
+				position := strings.Index(visibleAndHistory, want)
+				if strings.Count(visibleAndHistory, want) != 1 || position <= last {
+					t.Errorf("paged output did not contain %q exactly once in order", want)
+				}
+				last = position
 			}
 			if _, err := io.WriteString(stdin, "version\r"); err != nil {
 				t.Fatal(err)

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"charm.land/bubbles/v2/textinput"
@@ -134,6 +135,105 @@ func TestClearScreenPreservesInput(t *testing.T) {
 			!reflect.DeepEqual(got.history, m.history) {
 			t.Fatalf("Ctrl+L changed shell state (confirmation=%v)", confirm)
 		}
+	}
+}
+
+func TestSplitPage(t *testing.T) {
+	for _, tt := range []struct {
+		text      string
+		width     int
+		rows      int
+		page      string
+		remaining string
+	}{
+		{"one\ntwo\nthree", 10, 2, "one\ntwo\n", "three"},
+		{"123456789", 4, 2, "12345678", "9"},
+		{"1234\nnext", 4, 1, "1234\n", "next"},
+		{"ab界cd", 4, 1, "ab界", "cd"},
+		{"e\u0301x\nend", 2, 1, "e\u0301x\n", "end"},
+		{"only", 4, 1, "only", ""},
+	} {
+		page, remaining := splitPage(tt.text, tt.width, tt.rows)
+		if page != tt.page || remaining != tt.remaining {
+			t.Errorf("splitPage(%q, %d, %d) = %q, %q; want %q, %q",
+				tt.text, tt.width, tt.rows, page, remaining, tt.page, tt.remaining)
+		}
+	}
+}
+
+func TestShowPager(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	m := shellModel{session: session, input: input, width: 40, height: 4}
+	enter := func(line string) tea.Cmd {
+		t.Helper()
+		m.input.SetValue(line)
+		updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+		return command
+	}
+	first := enter("sh run")
+	if first == nil || m.page == "" || m.View().Content != "--More--" {
+		t.Fatal("abbreviated show did not start the pager")
+	}
+	remaining := m.page
+	updated, command := m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	m = updated.(shellModel)
+	if command != nil || m.page != remaining || m.input.Value() != "" {
+		t.Fatal("unrecognized pager key changed state")
+	}
+	updated, command = m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	m = updated.(shellModel)
+	if command != nil || m.page != remaining || m.pageQueue != 1 {
+		t.Fatal("space was not queued while the previous page was printing")
+	}
+	updated, command = m.Update(pagePrintedMsg{})
+	m = updated.(shellModel)
+	if command == nil || len(m.page) >= len(remaining) || m.pageQueue != 0 {
+		t.Fatal("queued space did not advance the pager")
+	}
+	updated, _ = m.Update(pagePrintedMsg{})
+	m = updated.(shellModel)
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 20, Height: 2})
+	m = updated.(shellModel)
+	remaining = m.page
+	updated, command = m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	m = updated.(shellModel)
+	if command == nil || m.page == remaining {
+		t.Fatal("pager did not advance after resizing")
+	}
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	m = updated.(shellModel)
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	m = updated.(shellModel)
+	if !m.pageQuit || m.pageQueue != 0 {
+		t.Fatal("quit did not cancel queued pages")
+	}
+	updated, _ = m.Update(pagePrintedMsg{})
+	m = updated.(shellModel)
+	if m.page != "" || !strings.Contains(m.View().Content, "NATT#") || m.input.Value() != "" {
+		t.Fatal("quitting the pager did not restore the prompt")
+	}
+	m.height = 24
+	enter("show version")
+	if m.page != "" {
+		t.Fatal("short output unexpectedly started the pager")
+	}
+	m.height = 3
+	enter("show tasks")
+	if m.page == "" {
+		t.Fatal("non-configuration show output did not start the pager")
+	}
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	m = updated.(shellModel)
+	updated, _ = m.Update(pagePrintedMsg{})
+	m = updated.(shellModel)
+	enter("work project default")
+	enter("sh task brief")
+	if m.page == "" {
+		t.Fatal("project-mode show output did not start the pager")
 	}
 }
 

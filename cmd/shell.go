@@ -22,7 +22,16 @@ type shellModel struct {
 	quit       bool
 	confirm    bool
 	deleteTask int
+	width      int
+	height     int
+	page       string
+	paging     bool
+	pageBusy   bool
+	pageQueue  int
+	pageQuit   bool
 }
+
+type pagePrintedMsg struct{}
 
 func runShell(session *interpreter.Session) error {
 	input := textinput.New()
@@ -37,11 +46,59 @@ func runShell(session *interpreter.Session) error {
 func (m shellModel) Init() tea.Cmd { return textinput.Blink }
 
 func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(pagePrintedMsg); ok {
+		m.pageBusy = false
+		if m.page == "" || m.pageQuit {
+			m.page = ""
+			m.paging = false
+			m.pageQueue = 0
+			m.pageQuit = false
+			return m, nil
+		}
+		if m.pageQueue > 0 {
+			m.pageQueue--
+			return m.nextPage()
+		}
+		return m, nil
+	}
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		if size.Width > 0 {
+			m.width = size.Width
+		}
+		if size.Height > 0 {
+			m.height = size.Height
+		}
+	}
 	if key, ok := msg.(tea.KeyPressMsg); ok {
-		switch key.String() {
-		case "ctrl+l":
+		if key.String() == "ctrl+l" {
 			// The inline renderer only clears its own view, not earlier output.
 			return m, tea.Sequence(tea.Raw(ansi.CursorHomePosition+ansi.EraseEntireScreen), tea.ClearScreen)
+		}
+		if m.paging {
+			if m.pageBusy {
+				switch key.String() {
+				case "space":
+					if !m.pageQuit {
+						m.pageQueue++
+					}
+				case "q", "ctrl+c":
+					m.pageQueue = 0
+					m.pageQuit = true
+				}
+				return m, nil
+			}
+			switch key.String() {
+			case "space":
+				return m.nextPage()
+			case "q", "ctrl+c":
+				m.page = ""
+				m.paging = false
+				return m, nil
+			default:
+				return m, nil
+			}
+		}
+		switch key.String() {
 		case "ctrl+c":
 			m.input.SetValue("")
 			m.pos = len(m.history)
@@ -143,6 +200,10 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if result.Output != "" {
 				transcript += "\n" + strings.TrimSuffix(result.Output, "\n")
 			}
+			if result.PageOutput {
+				m.page = transcript
+				return m.nextPage()
+			}
 			if result.Exit {
 				m.quit = true
 				return m, tea.Sequence(tea.Println(transcript), tea.Quit)
@@ -153,6 +214,51 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var command tea.Cmd
 	m.input, command = m.input.Update(msg)
 	return m, command
+}
+
+func (m shellModel) nextPage() (tea.Model, tea.Cmd) {
+	width, height := m.width, m.height
+	if width <= 0 {
+		width = 80
+	}
+	if height <= 0 {
+		height = 24
+	}
+	page, rest := splitPage(m.page, width, max(1, height-1))
+	m.page = rest
+	print := tea.Println(strings.TrimSuffix(page, "\n"))
+	if !m.paging && rest == "" {
+		return m, print
+	}
+	m.paging = true
+	m.pageBusy = true
+	return m, tea.Sequence(print, func() tea.Msg { return pagePrintedMsg{} })
+}
+
+func splitPage(text string, width, rows int) (string, string) {
+	row, col := 0, 0
+	for i := 0; i < len(text); {
+		if text[i] == '\n' {
+			i++
+			row++
+			col = 0
+			if row == rows {
+				return text[:i], text[i:]
+			}
+			continue
+		}
+		cluster, cells := ansi.FirstGraphemeCluster(text[i:], ansi.GraphemeWidth)
+		if col > 0 && col+cells > width {
+			row++
+			if row == rows {
+				return text[:i], text[i:]
+			}
+			col = 0
+		}
+		col += cells
+		i += len(cluster)
+	}
+	return text, ""
 }
 
 func (m *shellModel) cancelConfirmation() string {
@@ -266,6 +372,12 @@ func inQuote(line string, position int) bool {
 func (m shellModel) View() tea.View {
 	if m.quit {
 		return tea.NewView("")
+	}
+	if m.page != "" {
+		if m.width > 0 {
+			return tea.NewView(ansi.Truncate("--More--", m.width, ""))
+		}
+		return tea.NewView("--More--")
 	}
 	return tea.NewView(m.input.View())
 }
