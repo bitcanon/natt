@@ -79,7 +79,8 @@ func Execute() (resultErr error) {
 			if len(args) != 1 {
 				return fmt.Errorf(interpreter.UsageVersionFlag)
 			}
-			args = []string{"version"}
+			_, err := fmt.Fprintf(os.Stdout, "natt %s\n", appVersion())
+			return err
 		case "--help", "-h", "help":
 			if len(args) == 1 {
 				_, err := io.WriteString(os.Stdout, session.Help()+"\nCLI: natt serve [--listen host:port]\n     natt connect [--port port] [--identity key] user@host\n")

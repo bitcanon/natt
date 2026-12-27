@@ -103,15 +103,36 @@ func (s *Session) show(args []string) (Result, error) {
 }
 
 func (s *Session) showVersion(cfg model.Config) string {
-	return fmt.Sprintf(
+	var out strings.Builder
+	fmt.Fprintf(&out,
 		"NATT - Not Another Task Tool\nNATT Software, Version %s\nLicense: MIT\n\n"+
 			"%s session uptime is %s\nSession started at %s\n"+
-			"Process runtime: %s\nProcess platform: %s/%s\n\n"+
-			"Projects: %d  Tasks: %d  Tags: %d\n",
+			"Process runtime: %s\nProcess platform: %s/%s\n\n",
 		s.version, cfg.Hostname, formatUptime(time.Since(s.started)),
 		s.started.Format(time.RFC3339), runtime.Version(), runtime.GOOS, runtime.GOARCH,
-		len(cfg.Projects), len(cfg.Tasks), len(cfg.Tags),
 	)
+	if s.server == nil {
+		out.WriteString("Mode: local\n")
+	} else {
+		status := s.server()
+		fmt.Fprintf(&out,
+			"Mode: SSH server\nServer uptime: %s\nServer started at %s\n"+
+				"SSH listen address: %s\nServer connection address: %s\n"+
+				"Authenticated SSH clients: %d\n",
+			formatUptime(time.Since(status.Started)), status.Started.Format(time.RFC3339),
+			status.ListenAddress, status.LocalAddress, len(status.Clients))
+		for _, client := range status.Clients {
+			current := ""
+			if client.Current {
+				current = " (current)"
+			}
+			fmt.Fprintf(&out, "  %s  %s%s\n", client.User, client.Address, current)
+		}
+		fmt.Fprintf(&out, "Interactive sessions: %d / %d\n", status.ActiveSessions, status.SessionLimit)
+	}
+	fmt.Fprintf(&out, "\nProjects: %d  Tasks: %d  Tags: %d\n",
+		len(cfg.Projects), len(cfg.Tasks), len(cfg.Tags))
+	return out.String()
 }
 
 func formatUptime(elapsed time.Duration) string {

@@ -195,12 +195,12 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 				}
 				last = position
 			}
-			if _, err := io.WriteString(stdin, "version\r"); err != nil {
+			if _, err := io.WriteString(stdin, "show status\r"); err != nil {
 				t.Fatal(err)
 			}
 			waitFor("next command and prompt", func(display string) bool {
-				return strings.Contains(display, "NATT# version") &&
-					strings.Contains(display, "natt v1.2.3") &&
+				return strings.Contains(display, "NATT# show status") &&
+					strings.Contains(display, "Hostname: NATT") &&
 					activePrompt(display, "NATT# ")
 			})
 			if _, err := io.WriteString(stdin, "configure terminal\r"); err != nil {

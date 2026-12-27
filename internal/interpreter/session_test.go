@@ -82,6 +82,7 @@ func TestShowVersion(t *testing.T) {
 		"Session started at " + s.started.Format(time.RFC3339),
 		"Process runtime: " + runtime.Version(),
 		"Process platform: " + runtime.GOOS + "/" + runtime.GOARCH,
+		"Mode: local\n",
 		"Projects: 1  Tasks: 1  Tags: 1\n",
 	} {
 		if !strings.Contains(result.Output, want) {
@@ -91,8 +92,37 @@ func TestShowVersion(t *testing.T) {
 	if !result.PageOutput {
 		t.Fatal("show version output must remain pageable")
 	}
-	if result, err := s.Execute("version"); err != nil || result.Output != "natt v1.2.3\n" {
-		t.Fatalf("concise version changed: %q, %v", result.Output, err)
+	if _, err := s.Execute("version"); err == nil {
+		t.Fatal("standalone version command was accepted")
+	}
+	if choices := s.Complete("ver"); len(choices) != 0 || strings.Contains(s.Help(), "\nversion\n") {
+		t.Fatal("removed version command is still advertised")
+	}
+
+	started := time.Now().Add(-time.Hour)
+	s.SetServerStatus(func() ServerStatus {
+		return ServerStatus{
+			Started: started, ListenAddress: "0.0.0.0:2222", LocalAddress: "192.0.2.1:2222",
+			Clients: []ServerClient{
+				{User: "admin", Address: "192.0.2.2:40000", Current: true},
+				{User: "reader", Address: "[2001:db8::1]:40001"},
+			},
+			ActiveSessions: 1, SessionLimit: 1,
+		}
+	})
+	result, err = s.Execute("show version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Mode: SSH server\n", "Server uptime: 0d 1h ", "Server started at " + started.Format(time.RFC3339),
+		"SSH listen address: 0.0.0.0:2222", "Server connection address: 192.0.2.1:2222",
+		"Authenticated SSH clients: 2", "admin  192.0.2.2:40000 (current)",
+		"reader  [2001:db8::1]:40001", "Interactive sessions: 1 / 1",
+	} {
+		if !strings.Contains(result.Output, want) {
+			t.Errorf("server version missing %q:\n%s", want, result.Output)
+		}
 	}
 }
 

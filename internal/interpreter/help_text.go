@@ -11,7 +11,6 @@ const (
 	usageConfigure     = "usage: configure terminal"
 	usageExit          = "usage: exit"
 	usageEnd           = "usage: end"
-	usageVersion       = "usage: version"
 	usageHelp          = "usage: help"
 	usageWrite         = "usage: write memory"
 	usageReload        = "usage: reload"
@@ -37,7 +36,7 @@ const (
 	usageDue           = "usage: due <YYYY-MM-DD>"
 
 	showHelp        = "show version | status | projects | project | tag | tasks | task | running-config | startup-config\n"
-	execHelp        = "show [version|status|projects|project|tag|tasks|task|running-config|startup-config]\nconfigure terminal\nwork project <name>\nwrite memory\nreload\nversion\nhelp\nexit\n"
+	execHelp        = "show [version|status|projects|project|tag|tasks|task|running-config|startup-config]\nconfigure terminal\nwork project <name>\nwrite memory\nreload\nhelp\nexit\n"
 	configHelp      = "project <name>\ntag <name>\ntask new <title>\ntask <id>\nuser <name>\nhostname <name>\nno project <name>\nno tag <name>\nno task <id>\nno user <name>\nrename project <old-name> <new-name>\nexit\nend\n"
 	projectHelp     = "description <text>\nstatus <active|completed|archived>\ncolor <color>\nno description\nno color\nexit\nend\n"
 	tagHelp         = "description <text>\nno description\nexit\nend\n"
@@ -56,7 +55,6 @@ var keywordDescriptions = map[string]string{
 	"work":        "Enter project work mode",
 	"write":       "Save the configuration",
 	"reload":      "Reload the startup configuration",
-	"version":     "Show the application version",
 	"quit":        "Exit the interactive shell",
 	"project":     "Create or edit a project",
 	"tag":         "Create or edit a tag",
@@ -161,7 +159,7 @@ var renameProjectChoice = Completion{"project", "Rename a project"}
 // Help describes commands in the current mode.
 func (s *Session) Help() string {
 	if s.readOnly() {
-		return "show [version|status|projects|project|tag|tasks|task|running-config|startup-config]\nversion\nhelp\nexit\n"
+		return "show [version|status|projects|project|tag|tasks|task|running-config|startup-config]\nhelp\nexit\n"
 	}
 	switch s.mode {
 	case configMode:

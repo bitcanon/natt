@@ -159,16 +159,6 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	send("active")
 	await("NATT# show projects active\r\n")
 	await("Total: 0 projects")
-	for _, step := range []struct {
-		command string
-		result  string
-	}{
-		{"version", "natt v1.2.3"},
-	} {
-		send(step.command)
-		await("NATT# " + step.command + "\r\n")
-		await(step.result)
-	}
 	send("show version")
 	await("NATT# show version\r\n")
 	await("NATT Software, Version v1.2.3")

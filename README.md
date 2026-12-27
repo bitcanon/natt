@@ -57,8 +57,11 @@ Other show commands include `show`, `show version`, `show status`,
 
 `show version` displays the NATT version, session uptime and start time, the
 executing process's Go runtime and platform, and running-configuration counts.
-Session uptime is not machine uptime. Use `natt version` for the concise
-version string.
+In an SSH session it also shows server uptime, listening and connection
+addresses, authenticated clients, and active interactive sessions. The listening
+address can be a wildcard such as `0.0.0.0`; the connection address is the
+specific server endpoint used by the current client. Session and server uptime
+are not machine uptime. Use `natt --version` for the concise version string.
 
 The word `brief` is reserved for listing in `show tag`; a tag with that name
 remains editable in configuration mode but cannot be shown individually.
@@ -205,7 +208,7 @@ Only share the `.pub` public key, never the private key. Multiple keys are
 supported. `no password` and
 `no ssh-key "<public-key>"` remove login methods; `no user <name>` removes a
 user. A new user defaults to `privilege read-only`; use `privilege admin` for
-full access. Read-only users can run `show`, `version`, `help`, and `exit`,
+full access. Read-only users can run `show`, `help`, and `exit`,
 but cannot change configuration. Their running and startup configuration
 displays redact password hashes and SSH keys; redacted output cannot be
 imported as configuration.

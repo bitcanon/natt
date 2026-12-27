@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +111,35 @@ type authAttempts struct {
 	failures map[string][]time.Time
 }
 
+type sshServerStatus struct {
+	mu       sync.RWMutex
+	started  time.Time
+	listen   string
+	clients  map[*ssh.ServerConn]struct{}
+	sessions chan struct{}
+}
+
+func (s *sshServerStatus) snapshot(current *ssh.ServerConn) interpreter.ServerStatus {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	status := interpreter.ServerStatus{
+		Started: s.started, ListenAddress: s.listen, LocalAddress: current.LocalAddr().String(),
+		ActiveSessions: len(s.sessions), SessionLimit: cap(s.sessions),
+	}
+	for conn := range s.clients {
+		status.Clients = append(status.Clients, interpreter.ServerClient{
+			User: conn.User(), Address: conn.RemoteAddr().String(), Current: conn == current,
+		})
+	}
+	sort.Slice(status.Clients, func(i, j int) bool {
+		if status.Clients[i].User != status.Clients[j].User {
+			return status.Clients[i].User < status.Clients[j].User
+		}
+		return status.Clients[i].Address < status.Clients[j].Address
+	})
+	return status
+}
+
 func (a *authAttempts) allowed(addr net.Addr, failed bool) bool {
 	host, _, err := net.SplitHostPort(addr.String())
 	if err != nil {
@@ -200,6 +230,10 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 	cfg.AddHostKey(signer)
 	connections := make(chan struct{}, 4)
 	sessions := make(chan struct{}, 1)
+	status := &sshServerStatus{
+		started: time.Now(), listen: listener.Addr().String(),
+		clients: make(map[*ssh.ServerConn]struct{}), sessions: sessions,
+	}
 	go func() {
 		<-ctx.Done()
 		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
@@ -226,7 +260,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 		go func() {
 			defer wg.Done()
 			defer func() { <-connections }()
-			handleSSHConnection(ctx, conn, cfg, state, store, sessions)
+			handleSSHConnection(ctx, conn, cfg, state, store, status)
 		}()
 	}
 }
@@ -250,7 +284,7 @@ func credentialStillValid(state *nruntime.Runtime, conn *ssh.ServerConn) bool {
 	return false
 }
 
-func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerConfig, state *nruntime.Runtime, store storage.File, sessions chan struct{}) {
+func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerConfig, state *nruntime.Runtime, store storage.File, status *sshServerStatus) {
 	defer netConn.Close()
 	done := make(chan struct{})
 	defer close(done)
@@ -274,6 +308,14 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 		log.Printf("clear SSH handshake deadline: %v", err)
 		return
 	}
+	status.mu.Lock()
+	status.clients[conn] = struct{}{}
+	status.mu.Unlock()
+	defer func() {
+		status.mu.Lock()
+		delete(status.clients, conn)
+		status.mu.Unlock()
+	}()
 	go ssh.DiscardRequests(requests)
 	for channel := range channels {
 		if channel.ChannelType() != "session" {
@@ -282,7 +324,7 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 			}
 			continue
 		}
-		handleSSHSession(ctx, conn, channel, state, store, sessions)
+		handleSSHSession(ctx, conn, channel, state, store, status)
 	}
 }
 
@@ -310,7 +352,7 @@ func validTerminal(term string, width, height uint32) bool {
 	return true
 }
 
-func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.NewChannel, state *nruntime.Runtime, store storage.File, sessions chan struct{}) {
+func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.NewChannel, state *nruntime.Runtime, store storage.File, status *sshServerStatus) {
 	channel, requests, err := request.Accept()
 	if err != nil {
 		log.Printf("accept SSH session: %v", err)
@@ -339,7 +381,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			ok := program == nil && terminal.Term != "" && credentialStillValid(state, conn)
 			if ok {
 				select {
-				case sessions <- struct{}{}:
+				case status.sessions <- struct{}{}:
 				default:
 					ok = false
 					if _, err := io.WriteString(channel, "Another NATT session is already active.\r\n"); err != nil {
@@ -349,7 +391,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			}
 			if err := req.Reply(ok, nil); err != nil {
 				if ok {
-					<-sessions
+					<-status.sessions
 				}
 				log.Printf("reply to SSH shell request: %v", err)
 				return
@@ -360,10 +402,11 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			session := interpreter.New(state, appVersion())
 			session.SetStore(store)
 			if err := session.SetRemoteUser(conn.User()); err != nil {
-				<-sessions
+				<-status.sessions
 				log.Printf("initialize SSH session: %v", err)
 				return
 			}
+			session.SetServerStatus(func() interpreter.ServerStatus { return status.snapshot(conn) })
 			input := newShellInput(session)
 			output, writer := newShellOutput(channel)
 			// The SSH channel represents the client's PTY but has no local terminal file descriptor.
@@ -376,7 +419,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			go func() {
 				defer close(done)
 				defer close(output.done)
-				defer func() { <-sessions }()
+				defer func() { <-status.sessions }()
 				status := uint32(0)
 				if _, err := program.Run(); err != nil {
 					log.Printf("SSH interactive session: %v", err)

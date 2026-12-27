@@ -172,7 +172,36 @@ func TestSSHServerSessions(t *testing.T) {
 		t.Fatal("second simultaneous interactive session was accepted")
 	}
 	busy.Close()
+	admin.send("show version\r")
+	admin.await("Interactive sessions: 1 / 1")
+	version := ansi.Strip(admin.screen.Render())
+	for _, want := range []string{
+		"Mode: SSH server",
+		"Server uptime:",
+		"SSH listen address: " + listener.Addr().String(),
+		"Server connection address: " + client.RemoteAddr().String(),
+		"Authenticated SSH clients: 2",
+		"admin  " + client.LocalAddr().String() + " (current)",
+		"reader  " + second.LocalAddr().String(),
+	} {
+		if !strings.Contains(version, want) {
+			t.Errorf("SSH version output missing %q:\n%s", want, version)
+		}
+	}
 	second.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		admin.send("\x0c")
+		admin.awaitOnly("NATT*#")
+		admin.send("show version\r")
+		admin.await("Interactive sessions: 1 / 1")
+		if strings.Contains(ansi.Strip(admin.screen.Render()), "Authenticated SSH clients: 1") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("disconnected SSH client remained in server status")
+		}
+	}
 	stale, err := dial("reader", ssh.Password("reader password"))
 	if err != nil {
 		t.Fatal(err)
@@ -249,8 +278,8 @@ func TestSSHServerSessions(t *testing.T) {
 	screen.send("\x0c")
 	screen.awaitOnly("NATT*#")
 	screen.awaitCursorBlink("NATT*# ")
-	screen.send("version\r")
-	screen.await("natt dev")
+	screen.send("show status\r")
+	screen.await("Hostname: NATT")
 	screen.send("\x0c\x0c")
 	screen.awaitOnly("NATT*#")
 	screen.send("\x0cshow version\r")
@@ -263,6 +292,7 @@ func TestSSHServerSessions(t *testing.T) {
 	}
 	screen.send(" ")
 	screen.await("Process runtime:")
+	screen.send("q")
 	screen.awaitPagerClosed()
 	screen.send("\x0c")
 	screen.awaitOnly("NATT*#")

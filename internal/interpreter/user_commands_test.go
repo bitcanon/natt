@@ -64,7 +64,7 @@ func TestUsersRoundTripAndAuthorization(t *testing.T) {
 	if _, err := ParseConfig(strings.NewReader(result.Output)); err == nil {
 		t.Fatal("redacted configuration must not be importable")
 	}
-	for _, line := range []string{"configure terminal", "write memory", "work project default", "reload"} {
+	for _, line := range []string{"configure terminal", "write memory", "work project default", "reload", "version"} {
 		if _, err := readOnly.Execute(line); err == nil {
 			t.Errorf("read-only user could execute %q", line)
 		}

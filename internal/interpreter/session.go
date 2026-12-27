@@ -29,6 +29,23 @@ type Store interface {
 	Save(model.Config) error
 }
 
+// ServerClient describes an authenticated SSH connection.
+type ServerClient struct {
+	User    string
+	Address string
+	Current bool
+}
+
+// ServerStatus describes the SSH server hosting a session.
+type ServerStatus struct {
+	Started        time.Time
+	ListenAddress  string
+	LocalAddress   string
+	Clients        []ServerClient
+	ActiveSessions int
+	SessionLimit   int
+}
+
 // Session executes commands against an in-memory runtime.
 type Session struct {
 	runtime   *nruntime.Runtime
@@ -40,6 +57,7 @@ type Session struct {
 	principal string
 	store     Store
 	loading   bool
+	server    func() ServerStatus
 }
 
 // New creates a command session.
@@ -49,6 +67,9 @@ func New(r *nruntime.Runtime, version string) *Session {
 
 // SetStore supplies startup-config persistence for this session.
 func (s *Session) SetStore(store Store) { s.store = store }
+
+// SetServerStatus supplies live SSH server information for show version.
+func (s *Session) SetServerStatus(status func() ServerStatus) { s.server = status }
 
 // SetRemoteUser enables authorization for an authenticated remote user.
 func (s *Session) SetRemoteUser(name string) error {
@@ -161,11 +182,6 @@ func (s *Session) Execute(line string) (Result, error) {
 		}
 		s.mode = execMode
 		return Result{}, nil
-	case "version":
-		if len(words) != 1 {
-			return Result{}, fmt.Errorf(usageVersion)
-		}
-		return Result{Output: "natt " + s.version + "\n"}, nil
 	case "help":
 		if len(words) != 1 {
 			return Result{}, fmt.Errorf(usageHelp)
@@ -275,12 +291,12 @@ func resolve(word string, choices []string) (string, error) {
 
 func (s *Session) keywords() []string {
 	if s.readOnly() {
-		return []string{"show", "version", "help", "exit", "quit"}
+		return []string{"show", "help", "exit", "quit"}
 	}
 	common := []string{"exit", "end", "help"}
 	switch s.mode {
 	case execMode:
-		return append(common, "show", "configure", "work", "write", "reload", "version", "quit")
+		return append(common, "show", "configure", "work", "write", "reload", "quit")
 	case configMode:
 		return append(common, "project", "tag", "task", "user", "rename", "hostname", "no")
 	case projectMode:

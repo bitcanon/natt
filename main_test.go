@@ -78,7 +78,7 @@ func TestCLI(t *testing.T) {
 		if err := os.WriteFile(paths.StartupConfig, []byte("version v1\ninvalid\nend\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if output, err := run("", "version"); err == nil || !strings.Contains(output, "line 2") {
+		if output, err := run("", "show", "version"); err == nil || !strings.Contains(output, "line 2") {
 			t.Fatalf("invalid startup: %v\n%s", err, output)
 		}
 	})
@@ -149,8 +149,8 @@ func TestCLI(t *testing.T) {
 		}
 	})
 	t.Run("script errors include line numbers and do not stop later commands", func(t *testing.T) {
-		output, err := run("invalid\nversion\n")
-		if err == nil || !strings.Contains(output, "line 1:") || !strings.Contains(output, "natt v1.2.3") {
+		output, err := run("invalid\nshow version\n")
+		if err == nil || !strings.Contains(output, "line 1:") || !strings.Contains(output, "NATT Software, Version v1.2.3") {
 			t.Fatalf("script errors: %v\n%s", err, output)
 		}
 	})
@@ -227,9 +227,12 @@ func TestCLI(t *testing.T) {
 			t.Fatalf("migration lost project data: %v\n%s", err, output)
 		}
 	})
-	for _, args := range [][]string{{"version"}, {"--version"}, {"ver"}} {
-		if output, err := run("", args...); err != nil || output != "natt v1.2.3\n" {
-			t.Errorf("%v: %q, %v", args, output, err)
+	if output, err := run("", "--version"); err != nil || output != "natt v1.2.3\n" {
+		t.Errorf("--version: %q, %v", output, err)
+	}
+	for _, args := range [][]string{{"version"}, {"ver"}} {
+		if output, err := run("", args...); err == nil || !strings.Contains(output, "unknown command") {
+			t.Errorf("removed %v: %q, %v", args, output, err)
 		}
 	}
 	if output, err := run("", "show", "version"); err != nil ||

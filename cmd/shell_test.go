@@ -128,7 +128,7 @@ func TestClearScreenPreservesInput(t *testing.T) {
 		input.SetValue("answer")
 		input.SetCursor(3)
 		output, _ := newShellOutput(io.Discard)
-		m := shellModel{session: session, input: input, output: output, confirm: confirm, deleteTask: 1, history: []string{"version"}, pos: 1, draft: "draft"}
+		m := shellModel{session: session, input: input, output: output, confirm: confirm, deleteTask: 1, history: []string{"show version"}, pos: 1, draft: "draft"}
 		updated, command := m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
 		got := updated.(shellModel)
 		if command == nil ||
