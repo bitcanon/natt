@@ -19,6 +19,7 @@ import (
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -142,8 +143,13 @@ func TestSSHServerSessions(t *testing.T) {
 	}
 	session.Close()
 
-	admin := openTestSSHScreen(t, client)
+	admin := openTestSSHScreen(t, client, "xterm-256color")
 	admin.await("NATT# ")
+	admin.awaitCursorBlink("NATT# ")
+	admin.send("ver")
+	admin.await("NATT# ver")
+	admin.awaitCursorBlink("NATT# ver")
+	admin.send("\x03")
 	admin.send("configure terminal\r")
 	admin.await("NATT(config)# ")
 	admin.send("project remote\r")
@@ -184,6 +190,9 @@ func TestSSHServerSessions(t *testing.T) {
 	} {
 		admin.send(step.input)
 		admin.await(step.want)
+		if step.want == "Password: " {
+			admin.awaitCursorBlink("Password: ")
+		}
 	}
 	admin.send("exit\r")
 	admin.wait(t)
@@ -215,7 +224,7 @@ func TestSSHServerSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	screen := openTestSSHScreen(t, reader)
+	screen := openTestSSHScreen(t, reader, "vt100")
 	screen.await("NATT*# ")
 	screen.send("show projects\r")
 	screen.await("remote")
@@ -239,6 +248,7 @@ func TestSSHServerSessions(t *testing.T) {
 	}
 	screen.send("\x0c")
 	screen.awaitOnly("NATT*#")
+	screen.awaitCursorBlink("NATT*# ")
 	screen.send("version\r")
 	screen.await("natt dev")
 	screen.send("\x0c\x0c")
@@ -262,7 +272,7 @@ type testSSHScreen struct {
 	screen  *cvt.SafeEmulator
 }
 
-func openTestSSHScreen(t *testing.T, client *ssh.Client) *testSSHScreen {
+func openTestSSHScreen(t *testing.T, client *ssh.Client, terminal string) *testSSHScreen {
 	t.Helper()
 	session, err := client.NewSession()
 	if err != nil {
@@ -276,7 +286,7 @@ func openTestSSHScreen(t *testing.T, client *ssh.Client) *testSSHScreen {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := session.RequestPty("xterm-256color", 24, 80, nil); err != nil {
+	if err := session.RequestPty(terminal, 24, 80, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := session.Shell(); err != nil {
@@ -328,6 +338,35 @@ func (s *testSSHScreen) awaitOnly(text string) {
 		case <-ticker.C:
 		case <-deadline:
 			s.t.Fatalf("waiting for cleared screen %q; screen:\n%s", text, display)
+		}
+	}
+}
+
+func (s *testSSHScreen) awaitCursorBlink(prompt string) {
+	s.t.Helper()
+	deadline := time.After(4 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	visible := false
+	for {
+		display := ansi.Strip(s.screen.Render())
+		for row, line := range strings.Split(display, "\n") {
+			col := strings.Index(line, prompt)
+			if col < 0 {
+				continue
+			}
+			cell := s.screen.CellAt(col+len(prompt), row)
+			reversed := cell != nil && cell.Style.Attrs&uv.AttrReverse != 0
+			if reversed {
+				visible = true
+			} else if visible {
+				return
+			}
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			s.t.Fatalf("cursor did not blink after %q; screen:\n%s", prompt, display)
 		}
 	}
 }

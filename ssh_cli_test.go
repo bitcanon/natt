@@ -23,6 +23,7 @@ import (
 	"github.com/bitcanon/natt/internal/config"
 	"github.com/bitcanon/natt/internal/model"
 	"github.com/bitcanon/natt/internal/storage"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -206,6 +207,31 @@ func testSSHClient(t *testing.T, binary, home string) {
 			}
 		}
 		await("NATT# ")
+		if mode == "default" {
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				lines := strings.Split(ansi.Strip(screen.Render()), "\n")
+				visible := false
+				for row, line := range lines {
+					if col := strings.Index(line, "NATT# "); col >= 0 {
+						cell := screen.CellAt(col+len("NATT# "), row)
+						visible = cell != nil && cell.Style.Attrs&uv.AttrReverse != 0
+						if visible {
+							break
+						}
+					}
+				}
+				if visible {
+					break
+				}
+				select {
+				case <-ticker.C:
+				case <-ctx.Done():
+					t.Fatal("SSH client did not display the prompt cursor")
+				}
+			}
+		}
 		for _, secret := range []string{password, "secret-key-passphrase"} {
 			if strings.Contains(ansi.Strip(screen.Render()), secret) {
 				t.Fatal("SSH secret was echoed")
