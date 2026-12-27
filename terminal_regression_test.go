@@ -43,23 +43,6 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 	if err := os.WriteFile(paths.StartupConfig, []byte(body.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var runningOutput string
-	for _, args := range [][]string{{"show", "run"}, {"show", "tasks"}} {
-		output, err := exec.Command(binary, args...).CombinedOutput()
-		if err != nil || strings.Contains(string(output), "--More--") || !strings.Contains(string(output), "task 40") {
-			t.Fatalf("non-interactive %v: %v\n%s", args, err, output)
-		}
-		if args[1] == "run" {
-			runningOutput = string(output)
-		}
-	}
-	piped := exec.Command(binary)
-	piped.Stdin = strings.NewReader("show run\n")
-	output, err := piped.CombinedOutput()
-	if err != nil || string(output) != runningOutput {
-		t.Fatalf("piped show run differs from one-shot output: %v\n%s", err, output)
-	}
-
 	for _, size := range []struct {
 		width, height int
 	}{
@@ -70,7 +53,7 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			quotedBinary := "'" + strings.ReplaceAll(binary, "'", "'\\''") + "'"
-			command := fmt.Sprintf("stty rows %d cols %d; exec %s", size.height, size.width, quotedBinary)
+			command := fmt.Sprintf("stty rows %d cols %d; exec %s shell", size.height, size.width, quotedBinary)
 			cmd := exec.CommandContext(ctx, script, "-q", "-e", "-c", command, "/dev/null")
 			cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "USERPROFILE="+home)
 			stdin, err := cmd.StdinPipe()

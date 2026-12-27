@@ -1,15 +1,11 @@
 package cmd
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/bitcanon/natt/internal/config"
@@ -18,6 +14,7 @@ import (
 	"github.com/bitcanon/natt/internal/storage"
 	"github.com/charmbracelet/x/term"
 	"github.com/gofrs/flock"
+	"github.com/spf13/cobra"
 )
 
 var buildVersion string
@@ -37,16 +34,106 @@ func appVersion() string {
 	return "dev"
 }
 
-// Execute starts the CLI and loads startup-config once for the session.
-func Execute() (resultErr error) {
-	args := os.Args[1:]
-	if len(args) > 0 && args[0] == "connect" {
-		return connect(args[1:])
-	}
+// Execute starts the outer CLI.
+func Execute() error {
 	paths, err := config.UserPaths()
 	if err != nil {
 		return err
 	}
+	if err := initializeCLISettings(paths); err != nil {
+		return err
+	}
+	return newRootCommand().Execute()
+}
+
+func newRootCommand() *cobra.Command {
+	var configFile string
+	root := &cobra.Command{
+		Use: "natt", Short: "Not Another Task Tool",
+		Version: appVersion(), SilenceErrors: true, SilenceUsage: true,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	}
+	root.SetVersionTemplate("natt {{.Version}}\n")
+	settingsDescription := "CLI settings file"
+	if paths, err := config.UserPaths(); err != nil {
+		settingsDescription += fmt.Sprintf(" (default unavailable: %v)", err)
+	} else {
+		settingsDescription += fmt.Sprintf(" (default: %s)", displayCLISettingsPath(paths))
+	}
+	root.PersistentFlags().StringVar(&configFile, "config", "", settingsDescription)
+
+	shell := &cobra.Command{
+		Use: "shell", Short: "Start a local interactive shell", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
+				return fmt.Errorf("interactive prompt requires a terminal")
+			}
+			paths, err := config.UserPaths()
+			if err != nil {
+				return err
+			}
+			if _, err := loadCLISettings(paths, configFile, cmd); err != nil {
+				return err
+			}
+			return withState(paths, func(_ *nruntime.Runtime, _ storage.File, session *interpreter.Session) error {
+				return runShell(session)
+			})
+		},
+	}
+	serve := &cobra.Command{
+		Use: "serve", Short: "Start the SSH server", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			paths, err := config.UserPaths()
+			if err != nil {
+				return err
+			}
+			settings, err := loadCLISettings(paths, configFile, cmd)
+			if err != nil {
+				return err
+			}
+			return withState(paths, func(state *nruntime.Runtime, store storage.File, _ *interpreter.Session) error {
+				return serveCommand(settings.listen, paths, state, store)
+			})
+		},
+	}
+	serve.Flags().String("listen", defaultServerListen, "SSH listen address")
+	client := &cobra.Command{
+		Use: "client user@host", Aliases: []string{"connect"},
+		Short: "Connect to a NATT SSH server", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			paths, err := config.UserPaths()
+			if err != nil {
+				return err
+			}
+			settings, err := loadCLISettings(paths, configFile, cmd)
+			if err != nil {
+				return err
+			}
+			if cmd.Flags().Changed("identity") && settings.identity == "" {
+				return fmt.Errorf("--identity requires a non-empty path")
+			}
+			return connect(settings.port, settings.identity, args[0])
+		},
+	}
+	client.Flags().StringP("port", "p", defaultClientPort, "SSH server port")
+	client.Flags().StringP("identity", "i", "", "SSH private key path")
+	root.AddCommand(shell, serve, client, newCompletionCommand(root))
+	var initHelpFlags func(*cobra.Command)
+	initHelpFlags = func(command *cobra.Command) {
+		command.InitDefaultHelpFlag()
+		for _, child := range command.Commands() {
+			initHelpFlags(child)
+		}
+	}
+	initHelpFlags(root)
+	return root
+}
+
+func withState(paths config.Paths, run func(*nruntime.Runtime, storage.File, *interpreter.Session) error) (resultErr error) {
 	if err := ensureConfigDir(paths.Directory); err != nil {
 		return err
 	}
@@ -68,180 +155,10 @@ func Execute() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	runtime := nruntime.New(startup)
-	session := interpreter.New(runtime, appVersion())
+	state := nruntime.New(startup)
+	session := interpreter.New(state, appVersion())
 	session.SetStore(store)
-	if len(args) > 0 {
-		switch args[0] {
-		case "serve":
-			return serveCommand(args[1:], paths, runtime, store)
-		case "--version":
-			if len(args) != 1 {
-				return fmt.Errorf(interpreter.UsageVersionFlag)
-			}
-			_, err := fmt.Fprintf(os.Stdout, "natt %s\n", appVersion())
-			return err
-		case "--help", "-h", "help":
-			if len(args) == 1 {
-				_, err := io.WriteString(os.Stdout, session.Help()+"\nCLI: natt serve [--listen host:port]\n     natt connect [--port port] [--identity key] user@host\n")
-				return err
-			}
-			if args[0] != "help" {
-				return fmt.Errorf(interpreter.UsageHelpFlag)
-			}
-		case "shell":
-			if len(args) != 1 {
-				return fmt.Errorf(interpreter.UsageShell)
-			}
-			if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
-				return fmt.Errorf("interactive prompt requires a terminal")
-			}
-			return runShell(session)
-		case "completion":
-			return completion(args[1:], os.Stdout)
-		case "__complete":
-			return completeArgs(session, args[1:], os.Stdout)
-		}
-		var words []string
-		for _, arg := range args {
-			words = append(words, strconv.Quote(arg))
-		}
-		result, err := session.Execute(strings.Join(words, " "))
-		if err != nil {
-			return err
-		}
-		if result.ConfirmReload {
-			return fmt.Errorf("reload requires interactive confirmation")
-		}
-		if result.ConfirmDeleteTask != 0 {
-			return fmt.Errorf("task deletion requires interactive confirmation")
-		}
-		if result.RequestPassword {
-			return fmt.Errorf("password entry requires an interactive prompt")
-		}
-		_, err = io.WriteString(os.Stdout, result.Output)
-		return err
-	}
-	if term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) {
-		return runShell(session)
-	}
-	return runInput(session, os.Stdin, os.Stdout, os.Stderr)
-}
-
-func runInput(session *interpreter.Session, input io.Reader, output, errorOutput io.Writer) error {
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 4096), 4*1024*1024)
-	scanner.Split(inputLines)
-	line, failures := 0, 0
-	var pending strings.Builder
-	decided, configuration := false, false
-	for scanner.Scan() {
-		line++
-		raw := scanner.Text()
-		text := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
-		if !decided {
-			pending.WriteString(raw)
-			trimmed := strings.TrimSpace(text)
-			if trimmed == "" || strings.HasPrefix(trimmed, "!") || strings.HasPrefix(trimmed, "#") {
-				continue
-			}
-			decided = true
-			words := strings.Fields(trimmed)
-			configuration = trimmed == "Building configuration..." || len(words) > 1 && strings.EqualFold(words[0], "version")
-			if configuration {
-				if trimmed == "Building configuration..." {
-					pending.Reset()
-					pending.WriteString(raw)
-				}
-				continue
-			}
-			pending.Reset()
-		} else if configuration {
-			pending.WriteString(raw)
-			continue
-		}
-		result, err := session.Execute(text)
-		if err == nil && result.ConfirmReload {
-			err = fmt.Errorf("reload requires interactive confirmation")
-		}
-		if err == nil && result.ConfirmDeleteTask != 0 {
-			err = fmt.Errorf("task deletion requires interactive confirmation")
-		}
-		if err == nil && result.RequestPassword {
-			err = fmt.Errorf("password entry requires an interactive prompt")
-		}
-		if err != nil {
-			if _, writeErr := fmt.Fprintf(errorOutput, "line %d: %v\n", line, err); writeErr != nil {
-				return writeErr
-			}
-			failures++
-			continue
-		}
-		if _, err := io.WriteString(output, result.Output); err != nil {
-			return err
-		}
-		if result.Exit {
-			break
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read input at line %d: %w", line+1, err)
-	}
-	if configuration {
-		cfg, err := interpreter.ParseConfig(strings.NewReader(pending.String()))
-		if err != nil {
-			return err
-		}
-		return session.ApplyConfiguration(cfg)
-	}
-	if failures > 0 {
-		return fmt.Errorf("%d command(s) failed", failures)
-	}
-	return nil
-}
-
-func inputLines(data []byte, atEOF bool) (int, []byte, error) {
-	if i := bytes.IndexByte(data, '\n'); i >= 0 {
-		return i + 1, data[:i+1], nil
-	}
-	if atEOF && len(data) > 0 {
-		return len(data), data, nil
-	}
-	return 0, nil, nil
-}
-
-func completeArgs(session *interpreter.Session, args []string, out io.Writer) error {
-	if len(args) == 0 {
-		args = []string{""}
-	}
-	if len(args) == 1 {
-		for _, candidate := range []string{"completion", "connect", "serve", "shell"} {
-			if strings.HasPrefix(candidate, args[0]) {
-				if _, err := fmt.Fprintln(out, candidate); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	if args[0] == "completion" && len(args) == 2 {
-		for _, candidate := range []string{"bash", "zsh", "fish", "powershell", "install"} {
-			if strings.HasPrefix(candidate, args[1]) {
-				if _, err := fmt.Fprintln(out, candidate); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	if len(args) > 0 && args[0] == "completion" {
-		return nil
-	}
-	for _, candidate := range session.Complete(strings.Join(args, " ")) {
-		if _, err := fmt.Fprintln(out, candidate); err != nil {
-			return err
-		}
-	}
-	return nil
+	return run(state, store, session)
 }
 
 func ensureConfigDir(path string) error {
@@ -260,5 +177,3 @@ func ensureConfigDir(path string) error {
 	}
 	return nil
 }
-
-var errInvalidCompletion = errors.New(interpreter.UsageCompletion)

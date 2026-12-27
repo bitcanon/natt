@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -31,16 +30,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func serveCommand(args []string, paths config.Paths, state *nruntime.Runtime, store storage.File) error {
-	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
-	listen := flags.String("listen", "127.0.0.1:2222", "SSH listen address")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if flags.NArg() != 0 {
-		return fmt.Errorf("usage: natt serve [--listen host:port]")
-	}
+func serveCommand(listen string, paths config.Paths, state *nruntime.Runtime, store storage.File) error {
 	if !auth.HasAdmin(state.Running()) {
 		return fmt.Errorf("configure and save an administrator with a password or SSH key before starting the server")
 	}
@@ -48,7 +38,7 @@ func serveCommand(args []string, paths config.Paths, state *nruntime.Runtime, st
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", *listen)
+	listener, err := net.Listen("tcp", listen)
 	if err != nil {
 		return fmt.Errorf("listen for SSH: %w", err)
 	}

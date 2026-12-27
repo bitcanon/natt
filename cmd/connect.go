@@ -22,38 +22,14 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-func connect(args []string) (resultErr error) {
-	port, identity, target := "2222", "", ""
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--port", "-p", "--identity", "-i":
-			option := args[i]
-			i++
-			if i >= len(args) {
-				return fmt.Errorf("%s requires a value", option)
-			}
-			if option == "--port" || option == "-p" {
-				port = args[i]
-			} else {
-				if args[i] == "" {
-					return fmt.Errorf("%s requires a non-empty path", option)
-				}
-				identity = args[i]
-			}
-		default:
-			if strings.HasPrefix(args[i], "-") || target != "" {
-				return fmt.Errorf("usage: natt connect [--port port] [--identity key] user@host")
-			}
-			target = args[i]
-		}
-	}
+func connect(port, identity, target string) (resultErr error) {
 	number, err := strconv.Atoi(port)
 	if err != nil || number < 1 || number > 65535 {
 		return fmt.Errorf("invalid SSH port %q", port)
 	}
 	user, host, ok := strings.Cut(target, "@")
 	if !ok || user == "" || host == "" || strings.ContainsAny(user, " \t\r\n@") || strings.ContainsAny(host, " \t\r\n@") {
-		return fmt.Errorf("usage: natt connect [--port port] [--identity key] user@host")
+		return fmt.Errorf("usage: natt client [--port port] [--identity key] user@host")
 	}
 	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
 		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")

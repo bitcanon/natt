@@ -1,6 +1,6 @@
 # natt
 
-Not Another Task Tool is a local, Cisco-inspired configuration shell.
+Not Another Task Tool is a Cisco-inspired interactive configuration shell.
 
 ## Build and run
 
@@ -8,19 +8,22 @@ Requires Go 1.26 or later.
 
 ```sh
 go build -o natt .
-./natt                    # Interactive prompt
+./natt                    # Show available modes
 ./natt help
-./natt show projects
-./natt < commands.config  # Execute commands from standard input
+./natt shell              # Local interactive prompt
+./natt serve              # SSH server
+./natt client admin@host  # SSH client
 ```
+
+Run `natt client` without a target to see its help.
 
 In the prompt, use Tab for completion, `?` for available keywords and their
 descriptions, Up/Down for history, and Ctrl+L to clear the screen. Tab fills the
 common prefix when choices are ambiguous. Commands can be abbreviated when
 unambiguous. Commands and output remain in terminal scrollback.
 Long interactive `show` output pauses at `--More--`; press Space for the next
-page, Enter for the next line, or `q` to stop. Piped and one-shot output is
-not paged.
+page, Enter for the next line, or `q` to stop. Commands run inside the
+interactive shell; one-shot commands and piped input are not supported.
 In configuration mode, `project ?` and `tag ?` display usage, a command
 description, and existing names. Context help displays `<cr>` when the entered
 command can be executed by pressing Enter.
@@ -162,7 +165,6 @@ projects and tags cannot be deleted until their task assignments are removed.
 choose a status. `show tasks project <name>` and `show tasks tag <name>` filter
 the open tasks. `status completed` completes a task; `status pending` reopens
 it. `no task <id>` in configuration mode requests confirmation before deletion.
-Noninteractive deletion is rejected because confirmation is unavailable.
 
 Task changes, including confirmed deletion, are not saved until `write memory`.
 Saved task IDs are not reused after deletion. Discarding unsaved changes with
@@ -217,7 +219,7 @@ Start the server and connect from another terminal:
 
 ```sh
 ./natt serve --listen 127.0.0.1:2222
-./natt connect admin@127.0.0.1 --port 2222
+./natt client admin@127.0.0.1 --port 2222
 ```
 
 The server defaults to `127.0.0.1:2222`; select an appropriate private
@@ -225,7 +227,8 @@ interface explicitly for remote access. The server requires at least one saved
 administrator with a password or key, permits one interactive session at a
 time, and does not provide an OS shell, command execution, or port forwarding.
 While the server is running, other local NATT processes cannot access the same
-configuration; use `natt connect` instead. The server holds running changes
+configuration; use `natt client` instead. `natt connect` remains an alias.
+The server holds running changes
 across disconnects, but, as in local mode, a restart discards changes that
 were not saved with `write memory`.
 
@@ -234,8 +237,8 @@ verify the displayed fingerprint independently before entering `yes`.
 Accepted host keys are stored in the user's NATT `known_hosts`; a changed key
 is rejected. The server's private host key is stored separately as
 `ssh_host_ed25519_key` in the NATT configuration directory and should be
-protected and backed up. `natt connect` uses SSH agent keys when available.
-On Linux, if no `--identity` is specified, it also tries `~/.ssh/id_rsa` when
+protected and backed up. `natt client` uses SSH agent keys when available.
+On Linux, if no identity is configured, it also tries `~/.ssh/id_rsa` when
 present, after the agent and before password authentication. An encrypted
 private key requires its passphrase. `--identity <path>` selects a different
 private key instead of the Linux default. Standard SSH clients
@@ -251,7 +254,50 @@ to the server account and configuration can administer the installation.
 Changes apply to running-config in memory. `*` indicates unsaved changes.
 `write memory` atomically saves running-config; `reload` restores the
 startup-config, asking for confirmation before discarding unsaved changes.
-In piped input, a reload requiring confirmation fails safely.
+
+### CLI settings
+
+CLI settings are separate from startup-config and do not contain passwords.
+On first launch, NATT creates `~/.config/natt/config.yaml` on Linux (respecting
+`XDG_CONFIG_HOME`), or the equivalent in the user configuration directory on
+other platforms. Existing files are never overwritten. If the previous
+`cli.yaml` exists but `config.yaml` does not, NATT copies its settings to
+`config.yaml` and leaves `cli.yaml` untouched.
+
+The generated file contains commented examples, so it does not override
+settings from other locations. Existing active values still take precedence.
+For example:
+
+```yaml
+server:
+  listen: "127.0.0.1:2222"
+client:
+  port: 2222
+  identity: "/home/user/.ssh/id_rsa"
+```
+
+Settings are merged in this order, from lowest to highest priority:
+
+1. Built-in defaults.
+2. `/etc/natt/config.yaml` (Unix).
+3. `config.yaml` beside the executable.
+4. The user `config.yaml` shown in help (`~` abbreviates the home directory;
+   paths outside it use an environment-variable prefix).
+5. Environment variables.
+6. Command flags.
+
+Missing system and executable files are skipped; invalid files cause an error.
+Use `--config <path>` to replace all discovered files with one existing file;
+environment variables and flags still override it, and the user file is still
+created on first launch.
+
+The environment variables are
+`NATT_SERVER_LISTEN`, `NATT_CLIENT_PORT`, and `NATT_CLIENT_IDENTITY`.
+The corresponding flags are `serve --listen`, `client --port` (`-p`), and
+`client --identity` (`-i`). The default client identity is automatic rather
+than a fixed path; see the SSH section above.
+
+### Startup configuration
 
 The startup file is `~/.config/natt/startup.config` on Linux, respecting
 `XDG_CONFIG_HOME`; other platforms use their user configuration directory.
@@ -285,11 +331,6 @@ last successfully saved the configuration; before the first save, the current
 version is displayed. The previous `configure terminal`/`exit` startup file
 format is not supported.
 
-Pipe either a saved configuration body or complete displayed output into
-`natt` to replace the running configuration for that invocation. Import does
-not save it automatically, and a displayed byte count must match the body.
-Ordinary piped command scripts continue to execute sequentially.
-
 Indentation is optional. A standalone `!` separates sections; other lines
 beginning with `!` or `#` are comments. Quoted strings are supported;
 unquoted descriptions may contain spaces. Double-quoted strings use Go-style
@@ -299,7 +340,8 @@ and task sections contain their title, status, priority, and optional fields.
 ## Shell completion
 
 `natt completion bash`, `zsh`, `fish`, and `powershell` generate scripts for
-those shells. `natt completion install` installs the Bash script under
+the outer CLI. The interactive prompt has its own completion.
+`natt completion install` installs the Bash script under
 `$XDG_DATA_HOME/bash-completion/completions/natt`, defaulting to
 `~/.local/share/bash-completion/completions/natt`. It does not modify startup
 files or need `sudo`. Start a new Bash session with bash-completion enabled, or

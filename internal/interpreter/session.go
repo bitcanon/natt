@@ -236,23 +236,6 @@ func (s *Session) Execute(line string) (Result, error) {
 	return Result{}, s.configure(words)
 }
 
-// ApplyConfiguration replaces running-config without saving it.
-func (s *Session) ApplyConfiguration(cfg model.Config) error {
-	if s.readOnly() {
-		return fmt.Errorf("permission denied")
-	}
-	if s.mode != execMode {
-		return fmt.Errorf("configuration can only be loaded in privileged mode")
-	}
-	cfg = cfg.Clone()
-	cfg.Version = s.runtime.Startup().Version
-	cfg.NextTaskID = max(cfg.NextTaskID, s.runtime.Startup().NextTaskID)
-	return s.runtime.Update(func(current *model.Config) error {
-		*current = cfg
-		return nil
-	})
-}
-
 // ConfirmReload reloads startup-config after the caller has confirmed.
 func (s *Session) ConfirmReload() (Result, error) {
 	if s.readOnly() {

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"charm.land/cvt"
+	"github.com/bitcanon/natt/internal/config"
+	"github.com/bitcanon/natt/internal/storage"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -26,7 +28,7 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	quotedBinary := "'" + strings.ReplaceAll(binary, "'", "'\\''") + "'"
-	cmd := exec.CommandContext(ctx, script, "-q", "-e", "-c", "stty rows 24 cols 80; exec "+quotedBinary, "/dev/null")
+	cmd := exec.CommandContext(ctx, script, "-q", "-e", "-c", "stty rows 24 cols 80; exec "+quotedBinary+" shell", "/dev/null")
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "USERPROFILE="+home)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -311,5 +313,15 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	waited = true
 	if ctx.Err() != nil {
 		t.Fatalf("interactive transcript timed out: %v", ctx.Err())
+	}
+	paths, err := config.UserPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := (storage.File{Path: paths.StartupConfig}).Load()
+	if err != nil || saved.Version != "v1.2.3" || len(saved.Projects) != 1 ||
+		saved.Projects[0].Name != "test" || len(saved.Tasks) != 1 ||
+		saved.Tasks[0].ID != 2 || saved.Tasks[0].Title != "another" {
+		t.Fatalf("saved configuration: %+v, %v", saved, err)
 	}
 }

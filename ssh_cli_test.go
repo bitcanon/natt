@@ -106,8 +106,13 @@ func testSSHClient(t *testing.T, binary, home string) {
 	case <-ctx.Done():
 		t.Fatal("SSH server did not start")
 	}
-	if output, err := exec.Command(binary, "show", "version").CombinedOutput(); err == nil || !strings.Contains(string(output), "configuration is in use") {
+	if output, err := exec.Command(binary, "serve").CombinedOutput(); err == nil || !strings.Contains(string(output), "configuration is in use") {
 		t.Fatalf("local process did not respect server lock: %v\n%s", err, output)
+	}
+	for _, args := range [][]string{{"--help"}, {"--version"}, {"client", "--help"}, {"completion", "bash"}} {
+		if output, err := exec.Command(binary, args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v blocked by server lock: %v\n%s", args, err, output)
+		}
 	}
 
 	for _, mode := range []string{"password", "explicit", "default", "encrypted-default", "explicit-override", "agent"} {
@@ -157,7 +162,11 @@ func testSSHClient(t *testing.T, binary, home string) {
 				t.Fatal(err)
 			}
 		}
-		command := fmt.Sprintf("stty rows 24 cols 80; exec '%s' connect --port %s%s admin@127.0.0.1", strings.ReplaceAll(binary, "'", "'\\''"), port, args)
+		clientCommand := "client"
+		if mode == "password" {
+			clientCommand = "connect"
+		}
+		command := fmt.Sprintf("stty rows 24 cols 80; exec '%s' %s --port %s%s admin@127.0.0.1", strings.ReplaceAll(binary, "'", "'\\''"), clientCommand, port, args)
 		client := exec.CommandContext(ctx, script, "-q", "-e", "-c", command, "/dev/null")
 		client.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "USERPROFILE="+home, "SSH_AUTH_SOCK="+agentSocket)
 		input, err := client.StdinPipe()

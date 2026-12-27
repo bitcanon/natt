@@ -7,8 +7,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/bitcanon/natt/internal/config"
 )
 
 func TestCLI(t *testing.T) {
@@ -25,6 +23,9 @@ func TestCLI(t *testing.T) {
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
 	t.Setenv("APPDATA", filepath.Join(dir, "config"))
+	t.Setenv("NATT_SERVER_LISTEN", "")
+	t.Setenv("NATT_CLIENT_PORT", "")
+	t.Setenv("NATT_CLIENT_IDENTITY", "")
 	run := func(input string, args ...string) (string, error) {
 		t.Helper()
 		cmd := exec.Command(binary, args...)
@@ -33,7 +34,191 @@ func TestCLI(t *testing.T) {
 		output, err := cmd.CombinedOutput()
 		return string(output), err
 	}
-
+	for _, args := range [][]string{nil, {"help"}, {"--help"}} {
+		output, err := run("", args...)
+		if err != nil || !strings.Contains(output, "shell") || !strings.Contains(output, "serve") || !strings.Contains(output, "client") {
+			t.Errorf("help %v: %q, %v", args, output, err)
+		}
+	}
+	if output, err := run("", "--version"); err != nil || output != "natt v1.2.3\n" {
+		t.Errorf("--version: %q, %v", output, err)
+	}
+	for _, args := range [][]string{{"version"}, {"show", "version"}, {"hello"}} {
+		if output, err := run("", args...); err == nil || !strings.Contains(output, "unknown command") {
+			t.Errorf("removed %v: %q, %v", args, output, err)
+		}
+	}
+	if output, err := run("show version\n", "shell"); err == nil || !strings.Contains(output, "requires a terminal") {
+		t.Errorf("piped shell: %q, %v", output, err)
+	}
+	if output, err := run("show version\n"); err != nil || strings.Contains(output, "NATT Software") || !strings.Contains(output, "Usage:") {
+		t.Errorf("piped root: %q, %v", output, err)
+	}
+	for _, command := range []string{"shell", "serve", "client", "connect"} {
+		if output, err := run("", command, "--help"); err != nil || !strings.Contains(output, "Usage:") {
+			t.Errorf("%s help: %q, %v", command, output, err)
+		}
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultSettings := filepath.Join(configDir, "natt", "config.yaml")
+	displaySettings := filepath.Join("~", "config", "natt", "config.yaml")
+	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
+		displaySettings = filepath.Join("~", "Library", "Application Support", "natt", "config.yaml")
+	}
+	for _, args := range [][]string{{"--help"}, {"client", "--help"}, {"client"}} {
+		if output, err := run("", args...); err != nil || !strings.Contains(output, "(default: "+displaySettings+")") || strings.Contains(output, dir) {
+			t.Errorf("%v settings path: %q, %v", args, output, err)
+		}
+	}
+	t.Run("config outside home", func(t *testing.T) {
+		outside := t.TempDir()
+		var want string
+		switch runtime.GOOS {
+		case "windows":
+			t.Setenv("APPDATA", outside)
+			want = filepath.Join("%APPDATA%", "natt", "config.yaml")
+		case "darwin", "ios", "plan9":
+			t.Skip("user configuration directory is always inside home")
+		default:
+			t.Setenv("XDG_CONFIG_HOME", outside)
+			want = filepath.Join("$XDG_CONFIG_HOME", "natt", "config.yaml")
+		}
+		if output, err := run("", "client", "--help"); err != nil || !strings.Contains(output, "(default: "+want+")") || strings.Contains(output, outside) {
+			t.Errorf("external settings path: %q, %v", output, err)
+		}
+	})
+	t.Run("config with missing home", func(t *testing.T) {
+		if runtime.GOOS == "darwin" || runtime.GOOS == "ios" || runtime.GOOS == "plan9" {
+			t.Skip("user configuration directory requires home")
+		}
+		outside := t.TempDir()
+		var want string
+		if runtime.GOOS == "windows" {
+			t.Setenv("USERPROFILE", "")
+			t.Setenv("APPDATA", outside)
+			want = filepath.Join("%APPDATA%", "natt", "config.yaml")
+		} else {
+			t.Setenv("HOME", "")
+			t.Setenv("XDG_CONFIG_HOME", outside)
+			want = filepath.Join("$XDG_CONFIG_HOME", "natt", "config.yaml")
+		}
+		if output, err := run("", "client", "--help"); err != nil || !strings.Contains(output, "(default: "+want+")") || strings.Contains(output, outside) {
+			t.Errorf("settings path without home: %q, %v", output, err)
+		}
+	})
+	t.Run("default config under home", func(t *testing.T) {
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" || runtime.GOOS == "plan9" {
+			t.Skip("XDG default applies to Unix")
+		}
+		t.Setenv("XDG_CONFIG_HOME", "")
+		want := filepath.Join("~", ".config", "natt", "config.yaml")
+		if output, err := run("", "client", "--help"); err != nil || !strings.Contains(output, "(default: "+want+")") || strings.Contains(output, dir) {
+			t.Errorf("default settings path: %q, %v", output, err)
+		}
+	})
+	t.Run("help with unavailable config directory", func(t *testing.T) {
+		switch runtime.GOOS {
+		case "windows":
+			t.Setenv("APPDATA", "relative")
+		case "darwin", "ios":
+			t.Setenv("HOME", "relative")
+		default:
+			t.Setenv("XDG_CONFIG_HOME", "relative")
+		}
+		if output, err := run("", "client", "--help"); err == nil || !strings.Contains(output, "configuration directory") {
+			t.Errorf("help with invalid config directory: %q, %v", output, err)
+		}
+		if output, err := run("", "--version"); err == nil || !strings.Contains(output, "configuration directory") {
+			t.Errorf("version with invalid config directory: %q, %v", output, err)
+		}
+	})
+	for _, command := range []string{"client", "connect"} {
+		help, err := run("", command, "--help")
+		if err != nil {
+			t.Fatalf("%s --help: %v", command, err)
+		}
+		if output, err := run("", command); err != nil || output != help {
+			t.Errorf("%s without target: %q, %v", command, output, err)
+		}
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"client", "admin@host", "--port", "0"}, "invalid SSH port"},
+		{[]string{"client", "admin@host", "-i", ""}, "non-empty path"},
+		{[]string{"connect", "admin@host", "-p", "2222"}, "requires an interactive terminal"},
+		{[]string{"client", "admin@host", "extra"}, "accepts at most 1 arg"},
+	} {
+		if output, err := run("", tc.args...); err == nil || !strings.Contains(output, tc.want) {
+			t.Errorf("%v: %q, %v", tc.args, output, err)
+		}
+	}
+	data, err := os.ReadFile(defaultSettings)
+	if err != nil || !strings.Contains(string(data), "listen: 127.0.0.1:2222") || !strings.Contains(string(data), "port: 2222") {
+		t.Fatalf("default settings not created on first run: %q, %v", data, err)
+	}
+	t.Run("executable settings and explicit override", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+		t.Setenv("APPDATA", filepath.Join(home, "config"))
+		executableSettings := filepath.Join(filepath.Dir(binary), "config.yaml")
+		if err := os.WriteFile(executableSettings, []byte("client:\n  port: 0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Remove(executableSettings); err != nil {
+				t.Error(err)
+			}
+		})
+		if output, err := run("", "client", "admin@host"); err == nil || !strings.Contains(output, "invalid SSH port") {
+			t.Fatalf("executable settings not applied: %q, %v", output, err)
+		}
+		userDir, err := os.UserConfigDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		userSettings := filepath.Join(userDir, "natt", "config.yaml")
+		if err := os.WriteFile(userSettings, []byte("client:\n  port: 2222\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := run("", "client", "admin@host"); err == nil || !strings.Contains(output, "requires an interactive terminal") {
+			t.Fatalf("user settings did not override executable settings: %q, %v", output, err)
+		}
+		if err := os.WriteFile(userSettings, []byte("client:\n  port: 0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		custom := filepath.Join(home, "custom.yaml")
+		if err := os.WriteFile(custom, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := run("", "--config", custom, "client", "admin@host"); err == nil || !strings.Contains(output, "requires an interactive terminal") {
+			t.Fatalf("explicit file did not replace discovered files: %q, %v", output, err)
+		}
+	})
+	settingsFile := filepath.Join(dir, "custom.yaml")
+	if err := os.WriteFile(settingsFile, []byte("client:\n  port: 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := run("", "--config", settingsFile, "client", "admin@host"); err == nil || !strings.Contains(output, "invalid SSH port") {
+		t.Errorf("custom config: %q, %v", output, err)
+	}
+	if output, err := run("", "--config", settingsFile, "client", "admin@host", "--port", "2222"); err == nil || !strings.Contains(output, "requires an interactive terminal") {
+		t.Errorf("flag overrides custom config: %q, %v", output, err)
+	}
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+		if output, err := run("", "completion", shell); err != nil || len(output) < 100 {
+			t.Errorf("%s completion: %v, %q", shell, err, output)
+		}
+	}
+	if output, err := run("", "__complete", "sh"); err != nil || !strings.Contains(output, "shell") || strings.Contains(output, "show") {
+		t.Errorf("outer completion: %q, %v", output, err)
+	}
 	t.Run("interactive transcript", func(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 		t.Setenv("APPDATA", filepath.Join(t.TempDir(), "config"))
@@ -49,203 +234,6 @@ func TestCLI(t *testing.T) {
 		t.Setenv("APPDATA", filepath.Join(t.TempDir(), "config"))
 		testSSHClient(t, binary, dir)
 	})
-	t.Run("loads startup and executes piped input", func(t *testing.T) {
-		paths, err := config.UserPaths()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(paths.Directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		startup := "!\nversion v0.9.0\nhostname NATT\n!\nproject saved\n description \"existing\"\n status active\n!\nend\n"
-		if err := os.WriteFile(paths.StartupConfig, []byte(startup), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if err := os.Remove(paths.StartupConfig); err != nil {
-				t.Error(err)
-			}
-		})
-		script := "show startup-config\nconfigure terminal\nproject unsaved\nexit\nend\nshow running-config\nshow startup-config\n"
-		output, err := run(script)
-		if err != nil || strings.Count(output, "project saved") != 3 || strings.Count(output, "project unsaved") != 1 || strings.Count(output, "version v0.9.0") != 3 {
-			t.Fatalf("script: %v\n%s", err, output)
-		}
-		data, err := os.ReadFile(paths.StartupConfig)
-		if err != nil || string(data) != startup {
-			t.Fatalf("startup-config changed: %q, %v", data, err)
-		}
-		if err := os.WriteFile(paths.StartupConfig, []byte("version v1\ninvalid\nend\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if output, err := run("", "show", "version"); err == nil || !strings.Contains(output, "line 2") {
-			t.Fatalf("invalid startup: %v\n%s", err, output)
-		}
-	})
-	t.Run("ignores old configuration", func(t *testing.T) {
-		paths, err := config.UserPaths()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(paths.Directory, "startup-config"), []byte("old format"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if output, err := run("show startup-config\n"); err != nil || !strings.Contains(output, "hostname NATT") {
-			t.Fatalf("old file affected startup: %v\n%s", err, output)
-		}
-	})
-	t.Run("write and restart", func(t *testing.T) {
-		input := "configure terminal\nproject homelab\ndescription My home network\nstatus active\nexit\ntag networking\ndescription Network infrastructure\nexit\nend\nwrite memory\n"
-		if output, err := run(input); err != nil || !strings.Contains(output, "Configuration saved.") {
-			t.Fatalf("write: %v\n%s", err, output)
-		}
-		output, err := run("show projects\nshow tag brief\nshow startup-config\n")
-		if err != nil || !strings.Contains(output, "homelab") || !strings.Contains(output, "Network infrastructure") || !strings.Contains(output, "version v1.2.3") {
-			t.Fatalf("restart: %v\n%s", err, output)
-		}
-		paths, err := config.UserPaths()
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := os.ReadFile(paths.StartupConfig)
-		if err != nil {
-			t.Fatal(err)
-		}
-		display, err := run("", "show", "startup-config")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, input := range []string{string(body), display} {
-			if output, err := run(input); err != nil || output != "" {
-				t.Fatalf("piped configuration: %v\n%s", err, output)
-			}
-		}
-		if after, err := os.ReadFile(paths.StartupConfig); err != nil || string(after) != string(body) {
-			t.Fatalf("import modified startup file: %v", err)
-		}
-		output, err = run("configure terminal\nno tag networking\nend\nreload\n")
-		if err == nil || !strings.Contains(output, "requires interactive confirmation") {
-			t.Fatalf("unsafe reload: %v\n%s", err, output)
-		}
-		output, err = run("show tag brief\n")
-		if err != nil || !strings.Contains(output, "networking") {
-			t.Fatalf("noninteractive reload changed file: %v\n%s", err, output)
-		}
-		if err := os.Remove(paths.StartupConfig); err != nil {
-			t.Fatal(err)
-		}
-	})
-	t.Run("project work changes persist after restart", func(t *testing.T) {
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-		t.Setenv("APPDATA", filepath.Join(t.TempDir(), "config"))
-		script := "configure terminal\nproject home\nexit\ntask new example\nproject home\nend\n" +
-			"work project home\ndescription Updated project\ntask 1\nstatus completed\nend\nwrite memory\n"
-		if output, err := run(script); err != nil {
-			t.Fatalf("work mode script: %v\n%s", err, output)
-		}
-		output, err := run("work project home\nshow task brief completed\nshow task 1\nend\nshow project home\n")
-		if err != nil || !strings.Contains(output, "example") || !strings.Contains(output, "completed") || !strings.Contains(output, "Updated project") {
-			t.Fatalf("restored work changes: %v\n%s", err, output)
-		}
-	})
-	t.Run("script errors include line numbers and do not stop later commands", func(t *testing.T) {
-		output, err := run("invalid\nshow version\n")
-		if err == nil || !strings.Contains(output, "line 1:") || !strings.Contains(output, "NATT Software, Version v1.2.3") {
-			t.Fatalf("script errors: %v\n%s", err, output)
-		}
-	})
-	t.Run("task configuration survives restart", func(t *testing.T) {
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-		t.Setenv("APPDATA", filepath.Join(t.TempDir(), "config"))
-		script := "configure terminal\nproject homelab\nexit\ntag networking\nexit\ntag security\nexit\n" +
-			"task new \"Replace core switch\"\nproject homelab\ntag networking security\npriority high\n" +
-			"due 2027-01-15\nnotes \"Downtime required\"\nstatus in-progress\nend\nwrite memory\n"
-		output, err := run(script)
-		if err != nil || !strings.Contains(output, "Created task 1.") || !strings.Contains(output, "Configuration saved.") {
-			t.Fatalf("create task: %v\n%s", err, output)
-		}
-		output, err = run("", "show", "task", "1")
-		for _, want := range []string{"Replace core switch", "in-progress", "homelab", "networking", "security", "2027-01-15", "Downtime required"} {
-			if err != nil || !strings.Contains(output, want) {
-				t.Fatalf("task after restart: %v, missing %q\n%s", err, want, output)
-			}
-		}
-		display, err := run("", "show", "startup-config")
-		if err != nil || !strings.Contains(display, "next-task-id 2") || !strings.Contains(display, "task 1") || !strings.Contains(display, " tag networking security\n") {
-			t.Fatalf("saved task configuration: %v\n%s", err, display)
-		}
-		if output, err := run(display); err != nil || output != "" {
-			t.Fatalf("piped task configuration: %v\n%s", err, output)
-		}
-		output, err = run("configure terminal\ntask 1\nstatus completed\nend\nwrite memory\n")
-		if err != nil {
-			t.Fatalf("complete task: %v\n%s", err, output)
-		}
-		output, err = run("", "show", "tasks")
-		if err != nil || strings.Contains(output, "Replace core switch") || !strings.Contains(output, "Total: 0 tasks") {
-			t.Fatalf("default task filter: %v\n%s", err, output)
-		}
-		output, err = run("", "show", "tasks", "completed")
-		if err != nil || !strings.Contains(output, "Replace core switch") {
-			t.Fatalf("completed task filter: %v\n%s", err, output)
-		}
-		output, err = run("configure terminal\nno task 1\nend\nwrite memory\n")
-		if err == nil || !strings.Contains(output, "requires interactive confirmation") {
-			t.Fatalf("noninteractive deletion was not rejected: %v\n%s", err, output)
-		}
-		if output, err := run("", "show", "task", "1"); err != nil || !strings.Contains(output, "Replace core switch") {
-			t.Fatalf("unconfirmed deletion changed startup: %v\n%s", err, output)
-		}
-	})
-	t.Run("migrates a legacy default project explicitly", func(t *testing.T) {
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-		t.Setenv("APPDATA", filepath.Join(t.TempDir(), "config"))
-		paths, err := config.UserPaths()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(paths.Directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		legacy := "version v1\nhostname NATT\n!\nproject default\n description \"Existing project\"\n status active\n!\nend\n"
-		if err := os.WriteFile(paths.StartupConfig, []byte(legacy), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		output, err := run("configure terminal\ntask new example\n")
-		if err == nil || !strings.Contains(output, "rename the existing project") {
-			t.Fatalf("legacy conflict was not reported: %v\n%s", err, output)
-		}
-		if data, err := os.ReadFile(paths.StartupConfig); err != nil || string(data) != legacy {
-			t.Fatalf("legacy configuration changed: %v", err)
-		}
-		output, err = run("configure terminal\nrename project default old-default\ntask new example\nend\nwrite memory\n")
-		if err != nil || !strings.Contains(output, "Created task 1.") {
-			t.Fatalf("explicit migration failed: %v\n%s", err, output)
-		}
-		output, err = run("", "show", "project", "old-default")
-		if err != nil || !strings.Contains(output, "Existing project") {
-			t.Fatalf("migration lost project data: %v\n%s", err, output)
-		}
-	})
-	if output, err := run("", "--version"); err != nil || output != "natt v1.2.3\n" {
-		t.Errorf("--version: %q, %v", output, err)
-	}
-	for _, args := range [][]string{{"version"}, {"ver"}} {
-		if output, err := run("", args...); err == nil || !strings.Contains(output, "unknown command") {
-			t.Errorf("removed %v: %q, %v", args, output, err)
-		}
-	}
-	if output, err := run("", "show", "version"); err != nil ||
-		!strings.Contains(output, "NATT Software, Version v1.2.3\n") ||
-		!strings.Contains(output, "Process platform: ") || strings.Contains(output, "--More--") {
-		t.Errorf("show version: %q, %v", output, err)
-	}
-	if output, err := run("", "hello"); err == nil || !strings.Contains(output, "unknown command") {
-		t.Errorf("removed command: %q, %v", output, err)
-	}
-	if output, err := run("", "show", "running-config"); err != nil || !strings.Contains(output, "hostname NATT") {
-		t.Errorf("direct show: %q, %v", output, err)
-	}
 	t.Run("completion installation", func(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
 		generated, err := run("", "completion", "bash")
@@ -262,10 +250,15 @@ func TestCLI(t *testing.T) {
 			t.Fatalf("installed completion differs: %v", err)
 		}
 		if bash, err := exec.LookPath("bash"); err == nil {
-			test := exec.Command(bash, "-c", `source "$1"; COMP_WORDS=(natt show r); COMP_CWORD=2; _natt_completion; printf '%s\n' "${COMPREPLY[@]}"`, "bash", path)
+			completionLibrary := "/usr/share/bash-completion/bash_completion"
+			if _, err := os.Stat(completionLibrary); err != nil {
+				t.Log("bash-completion library unavailable; script equality was verified")
+				return
+			}
+			test := exec.Command(bash, "-c", `source "$1"; source "$2"; COMP_WORDS=(natt sh); COMP_CWORD=1; COMP_LINE='natt sh'; COMP_POINT=7; __start_natt; printf '%s\n' "${COMPREPLY[@]}"`, "bash", completionLibrary, path)
 			test.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			output, err := test.CombinedOutput()
-			if err != nil || string(output) != "running-config\n" {
+			if err != nil || !strings.Contains(string(output), "shell") || strings.Contains(string(output), "show") {
 				t.Fatalf("Bash completion: %v\n%s", err, output)
 			}
 		}
