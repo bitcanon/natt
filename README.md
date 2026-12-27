@@ -53,6 +53,9 @@ without regard to case. Supported project statuses are `active`, `completed`,
 and `archived`. Use `no description` or `no color` inside the appropriate
 mode, and `no project <name>` or `no tag <name>` in global configuration
 mode to remove a resource. `hostname <name>` changes the prompt.
+Inside project configuration mode, `show` displays the current running values
+without leaving the mode, including any unsaved changes. Use `sh` for `show` or
+`st` for `status`; `s` is ambiguous.
 
 Other show commands include `show`, `show version`, `show status`,
 `show projects <status>`, `show project <name>`, `show tag <name>`,
@@ -111,7 +114,9 @@ NATT# show task 1
 ```
 
 `task <id>` opens an existing task for editing; `title <text>` changes its
-title. Statuses are `pending`, `in-progress`, and `completed`. Priorities are
+title. In task configuration or task work mode, `show` displays its current
+running values without leaving the mode. Statuses are `pending`, `in-progress`,
+and `completed`. Priorities are
 `low`, `normal`, and `high`. New tasks are pending with normal priority.
 Dates use `YYYY-MM-DD`; due dates and notes are optional.
 

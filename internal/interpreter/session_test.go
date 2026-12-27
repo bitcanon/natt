@@ -172,6 +172,72 @@ func TestHelpCommandRemoved(t *testing.T) {
 	}
 }
 
+func TestShowCurrentItem(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "Home Lab", Status: model.ProjectActive}}
+	cfg.Tasks = []model.Task{{ID: 1, Title: "Original", Project: "Home Lab", Status: model.TaskPending, Priority: model.PriorityNormal}}
+	cfg.NextTaskID = 2
+	r := nruntime.New(cfg)
+	s := New(r, "v1")
+	execute(t, s, "configure terminal", `project "home lab"`, "description Updated project")
+	check := func(want, description string) {
+		t.Helper()
+		before, startup, prompt := r.Running(), r.Startup(), s.Prompt()
+		result, err := s.Execute("show")
+		if err != nil || result.Output != want || !result.PageOutput ||
+			!reflect.DeepEqual(r.Running(), before) || !reflect.DeepEqual(r.Startup(), startup) || s.Prompt() != prompt {
+			t.Fatalf("show current item: %+v, %v", result, err)
+		}
+		if !s.CanExecute("show ") || s.CanExecute("show extra ") || len(s.CompletionHelp("show ")) != 0 {
+			t.Fatal("show argument help does not match its syntax")
+		}
+		found := false
+		for _, choice := range s.CompletionHelp("") {
+			if choice.Value == "show" && choice.Description == description {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing show help %q", description)
+		}
+		if _, err := s.Execute("show extra"); err == nil {
+			t.Fatal("show accepted extra arguments")
+		}
+	}
+	check("Project: Home Lab\n\nDescription: Updated project\nStatus:      active\nColor:       \n", "Show the current project")
+	execute(t, s, "exit", "task 1", "title Updated task", "priority high")
+	taskOutput := "Task: 1\n\nTitle:    Updated task\nStatus:   pending\nPriority: high\nProject:  Home Lab\nDue:      -\nTags:     -\nNotes:    -\n"
+	check(taskOutput, "Show the current task")
+	if result, err := s.Execute("sh"); err != nil || result.Output != taskOutput {
+		t.Fatalf("abbreviated show: %+v, %v", result, err)
+	}
+	if _, err := s.Execute("s pending"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("ambiguous status abbreviation: %v", err)
+	}
+	execute(t, s, "st pending")
+	execute(t, s, "end", `work project "Home Lab"`, "task 1")
+	check(taskOutput, "Show the current task")
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.Tasks = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Execute("show"); err == nil || !strings.Contains(err.Error(), "task 1 not found") {
+		t.Fatalf("show removed task: %v", err)
+	}
+	execute(t, s, "end", "configure terminal", `project "Home Lab"`)
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.Projects = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Execute("show"); err == nil || !strings.Contains(err.Error(), `project "Home Lab" not found`) {
+		t.Fatalf("show removed project: %v", err)
+	}
+}
+
 func TestFormatUptime(t *testing.T) {
 	for _, tc := range []struct {
 		elapsed time.Duration
@@ -206,6 +272,8 @@ func TestConfigurationRoundTripAndValidation(t *testing.T) {
 		"version v1\ntask foo\nend\n",
 		"version v1\nproject home\n!\n",
 		"version v1\nshow running-config\nend\n",
+		"version v1\nproject home\nshow\n!\nend\n",
+		"version v1\nnext-task-id 2\ntask 1\n title test\n show\n!\nend\n",
 		"configure terminal\nproject home\nexit\nend\n",
 		"project home\n!\nend\n",
 		"version v1\nend\nproject extra\n",
@@ -213,6 +281,13 @@ func TestConfigurationRoundTripAndValidation(t *testing.T) {
 		if _, err := ParseConfig(strings.NewReader(invalid)); err == nil {
 			t.Errorf("accepted invalid configuration: %q", invalid)
 		}
+	}
+}
+
+func TestConfigurationStatusAbbreviationRemainsValid(t *testing.T) {
+	input := "version v1\nnext-task-id 2\nproject home\n s active\n!\ntask 1\n title test\n s pending\n!\nend\n"
+	if _, err := ParseConfig(strings.NewReader(input)); err != nil {
+		t.Fatalf("legacy status abbreviations no longer load: %v", err)
 	}
 }
 

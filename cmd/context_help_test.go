@@ -410,6 +410,33 @@ func TestProjectHelpUsesFullNames(t *testing.T) {
 	}
 }
 
+func TestCurrentItemShowContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, line := range []string{"configure terminal", "project home"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	m := shellModel{session: session, input: input}
+	for _, tc := range []struct {
+		line, want string
+	}{
+		{"sh", "NATT(config-project)*# sh?\n  show  Show the current project"},
+		{"show ", "NATT(config-project)*# show ?\n  <cr>"},
+	} {
+		m.input.SetValue(tc.line)
+		m.input.CursorEnd()
+		updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+		m = updated.(shellModel)
+		if print == nil || !reflect.DeepEqual(print(), tea.Println(tc.want)()) || m.input.Value() != tc.line {
+			t.Errorf("context help for %q did not show current-project syntax", tc.line)
+		}
+	}
+}
+
 func TestTaskContextHelpAndCompletion(t *testing.T) {
 	session := interpreter.New(nruntime.New(model.Default()), "dev")
 	for _, line := range []string{"configure terminal", "project home", "exit", "tag network", "exit", "task new example", "tag network", "exit"} {

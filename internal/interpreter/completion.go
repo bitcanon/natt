@@ -164,6 +164,13 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	if len(words) == 1 {
 		for _, keyword := range s.keywords() {
 			description := keywordDescriptions[keyword]
+			if keyword == "show" {
+				if s.mode == projectMode {
+					description = "Show the current project"
+				} else if s.mode == taskMode || s.mode == workTaskMode {
+					description = "Show the current task"
+				}
+			}
 			if s.mode == workProjectMode && keyword == "task" {
 				description = workTaskDescription
 			}
@@ -188,9 +195,9 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && command == "show":
 			if s.mode == workProjectMode {
 				choices = []Completion{workShowTaskChoice}
-			} else {
+			} else if s.mode == execMode {
 				choices = showChoices
-				if s.mode == execMode && !s.readOnly() {
+				if !s.readOnly() {
 					choices = append(append([]Completion(nil), choices...), Completion{"flash:", "List files in flash"})
 				}
 			}

@@ -157,9 +157,19 @@ func (s *Session) Execute(line string) (Result, error) {
 		return s.deleteFlash(words[1:])
 	case "show":
 		var result Result
-		if s.mode == workProjectMode {
+		switch s.mode {
+		case projectMode, taskMode, workTaskMode:
+			if len(words) != 1 {
+				return Result{}, fmt.Errorf("usage: show")
+			}
+			if s.mode == projectMode {
+				result, err = s.show([]string{"project", s.name})
+			} else {
+				result, err = s.show([]string{"task", fmt.Sprint(s.taskID)})
+			}
+		case workProjectMode:
 			result, err = s.showWorkProject(words[1:])
-		} else {
+		default:
 			result, err = s.show(words[1:])
 		}
 		result.PageOutput = err == nil && result.Output != ""
@@ -286,12 +296,18 @@ func (s *Session) keywords() []string {
 	case configMode:
 		return append(common, "project", "tag", "task", "user", "rename", "hostname", "no")
 	case projectMode:
+		if !s.loading {
+			common = append(common, "show")
+		}
 		return append(common, "description", "status", "color", "no")
 	case tagMode:
 		return append(common, "description", "no")
 	case userMode:
 		return append(common, "privilege", "password", "ssh-key", "no")
 	case taskMode, workTaskMode:
+		if !s.loading {
+			common = append(common, "show")
+		}
 		return append(common, "title", "project", "tag", "status", "priority", "due", "notes", "no")
 	case workProjectMode:
 		if strings.EqualFold(s.name, "default") {
