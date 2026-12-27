@@ -242,11 +242,16 @@ func (s *Session) dirFlash(args []string) (Result, error) {
 		return Result{}, err
 	}
 	var out strings.Builder
-	out.WriteString("Directory of flash:\n\n")
-	for _, entry := range entries {
-		fmt.Fprintf(&out, "%10d  %s  %s\n", entry.Size, entry.Modified.Format(time.RFC3339), entry.Name)
+	out.WriteString("Directory of flash:/\n\n")
+	var total int64
+	for i, entry := range entries {
+		fmt.Fprintf(&out, "%5d %10d  %s  %s\n", i+1, entry.Size, entry.Modified.Format("Jan 02 2006 15:04:05 -07:00"), entry.Name)
+		total += entry.Size
 	}
-	fmt.Fprintf(&out, "\n%d file(s)\n", len(entries))
+	if len(entries) > 0 {
+		out.WriteByte('\n')
+	}
+	fmt.Fprintf(&out, "%d bytes used by listed files\n", total)
 	return Result{Output: out.String(), PageOutput: true}, nil
 }
 

@@ -298,6 +298,8 @@ directory must be private to the server or local OS account, and new backup
 files are private. `dir flash:` is paged when necessary. In SSH sessions flash
 is on the server, not the client; read-only users cannot access it.
 `show flash:` is an alias for `dir flash:`.
+The listing shows display positions, sizes, and modification times. Its byte
+total is the sum of listed file sizes, not filesystem capacity or free space.
 `more` displays the contents of a flash configuration file, even if it is not
 a valid configuration. Only administrators can use it.
 Creating a backup or migrating an existing startup configuration requires

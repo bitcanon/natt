@@ -6,12 +6,55 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bitcanon/natt/internal/interpreter"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
 )
+
+type flashListing struct {
+	storage.Flash
+	entries []interpreter.FlashEntry
+}
+
+func (f flashListing) List() ([]interpreter.FlashEntry, error) { return f.entries, nil }
+
+func TestFlashListingFormat(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "v1")
+	for _, tt := range []struct {
+		name    string
+		entries []interpreter.FlashEntry
+		want    string
+	}{
+		{
+			name: "empty",
+			want: "Directory of flash:/\n\n0 bytes used by listed files\n",
+		},
+		{
+			name: "files",
+			entries: []interpreter.FlashEntry{
+				{Name: "backup.config", Size: 1072, Modified: time.Date(2023, time.March, 14, 12, 16, 10, 0, time.UTC)},
+				{Name: "startup-config", Size: 2048, Modified: time.Date(2023, time.March, 14, 12, 16, 1, 0, time.FixedZone("test", 5*3600+30*60))},
+			},
+			want: "Directory of flash:/\n\n" +
+				"    1       1072  Mar 14 2023 12:16:10 +00:00  backup.config\n" +
+				"    2       2048  Mar 14 2023 12:16:01 +05:30  startup-config\n\n" +
+				"3120 bytes used by listed files\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			session.SetFlashStore(flashListing{entries: tt.entries})
+			for _, command := range []string{"dir flash:", "show flash:"} {
+				result, err := session.Execute(command)
+				if err != nil || result.Output != tt.want || !result.PageOutput {
+					t.Errorf("%s: output %q, paged %v, error %v", command, result.Output, result.PageOutput, err)
+				}
+			}
+		})
+	}
+}
 
 func TestCopyFlashToRunning(t *testing.T) {
 	startup := model.Default()
