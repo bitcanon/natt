@@ -120,13 +120,14 @@ func (s *Session) Prompt() string {
 
 // Result contains a command's output and any interaction request.
 type Result struct {
-	Output            string
-	PageOutput        bool
-	Exit              bool
-	ConfirmReload     bool
-	ConfirmDeleteTask int
-	ConfirmFlash      *FlashConfirmation
-	RequestPassword   bool
+	Output               string
+	PageOutput           bool
+	Exit                 bool
+	ConfirmReload        bool
+	ConfirmDeleteTask    int
+	ConfirmDeleteProject *ProjectDeleteConfirmation
+	ConfirmFlash         *FlashConfirmation
+	RequestPassword      bool
 }
 
 // Execute parses and executes one command.
@@ -223,6 +224,9 @@ func (s *Session) Execute(line string) (Result, error) {
 			}
 			if kind == "task" {
 				return s.requestDeleteTask(words[2:])
+			}
+			if kind == "project" {
+				return s.requestDeleteProject(words[2:])
 			}
 		}
 	case "password":

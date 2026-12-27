@@ -2,12 +2,101 @@ package interpreter
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 )
+
+// ProjectDeleteConfirmation describes a pending project and task deletion.
+type ProjectDeleteConfirmation struct {
+	Prompt  string
+	name    string
+	taskIDs []int
+}
+
+func projectTaskIDs(cfg model.Config, name string) []int {
+	var ids []int
+	for _, task := range cfg.Tasks {
+		if strings.EqualFold(task.Project, name) {
+			ids = append(ids, task.ID)
+		}
+	}
+	return ids
+}
+
+func (s *Session) requestDeleteProject(words []string) (Result, error) {
+	if len(words) != 1 {
+		return Result{}, fmt.Errorf(usageNoResource)
+	}
+	cfg := s.runtime.Running()
+	for _, project := range cfg.Projects {
+		if !strings.EqualFold(project.Name, words[0]) {
+			continue
+		}
+		ids := projectTaskIDs(cfg, project.Name)
+		if len(ids) == 0 {
+			return Result{}, s.remove([]string{"project", project.Name})
+		}
+		var numbers []string
+		for _, id := range ids {
+			numbers = append(numbers, strconv.Itoa(id))
+		}
+		taskWord := "tasks"
+		if len(ids) == 1 {
+			taskWord = "task"
+		}
+		return Result{
+			Output: fmt.Sprintf("%% project %q is referenced by %s %s\n", project.Name, taskWord, strings.Join(numbers, ", ")),
+			ConfirmDeleteProject: &ProjectDeleteConfirmation{
+				Prompt:  fmt.Sprintf("Delete project %q and %d associated %s? [y/N] ", project.Name, len(ids), taskWord),
+				name:    project.Name,
+				taskIDs: ids,
+			},
+		}, nil
+	}
+	return Result{}, fmt.Errorf("project %q not found", words[0])
+}
+
+// ConfirmDeleteProject deletes a project and its listed tasks after confirmation.
+func (s *Session) ConfirmDeleteProject(confirmation *ProjectDeleteConfirmation) (Result, error) {
+	if s.readOnly() {
+		return Result{}, fmt.Errorf("permission denied")
+	}
+	if s.mode != configMode {
+		return Result{}, fmt.Errorf("projects can only be deleted in configuration mode")
+	}
+	if confirmation == nil {
+		return Result{}, fmt.Errorf("project deletion confirmation is unavailable")
+	}
+	err := s.runtime.Update(func(cfg *model.Config) error {
+		for i, project := range cfg.Projects {
+			if !strings.EqualFold(project.Name, confirmation.name) {
+				continue
+			}
+			if !slices.Equal(projectTaskIDs(*cfg, project.Name), confirmation.taskIDs) {
+				return fmt.Errorf("tasks for project %q changed; repeat the deletion", project.Name)
+			}
+			cfg.Projects = append(cfg.Projects[:i], cfg.Projects[i+1:]...)
+			cfg.Tasks = slices.DeleteFunc(cfg.Tasks, func(task model.Task) bool {
+				return strings.EqualFold(task.Project, project.Name)
+			})
+			return nil
+		}
+		return fmt.Errorf("project %q not found", confirmation.name)
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	taskWord := "tasks"
+	if len(confirmation.taskIDs) == 1 {
+		taskWord = "task"
+	}
+	return Result{Output: fmt.Sprintf("Project %q and %d %s deleted.\n", confirmation.name, len(confirmation.taskIDs), taskWord)}, nil
+}
 
 func (s *Session) configure(words []string) error {
 	if words[0] == "no" {

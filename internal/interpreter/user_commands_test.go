@@ -75,6 +75,9 @@ func TestUsersRoundTripAndAuthorization(t *testing.T) {
 	if _, err := readOnly.ConfirmDeleteTask(1); err == nil {
 		t.Fatal("read-only user could confirm task deletion")
 	}
+	if _, err := readOnly.ConfirmDeleteProject(&ProjectDeleteConfirmation{}); err == nil {
+		t.Fatal("read-only user could confirm project deletion")
+	}
 
 	remoteAdmin := New(nruntime.New(loaded), "v1")
 	if err := remoteAdmin.SetRemoteUser("admin"); err != nil {

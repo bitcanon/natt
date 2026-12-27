@@ -90,10 +90,12 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 		t.Fatal("reload did not restore saved task state")
 	}
 	execute(t, s, "configure terminal")
-	for _, command := range []string{"no project homelab", "no tag networking"} {
-		if _, err := s.Execute(command); err == nil || !strings.Contains(err.Error(), "referenced by task 1") {
-			t.Errorf("%s: %v", command, err)
-		}
+	result, err = s.Execute("no project homelab")
+	if err != nil || result.ConfirmDeleteProject == nil || !strings.Contains(result.Output, `project "homelab" is referenced by task 1`) {
+		t.Fatalf("project deletion confirmation: %+v, %v", result, err)
+	}
+	if _, err := s.Execute("no tag networking"); err == nil || !strings.Contains(err.Error(), "referenced by task 1") {
+		t.Errorf("no tag networking: %v", err)
 	}
 	execute(t, s, "rename project homelab lab")
 	if r.Running().Tasks[0].Project != "lab" {
@@ -119,6 +121,87 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 	result, err = restarted.Execute("task new third")
 	if err != nil || result.Output != "Created task 3.\n" {
 		t.Fatalf("saved ID was reused: %#v, %v", result, err)
+	}
+}
+
+func TestProjectDeletionWithTasks(t *testing.T) {
+	cfg := model.Config{
+		Version: "v1", Hostname: "NATT", NextTaskID: 7,
+		Projects: []model.Project{
+			{Name: "Home Lab", Status: model.ProjectActive},
+			{Name: "other", Status: model.ProjectActive},
+			{Name: "empty", Status: model.ProjectActive},
+		},
+		Tasks: []model.Task{
+			{ID: 1, Title: "one", Project: "Home Lab", Status: model.TaskPending, Priority: model.PriorityNormal},
+			{ID: 2, Title: "other", Project: "other", Status: model.TaskPending, Priority: model.PriorityNormal},
+			{ID: 3, Title: "three", Project: "HOME LAB", Status: model.TaskCompleted, Priority: model.PriorityNormal},
+			{ID: 4, Title: "unassigned", Status: model.TaskPending, Priority: model.PriorityNormal},
+			{ID: 6, Title: "six", Project: "Home Lab", Status: model.TaskInProgress, Priority: model.PriorityNormal},
+		},
+	}
+	r := nruntime.New(cfg)
+	s := New(r, "v2")
+	store := &testStore{cfg: cfg}
+	s.SetStore(store)
+	execute(t, s, "configure terminal")
+	before := r.Running()
+	single, err := s.Execute("no project other")
+	if err != nil || single.ConfirmDeleteProject == nil ||
+		single.Output != "% project \"other\" is referenced by task 2\n" ||
+		single.ConfirmDeleteProject.Prompt != "Delete project \"other\" and 1 associated task? [y/N] " {
+		t.Fatalf("single-task confirmation: %+v, %v", single, err)
+	}
+	if !s.CanExecute(`no project "Home Lab" `) || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatal("context help changed configuration")
+	}
+	result, err := s.Execute(`no project "home lab"`)
+	if err != nil || result.ConfirmDeleteProject == nil ||
+		result.Output != "% project \"Home Lab\" is referenced by tasks 1, 3, 6\n" ||
+		result.ConfirmDeleteProject.Prompt != "Delete project \"Home Lab\" and 3 associated tasks? [y/N] " ||
+		!reflect.DeepEqual(before, r.Running()) || r.Dirty() {
+		t.Fatalf("confirmation: %+v, %v", result, err)
+	}
+	execute(t, s, "end")
+	if _, err := s.ConfirmDeleteProject(result.ConfirmDeleteProject); err == nil || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatalf("project deletion outside configuration mode: %v", err)
+	}
+	execute(t, s, "configure terminal")
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.Tasks = append(cfg.Tasks, model.Task{ID: 7, Title: "new", Project: "Home Lab", Status: model.TaskPending, Priority: model.PriorityNormal})
+		cfg.NextTaskID = 8
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	changed := r.Running()
+	if _, err := s.ConfirmDeleteProject(result.ConfirmDeleteProject); err == nil || !reflect.DeepEqual(changed, r.Running()) {
+		t.Fatalf("confirmation accepted changed task list: %v", err)
+	}
+	r.Reload(cfg)
+	result, err = s.Execute(`no project "HOME LAB"`)
+	if err != nil || result.ConfirmDeleteProject == nil {
+		t.Fatalf("repeat deletion: %+v, %v", result, err)
+	}
+	deleted, err := s.ConfirmDeleteProject(result.ConfirmDeleteProject)
+	if err != nil || deleted.Output != "Project \"Home Lab\" and 3 tasks deleted.\n" {
+		t.Fatalf("delete: %+v, %v", deleted, err)
+	}
+	running := r.Running()
+	if len(running.Tasks) != 2 || running.Tasks[0].ID != 2 || running.Tasks[1].ID != 4 ||
+		len(running.Projects) != 2 || running.NextTaskID != 7 || !r.Dirty() ||
+		!reflect.DeepEqual(r.Startup(), before) {
+		t.Fatalf("unexpected cascade: %+v", running)
+	}
+	if result, err := s.Execute("no project empty"); err != nil || result.ConfirmDeleteProject != nil {
+		t.Fatalf("empty project deletion changed behavior: %+v, %v", result, err)
+	}
+	if _, err := s.Execute("no project missing"); err == nil {
+		t.Fatal("missing project accepted")
+	}
+	execute(t, s, "end", "write memory")
+	if r.Dirty() || len(store.cfg.Tasks) != 2 || store.cfg.NextTaskID != 7 {
+		t.Fatal("cascade was not saved correctly")
 	}
 }
 

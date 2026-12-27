@@ -504,3 +504,55 @@ func TestTaskDeletionConfirmation(t *testing.T) {
 		t.Fatal("confirming deletion did not remove the task")
 	}
 }
+
+func TestProjectDeletionConfirmation(t *testing.T) {
+	r := nruntime.New(model.Default())
+	session := interpreter.New(r, "v1")
+	for _, line := range []string{
+		"configure terminal", "project home", "exit",
+		"task new one", "project home", "exit",
+		"task new two", "project home", "exit",
+		"task new other", "exit",
+	} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	m := shellModel{session: session, input: newShellInput(session)}
+	enter := func(line string) tea.Cmd {
+		t.Helper()
+		m.input.SetValue(line)
+		m.input.CursorEnd()
+		updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+		return command
+	}
+	before := r.Running()
+	output := enter("no project HOME")
+	expected := tea.Println("NATT(config)*# no project HOME\n% project \"home\" is referenced by tasks 1, 2")
+	if output == nil || !reflect.DeepEqual(output(), expected()) || !m.confirm ||
+		m.input.Prompt != "Delete project \"home\" and 2 associated tasks? [y/N] " || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatal("project deletion did not list tasks and request confirmation")
+	}
+	enter("maybe")
+	if !m.confirm || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatal("invalid confirmation changed the project")
+	}
+	enter("")
+	if m.confirm || m.deleteProject != nil || !reflect.DeepEqual(before, r.Running()) || m.input.Prompt != session.Prompt() {
+		t.Fatal("declining deletion changed the project or prompt")
+	}
+	enter("no project home")
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	m = updated.(shellModel)
+	if m.confirm || m.deleteProject != nil || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatal("cancelling deletion changed the project")
+	}
+	enter("no project home")
+	enter("yes")
+	after := r.Running()
+	if m.confirm || m.deleteProject != nil || len(after.Projects) != 0 || len(after.Tasks) != 1 ||
+		after.Tasks[0].ID != 3 || m.input.Prompt != session.Prompt() {
+		t.Fatal("confirming deletion did not remove the project and its tasks")
+	}
+}

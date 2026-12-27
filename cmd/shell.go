@@ -64,6 +64,7 @@ type shellModel struct {
 	quit          bool
 	confirm       bool
 	deleteTask    int
+	deleteProject *interpreter.ProjectDeleteConfirmation
 	flashConfirm  *interpreter.FlashConfirmation
 	width         int
 	height        int
@@ -299,6 +300,10 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						id := m.deleteTask
 						m.deleteTask = 0
 						result, err = m.session.ConfirmDeleteTask(id)
+					} else if m.deleteProject != nil {
+						confirmation := m.deleteProject
+						m.deleteProject = nil
+						result, err = m.session.ConfirmDeleteProject(confirmation)
 					} else {
 						result, err = m.session.ConfirmReload()
 					}
@@ -341,6 +346,12 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.deleteTask = result.ConfirmDeleteTask
 				m.input.Prompt = fmt.Sprintf("Delete task %d? [y/N] ", m.deleteTask)
 				return m, tea.Println(transcript)
+			}
+			if result.ConfirmDeleteProject != nil {
+				m.confirm = true
+				m.deleteProject = result.ConfirmDeleteProject
+				m.input.Prompt = result.ConfirmDeleteProject.Prompt
+				return m, tea.Println(transcript + "\n" + strings.TrimSuffix(result.Output, "\n"))
 			}
 			if result.ConfirmFlash != nil {
 				m.confirm = true
@@ -432,6 +443,10 @@ func (m *shellModel) cancelConfirmation() string {
 	if m.deleteTask != 0 {
 		m.deleteTask = 0
 		return "Task deletion cancelled."
+	}
+	if m.deleteProject != nil {
+		m.deleteProject = nil
+		return "Project deletion cancelled."
 	}
 	return "Reload cancelled."
 }

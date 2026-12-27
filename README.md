@@ -158,7 +158,9 @@ or repeated `tag <name>` commands; quote names containing spaces. Saved
 configurations put a task's tags on one line; existing separate tag lines
 remain supported. Use `no tag <name>` to remove one. `no due`, `no notes`, and `no priority`
 clear the date, clear the notes, and reset priority to normal. Referenced
-projects and tags cannot be deleted until their task assignments are removed.
+Tags cannot be deleted until their task assignments are removed. Deleting a
+project with tasks lists the associated task IDs and asks for confirmation;
+confirming deletes the project and those tasks from running-config.
 
 `show tasks` lists pending and in-progress tasks. Use `show tasks all`,
 `show tasks pending`, `show tasks in-progress`, or `show tasks completed` to
