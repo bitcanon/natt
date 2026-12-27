@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,6 +20,7 @@ func TestCLISettingsPrecedence(t *testing.T) {
 	t.Setenv("NATT_SERVER_LISTEN", "")
 	t.Setenv("NATT_CLIENT_PORT", "")
 	t.Setenv("NATT_CLIENT_IDENTITY", "")
+	t.Setenv("NATT_STORAGE_FLASH", "")
 	root := newRootCommand()
 	client, _, err := root.Find([]string{"client"})
 	if err != nil {
@@ -32,7 +34,7 @@ func TestCLISettingsPrecedence(t *testing.T) {
 		t.Fatalf("generated settings: %q, %v", generated, err)
 	}
 	settings, err := loadCLISettingsLayers(client, files)
-	if err != nil || settings != (cliSettings{"127.0.0.1:2222", "2222", ""}) {
+	if err != nil || settings != (cliSettings{"127.0.0.1:2222", "2222", "", ""}) {
 		t.Fatalf("defaults: %+v, %v", settings, err)
 	}
 	if err := os.WriteFile(systemPath, []byte("server:\n  listen: 127.0.0.1:3000\nclient:\n  port: 3001\n  identity: /system/key\n"), 0o600); err != nil {
@@ -42,7 +44,7 @@ func TestCLISettingsPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings, err = loadCLISettingsLayers(client, files)
-	if err != nil || settings != (cliSettings{"127.0.0.1:3000", "3002", "/system/key"}) {
+	if err != nil || settings != (cliSettings{"127.0.0.1:3000", "3002", "/system/key", ""}) {
 		t.Fatalf("system and executable: %+v, %v", settings, err)
 	}
 	edited := strings.Replace(string(generated), "# client:\n#   port: 2222\n", "client:\n  port: 3004\n", 1)
@@ -50,21 +52,21 @@ func TestCLISettingsPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings, err = loadCLISettingsLayers(client, files)
-	if err != nil || settings != (cliSettings{"127.0.0.1:3000", "3004", "/system/key"}) {
+	if err != nil || settings != (cliSettings{"127.0.0.1:3000", "3004", "/system/key", ""}) {
 		t.Fatalf("uncommented settings: %+v, %v", settings, err)
 	}
 	if err := os.WriteFile(path, []byte("server:\n  listen: 127.0.0.1:3003\nclient:\n  identity: /user/key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err = loadCLISettingsLayers(client, files)
-	if err != nil || settings != (cliSettings{"127.0.0.1:3003", "3002", "/user/key"}) {
+	if err != nil || settings != (cliSettings{"127.0.0.1:3003", "3002", "/user/key", ""}) {
 		t.Fatalf("user overrides: %+v, %v", settings, err)
 	}
 	t.Setenv("NATT_SERVER_LISTEN", "127.0.0.1:4000")
 	t.Setenv("NATT_CLIENT_PORT", "4001")
 	t.Setenv("NATT_CLIENT_IDENTITY", "/env/key")
 	settings, err = loadCLISettingsLayers(client, files)
-	if err != nil || settings != (cliSettings{"127.0.0.1:4000", "4001", "/env/key"}) {
+	if err != nil || settings != (cliSettings{"127.0.0.1:4000", "4001", "/env/key", ""}) {
 		t.Fatalf("environment: %+v, %v", settings, err)
 	}
 	if err := client.Flags().Set("port", "5001"); err != nil {
@@ -74,7 +76,7 @@ func TestCLISettingsPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings, err = loadCLISettingsLayers(client, files)
-	if err != nil || settings != (cliSettings{"127.0.0.1:4000", "5001", "/flag/key"}) {
+	if err != nil || settings != (cliSettings{"127.0.0.1:4000", "5001", "/flag/key", ""}) {
 		t.Fatalf("flags: %+v, %v", settings, err)
 	}
 	serve, _, err := root.Find([]string{"serve"})
@@ -87,6 +89,57 @@ func TestCLISettingsPrecedence(t *testing.T) {
 	settings, err = loadCLISettingsLayers(serve, files)
 	if err != nil || settings.listen != "127.0.0.1:5000" {
 		t.Fatalf("listen flag: %+v, %v", settings, err)
+	}
+}
+
+func TestFlashSettingsPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("NATT_STORAGE_FLASH", "")
+	paths := config.Paths{Directory: dir}
+	client, _, err := newRootCommand().Find([]string{"client"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultFile := defaultCLISettingsPath(paths)
+	systemFile := filepath.Join(dir, "system.yaml")
+	userFlash := filepath.Join(dir, "user-flash")
+	systemFlash := filepath.Join(dir, "system-flash")
+	write := func(path, flash string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("storage:\n  flash: "+strconv.Quote(flash)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(defaultFile, []byte("# defaults\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := loadCLISettings(paths, defaultFile, client)
+	if err != nil || settings.flash != filepath.Join(dir, "flash") {
+		t.Fatalf("default flash: %+v, %v", settings, err)
+	}
+	write(systemFile, systemFlash)
+	write(defaultFile, userFlash)
+	files := []settingsFile{{path: systemFile}, {path: defaultFile}}
+	settings, err = loadCLISettingsLayers(client, files)
+	if err != nil || settings.flash != userFlash {
+		t.Fatalf("file precedence: %+v, %v", settings, err)
+	}
+	settings, err = loadCLISettings(paths, systemFile, client)
+	if err != nil || settings.flash != systemFlash {
+		t.Fatalf("explicit config: %+v, %v", settings, err)
+	}
+	envFlash := filepath.Join(dir, "env-flash")
+	t.Setenv("NATT_STORAGE_FLASH", envFlash)
+	settings, err = loadCLISettings(paths, systemFile, client)
+	if err != nil || settings.flash != envFlash {
+		t.Fatalf("environment precedence: %+v, %v", settings, err)
+	}
+	t.Setenv("NATT_STORAGE_FLASH", "")
+	for _, invalid := range []string{"relative/path", "", "   "} {
+		write(defaultFile, invalid)
+		if _, err := loadCLISettings(paths, defaultFile, client); err == nil || !strings.Contains(err.Error(), "storage.flash") {
+			t.Errorf("accepted flash path %q: %v", invalid, err)
+		}
 	}
 }
 

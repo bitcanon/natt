@@ -21,6 +21,7 @@ import (
 	"charm.land/cvt"
 	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/config"
+	"github.com/bitcanon/natt/internal/interpreter"
 	"github.com/bitcanon/natt/internal/model"
 	"github.com/bitcanon/natt/internal/storage"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -69,7 +70,7 @@ func testSSHClient(t *testing.T, binary, home string) {
 		Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: hash,
 		SSHKeys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(publicKey)))},
 	}}
-	if err := (storage.File{Path: paths.StartupConfig}).Save(cfg); err != nil {
+	if err := (storage.File{Path: paths.LegacyStartupConfig}).Save(cfg); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -267,7 +268,7 @@ func testSSHClient(t *testing.T, binary, home string) {
 					t.Fatal("new password was echoed")
 				}
 			}
-			data, err := os.ReadFile(paths.StartupConfig)
+			data, err := os.ReadFile(filepath.Join(paths.Directory, "flash", interpreter.StartupFlashName))
 			if err != nil || strings.Contains(string(data), "new-reader-password") ||
 				!strings.Contains(string(data), "user remote-reader\n privilege read-only\n password encrypted $argon2id$") {
 				t.Fatalf("new user not securely persisted: %v", err)

@@ -20,13 +20,15 @@ const (
 	defaultClientPort   = "2222"
 	defaultSettings     = "# Uncomment settings to override system and executable settings.\n" +
 		"# server:\n#   listen: " + defaultServerListen + "\n" +
-		"# client:\n#   port: " + defaultClientPort + "\n#   identity: \"\"\n"
+		"# client:\n#   port: " + defaultClientPort + "\n#   identity: \"\"\n" +
+		"# storage:\n#   flash: /absolute/path/to/flash\n"
 )
 
 type cliSettings struct {
 	listen   string
 	port     string
 	identity string
+	flash    string
 }
 
 func defaultCLISettingsPath(paths config.Paths) string {
@@ -113,22 +115,32 @@ func removeIncompleteSettings(path string) error {
 }
 
 func loadCLISettings(paths config.Paths, configFile string, cmd *cobra.Command) (cliSettings, error) {
+	var settings cliSettings
+	var err error
 	if configFile != "" {
-		return loadCLISettingsLayers(cmd, []settingsFile{{path: configFile}})
+		settings, err = loadCLISettingsLayers(cmd, []settingsFile{{path: configFile}})
+	} else {
+		var files []settingsFile
+		if runtime.GOOS != "windows" {
+			files = append(files, settingsFile{path: "/etc/natt/config.yaml", optional: true})
+		}
+		executable, exeErr := os.Executable()
+		if exeErr != nil {
+			return cliSettings{}, fmt.Errorf("find executable for CLI settings: %w", exeErr)
+		}
+		files = append(files,
+			settingsFile{path: filepath.Join(filepath.Dir(executable), "config.yaml"), optional: true},
+			settingsFile{path: defaultCLISettingsPath(paths)},
+		)
+		settings, err = loadCLISettingsLayers(cmd, files)
 	}
-	var files []settingsFile
-	if runtime.GOOS != "windows" {
-		files = append(files, settingsFile{path: "/etc/natt/config.yaml", optional: true})
-	}
-	executable, err := os.Executable()
 	if err != nil {
-		return cliSettings{}, fmt.Errorf("find executable for CLI settings: %w", err)
+		return cliSettings{}, err
 	}
-	files = append(files,
-		settingsFile{path: filepath.Join(filepath.Dir(executable), "config.yaml"), optional: true},
-		settingsFile{path: defaultCLISettingsPath(paths)},
-	)
-	return loadCLISettingsLayers(cmd, files)
+	if settings.flash == "" {
+		settings.flash = filepath.Join(paths.Directory, "flash")
+	}
+	return settings, nil
 }
 
 type settingsFile struct {
@@ -162,7 +174,7 @@ func loadCLISettingsLayers(cmd *cobra.Command, files []settingsFile) (cliSetting
 		}
 		for _, key := range layer.AllKeys() {
 			switch key {
-			case "server.listen", "client.port", "client.identity":
+			case "server.listen", "client.port", "client.identity", "storage.flash":
 			default:
 				return cliSettings{}, fmt.Errorf("unknown CLI setting %q in %q", key, file.path)
 			}
@@ -195,5 +207,13 @@ func loadCLISettingsLayers(cmd *cobra.Command, files []settingsFile) (cliSetting
 	if err != nil || number < 1 || number > 65535 {
 		return cliSettings{}, fmt.Errorf("invalid SSH port %q", port)
 	}
-	return cliSettings{listen: listen, port: port, identity: identity}, nil
+	flash := ""
+	if raw := v.Get("storage.flash"); raw != nil {
+		var ok bool
+		flash, ok = raw.(string)
+		if !ok || strings.TrimSpace(flash) == "" || !filepath.IsAbs(flash) {
+			return cliSettings{}, fmt.Errorf("storage.flash must be an absolute directory path")
+		}
+	}
+	return cliSettings{listen: listen, port: port, identity: identity, flash: flash}, nil
 }

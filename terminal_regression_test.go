@@ -31,7 +31,7 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(paths.StartupConfig), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(paths.LegacyStartupConfig), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var body strings.Builder
@@ -40,7 +40,7 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 		fmt.Fprintf(&body, "task %d \"task %d\"\n status pending\n priority normal\n notes \"%s\"\n!\n", i, i, strings.Repeat(fmt.Sprintf("T%02d", i), 35))
 	}
 	body.WriteString("end\n")
-	if err := os.WriteFile(paths.StartupConfig, []byte(body.String()), 0o600); err != nil {
+	if err := os.WriteFile(paths.LegacyStartupConfig, []byte(body.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, size := range []struct {

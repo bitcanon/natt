@@ -73,10 +73,11 @@ func newRootCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := loadCLISettings(paths, configFile, cmd); err != nil {
+			settings, err := loadCLISettings(paths, configFile, cmd)
+			if err != nil {
 				return err
 			}
-			return withState(paths, func(_ *nruntime.Runtime, _ storage.File, session *interpreter.Session) error {
+			return withState(paths, settings.flash, func(_ *nruntime.Runtime, _ interpreter.Store, session *interpreter.Session) error {
 				return runShell(session)
 			})
 		},
@@ -92,8 +93,8 @@ func newRootCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return withState(paths, func(state *nruntime.Runtime, store storage.File, _ *interpreter.Session) error {
-				return serveCommand(settings.listen, paths, state, store)
+			return withState(paths, settings.flash, func(state *nruntime.Runtime, store interpreter.Store, _ *interpreter.Session) error {
+				return serveCommand(settings.listen, paths, state, store, storage.Flash{Directory: settings.flash})
 			})
 		},
 	}
@@ -133,7 +134,7 @@ func newRootCommand() *cobra.Command {
 	return root
 }
 
-func withState(paths config.Paths, run func(*nruntime.Runtime, storage.File, *interpreter.Session) error) (resultErr error) {
+func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Runtime, interpreter.Store, *interpreter.Session) error) (resultErr error) {
 	if err := ensureConfigDir(paths.Directory); err != nil {
 		return err
 	}
@@ -150,7 +151,27 @@ func withState(paths config.Paths, run func(*nruntime.Runtime, storage.File, *in
 			resultErr = errors.Join(resultErr, fmt.Errorf("unlock configuration: %w", err))
 		}
 	}()
-	store := storage.File{Path: paths.StartupConfig}
+	flash := storage.Flash{Directory: flashDirectory}
+	if err := flash.Ensure(); err != nil {
+		return err
+	}
+	flashLock := flock.New(filepath.Join(flashDirectory, ".natt.lock"))
+	locked, err = flashLock.TryLock()
+	if err != nil {
+		return fmt.Errorf("lock flash storage: %w", err)
+	}
+	if !locked {
+		return fmt.Errorf("flash storage is in use by another NATT process")
+	}
+	defer func() {
+		if err := flashLock.Close(); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("unlock flash storage: %w", err))
+		}
+	}()
+	store := storage.FlashStartup{Flash: flash}
+	if err := migrateStartup(paths.LegacyStartupConfig, flashDirectory, store); err != nil {
+		return err
+	}
 	startup, err := store.Load()
 	if err != nil {
 		return err
@@ -158,7 +179,41 @@ func withState(paths config.Paths, run func(*nruntime.Runtime, storage.File, *in
 	state := nruntime.New(startup)
 	session := interpreter.New(state, appVersion())
 	session.SetStore(store)
+	session.SetFlashStore(flash)
 	return run(state, store, session)
+}
+
+func migrateStartup(legacyPath, flashDirectory string, store storage.FlashStartup) error {
+	target := filepath.Join(flashDirectory, interpreter.StartupFlashName)
+	if _, err := os.Lstat(target); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check flash startup-config: %w", err)
+	}
+	if _, err := os.Lstat(legacyPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("check previous startup-config: %w", err)
+	}
+	cfg, err := (storage.File{Path: legacyPath}).Load()
+	if err != nil {
+		return fmt.Errorf("migrate startup-config: %w", err)
+	}
+	if err := store.Initialize(cfg); err != nil {
+		return fmt.Errorf("migrate startup-config: %w", err)
+	}
+	backup, err := os.CreateTemp(filepath.Dir(legacyPath), "startup.config.migrated-*")
+	if err != nil {
+		return fmt.Errorf("reserve previous startup-config backup: %w", err)
+	}
+	backupPath := backup.Name()
+	if err := backup.Close(); err != nil {
+		return errors.Join(fmt.Errorf("close previous startup-config backup: %w", err), os.Remove(backupPath))
+	}
+	if err := os.Rename(legacyPath, backupPath); err != nil {
+		return errors.Join(fmt.Errorf("preserve previous startup-config %q: %w", legacyPath, err), os.Remove(backupPath))
+	}
+	return nil
 }
 
 func ensureConfigDir(path string) error {

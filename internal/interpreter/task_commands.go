@@ -55,11 +55,12 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 		}
 		title := strings.Join(words[1:], " ")
 		id := 0
+		nextSavedID := s.runtime.Startup().NextTaskID
 		err := s.runtime.Update(func(cfg *model.Config) error {
 			if hasDefaultProject(*cfg) {
 				return fmt.Errorf("rename the existing project %q before creating tasks", "default")
 			}
-			id = cfg.NextTaskID
+			id = max(cfg.NextTaskID, nextSavedID)
 			if id == 0 {
 				id = 1
 			}

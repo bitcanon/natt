@@ -64,6 +64,7 @@ type shellModel struct {
 	quit          bool
 	confirm       bool
 	deleteTask    int
+	flashConfirm  *interpreter.FlashConfirmation
 	width         int
 	height        int
 	page          string
@@ -290,7 +291,11 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if answer == "y" || answer == "yes" {
 					var result interpreter.Result
 					var err error
-					if m.deleteTask != 0 {
+					if m.flashConfirm != nil {
+						confirmation := m.flashConfirm
+						m.flashConfirm = nil
+						result, err = m.session.ConfirmFlash(confirmation)
+					} else if m.deleteTask != 0 {
 						id := m.deleteTask
 						m.deleteTask = 0
 						result, err = m.session.ConfirmDeleteTask(id)
@@ -335,6 +340,12 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirm = true
 				m.deleteTask = result.ConfirmDeleteTask
 				m.input.Prompt = fmt.Sprintf("Delete task %d? [y/N] ", m.deleteTask)
+				return m, tea.Println(transcript)
+			}
+			if result.ConfirmFlash != nil {
+				m.confirm = true
+				m.flashConfirm = result.ConfirmFlash
+				m.input.Prompt = result.ConfirmFlash.Prompt
 				return m, tea.Println(transcript)
 			}
 			if result.Output != "" {
@@ -414,6 +425,10 @@ func splitPage(text string, width, rows int) (string, string) {
 }
 
 func (m *shellModel) cancelConfirmation() string {
+	if m.flashConfirm != nil {
+		m.flashConfirm = nil
+		return "Operation cancelled."
+	}
 	if m.deleteTask != 0 {
 		m.deleteTask = 0
 		return "Task deletion cancelled."
@@ -426,9 +441,14 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 	position := m.input.Position()
 	before := string(line[:position])
 	display := m.input.Prompt + m.input.Value()
+	flashChoices, err := m.session.FlashCompletion(before)
+	if err != nil {
+		return m, tea.Println(display + "\n% " + err.Error())
+	}
 	if help {
 		display = m.input.Prompt + before + "?" + string(line[position:])
 		choices := append(m.session.ArgumentHelp(before), m.session.CompletionHelp(before)...)
+		choices = append(choices, flashChoices...)
 		usage := m.session.CompletionUsage(before)
 		canExecute := position == len(line) && (strings.HasSuffix(before, " ") || strings.HasSuffix(before, "\t")) && m.session.CanExecute(before)
 		if len(choices) == 0 && usage == "" && !canExecute {
@@ -451,6 +471,9 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 		return m, tea.Println(display + output.String())
 	}
 	matches := m.session.Complete(before)
+	for _, choice := range flashChoices {
+		matches = append(matches, choice.Value)
+	}
 	if len(matches) == 0 {
 		return m, nil
 	}
@@ -467,7 +490,7 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 		if strings.IndexFunc(replacement, unicode.IsSpace) >= 0 || strings.ContainsAny(replacement, "'\"\\") {
 			replacement = strconv.Quote(replacement)
 		}
-		if end == len(line) {
+		if end == len(line) && (replacement != "flash:" || m.session.CanExecute(string(line[:start])+replacement)) {
 			replacement += " "
 		}
 		m.input.SetValue(string(line[:start]) + replacement + string(line[end:]))

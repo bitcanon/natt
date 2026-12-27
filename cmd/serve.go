@@ -30,7 +30,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func serveCommand(listen string, paths config.Paths, state *nruntime.Runtime, store storage.File) error {
+func serveCommand(listen string, paths config.Paths, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash) error {
 	if !auth.HasAdmin(state.Running()) {
 		return fmt.Errorf("configure and save an administrator with a password or SSH key before starting the server")
 	}
@@ -48,7 +48,7 @@ func serveCommand(listen string, paths config.Paths, state *nruntime.Runtime, st
 		listener.Addr(), ssh.FingerprintSHA256(signer.PublicKey())); err != nil {
 		return errors.Join(fmt.Errorf("report SSH server address: %w", err), listener.Close())
 	}
-	return serveSSH(ctx, listener, state, store, signer)
+	return serveSSH(ctx, listener, state, store, flash, signer)
 }
 
 func loadHostKey(path string) (ssh.Signer, error) {
@@ -158,7 +158,7 @@ func (a *authAttempts) allowed(addr net.Addr, failed bool) bool {
 	return true
 }
 
-func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtime, store storage.File, signer ssh.Signer) error {
+func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, signer ssh.Signer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -250,7 +250,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 		go func() {
 			defer wg.Done()
 			defer func() { <-connections }()
-			handleSSHConnection(ctx, conn, cfg, state, store, status)
+			handleSSHConnection(ctx, conn, cfg, state, store, flash, status)
 		}()
 	}
 }
@@ -274,7 +274,7 @@ func credentialStillValid(state *nruntime.Runtime, conn *ssh.ServerConn) bool {
 	return false
 }
 
-func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerConfig, state *nruntime.Runtime, store storage.File, status *sshServerStatus) {
+func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerConfig, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, status *sshServerStatus) {
 	defer netConn.Close()
 	done := make(chan struct{})
 	defer close(done)
@@ -314,7 +314,7 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 			}
 			continue
 		}
-		handleSSHSession(ctx, conn, channel, state, store, status)
+		handleSSHSession(ctx, conn, channel, state, store, flash, status)
 	}
 }
 
@@ -342,7 +342,7 @@ func validTerminal(term string, width, height uint32) bool {
 	return true
 }
 
-func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.NewChannel, state *nruntime.Runtime, store storage.File, status *sshServerStatus) {
+func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.NewChannel, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, status *sshServerStatus) {
 	channel, requests, err := request.Accept()
 	if err != nil {
 		log.Printf("accept SSH session: %v", err)
@@ -391,6 +391,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			}
 			session := interpreter.New(state, appVersion())
 			session.SetStore(store)
+			session.SetFlashStore(flash)
 			if err := session.SetRemoteUser(conn.User()); err != nil {
 				<-status.sessions
 				log.Printf("initialize SSH session: %v", err)

@@ -21,7 +21,7 @@ In the prompt, use Tab for completion, `?` for available keywords and their
 descriptions, Up/Down for history, and Ctrl+L to clear the screen. Tab fills the
 common prefix when choices are ambiguous. Commands can be abbreviated when
 unambiguous. Commands and output remain in terminal scrollback.
-Long interactive `show` output pauses at `--More--`; press Space for the next
+Long interactive output pauses at `--More--`; press Space for the next
 page, Enter for the next line, or `q` to stop. Commands run inside the
 interactive shell; one-shot commands and piped input are not supported.
 In configuration mode, `project ?` and `tag ?` display usage, a command
@@ -227,7 +227,7 @@ interface explicitly for remote access. The server requires at least one saved
 administrator with a password or key, permits one interactive session at a
 time, and does not provide an OS shell, command execution, or port forwarding.
 While the server is running, other local NATT processes cannot access the same
-configuration; use `natt client` instead. `natt connect` remains an alias.
+configuration or flash directory; use `natt client` instead. `natt connect` remains an alias.
 The server holds running changes
 across disconnects, but, as in local mode, a restart discards changes that
 were not saved with `write memory`.
@@ -252,8 +252,55 @@ to the server account and configuration can administer the installation.
 ## Configuration and persistence
 
 Changes apply to running-config in memory. `*` indicates unsaved changes.
-`write memory` atomically saves running-config; `reload` restores the
+`write memory` (or `copy run start`) atomically saves running-config; `reload` restores the
 startup-config, asking for confirmation before discarding unsaved changes.
+
+### Flash storage
+
+Administrators can use virtual `flash:` storage from the interactive prompt:
+
+```text
+NATT# copy run start
+NATT# copy run backup-1234
+NATT# dir flash:
+NATT# show flash:
+NATT# more flash:startup-config
+NATT# more flash:backup-1234.config
+NATT# copy flash:backup-1234.config start
+NATT# delete flash:backup-1234.config
+```
+
+Backups capture running-config without saving it as startup-config. The
+`.config` extension is added when omitted. Names cannot start with a dot or
+hyphen and may contain only ASCII letters, digits, hyphens, underscores, and dots.
+Names containing dots must end in `.config`.
+`flash:startup-config` is reserved for the live startup configuration: it is
+visible in `dir flash:` but cannot be deleted or overwritten as a backup.
+Overwriting a backup, restoring startup-config, and deleting a backup require
+confirmation. Restoring changes startup-config on disk but leaves running-config
+untouched; use `reload` to apply it. Previously saved task IDs remain reserved.
+
+Only running-config can be copied into flash, and only flash backups can be
+copied back to startup-config. Host paths (such as `/etc/passwd`) are not copy
+sources or destinations. Flash backups contain the full configuration, including
+password hashes and SSH public keys; protect them accordingly. On Unix the flash
+directory must be private to the server or local OS account, and new backup
+files are private. `dir flash:` is paged when necessary. In SSH sessions flash
+is on the server, not the client; read-only users cannot access it.
+`show flash:` is an alias for `dir flash:`.
+`more` displays the contents of a flash configuration file, even if it is not
+a valid configuration. Only administrators can use it.
+Creating a backup or migrating an existing startup configuration requires
+filesystem support for hard links.
+
+By default flash is in the NATT user configuration directory, such as
+`~/.config/natt/flash` on Linux. Override it with an absolute path in
+`config.yaml`. This directory holds both startup-config and backups:
+
+```yaml
+storage:
+  flash: "/absolute/path/to/flash"
+```
 
 ### CLI settings
 
@@ -292,17 +339,28 @@ environment variables and flags still override it, and the user file is still
 created on first launch.
 
 The environment variables are
-`NATT_SERVER_LISTEN`, `NATT_CLIENT_PORT`, and `NATT_CLIENT_IDENTITY`.
+`NATT_SERVER_LISTEN`, `NATT_CLIENT_PORT`, `NATT_CLIENT_IDENTITY`, and
+`NATT_STORAGE_FLASH`.
 The corresponding flags are `serve --listen`, `client --port` (`-p`), and
 `client --identity` (`-i`). The default client identity is automatic rather
 than a fixed path; see the SSH section above.
 
 ### Startup configuration
 
-The startup file is `~/.config/natt/startup.config` on Linux, respecting
-`XDG_CONFIG_HOME`; other platforms use their user configuration directory.
-The old `startup-config` file is not read or deleted. A missing file starts
-with an empty configuration, while an invalid file prevents startup.
+The startup file is `flash:startup-config`, by default
+`~/.config/natt/flash/startup-config` on Linux, respecting `XDG_CONFIG_HOME`.
+The configured flash directory determines its location on every platform.
+A missing file starts with an empty configuration until it is saved; an invalid
+file prevents startup.
+
+When starting with no flash startup file, NATT migrates the previous
+`~/.config/natt/startup.config` (or its platform equivalent), retaining the
+original as `startup.config.migrated-*` in the user configuration directory.
+If both locations already contain a startup file, the flash file takes
+precedence and the previous file is left untouched. Changing the flash directory
+selects the startup file there; NATT does not move files between flash
+directories automatically. The older `startup-config` file outside flash is
+not read or deleted.
 
 The startup file contains a deterministic, human-readable configuration body.
 `show running-config` and `show startup-config` add display headers:

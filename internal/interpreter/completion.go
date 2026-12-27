@@ -77,6 +77,14 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 		return nil
 	}
 	words := strings.Fields(line)
+	if len(words) == 2 {
+		command, err := resolve(words[0], s.keywords())
+		if err == nil && command == "copy" {
+			if _, err := resolve(words[1], []string{"running-config"}); err == nil {
+				return []Completion{{"<name>", "Save to flash with this name"}}
+			}
+		}
+	}
 	if len(words) != 1 {
 		return nil
 	}
@@ -102,6 +110,32 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 func (s *Session) CanExecute(line string) bool {
 	if strings.TrimSpace(line) == "" {
 		return false
+	}
+	words := strings.Fields(line)
+	if command, err := resolve(words[0], s.keywords()); err == nil {
+		switch command {
+		case "show":
+			if len(words) >= 2 && words[1] != "" && strings.HasPrefix("flash:", strings.ToLower(words[1])) {
+				return len(words) == 2 && s.mode == execMode && !s.readOnly()
+			}
+		case "copy":
+			_, err := parseConfigCopy(words[1:])
+			return err == nil
+		case "dir":
+			return len(words) == 2 && strings.EqualFold(words[1], "flash:")
+		case "delete":
+			if len(words) == 2 {
+				_, err := flashArgument(words[1], true)
+				return err == nil
+			}
+			return false
+		case "more":
+			if len(words) == 2 {
+				_, err := flashReadArgument(words[1])
+				return err == nil
+			}
+			return false
+		}
 	}
 	preview := *s
 	preview.runtime = nruntime.New(s.runtime.Running())
@@ -138,11 +172,24 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	} else {
 		command, _ := resolve(words[0], s.keywords())
 		switch {
+		case len(words) == 2 && command == "copy":
+			choices = copySourceChoices
+		case len(words) == 2 && (command == "dir" || command == "delete" || command == "more"):
+			choices = []Completion{flashChoice}
+		case len(words) == 3 && command == "copy":
+			if _, err := resolve(words[1], []string{"running-config"}); err == nil {
+				choices = copyDestinationChoices
+			} else if strings.HasPrefix(strings.ToLower(words[1]), "flash:") {
+				choices = copyRestoreChoices
+			}
 		case len(words) == 2 && command == "show":
 			if s.mode == workProjectMode {
 				choices = []Completion{workShowTaskChoice}
 			} else {
 				choices = showChoices
+				if s.mode == execMode && !s.readOnly() {
+					choices = append(append([]Completion(nil), choices...), Completion{"flash:", "List files in flash"})
+				}
 			}
 		case len(words) == 2 && command == "work":
 			choices = []Completion{workProjectChoice}
@@ -261,13 +308,63 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	}
 	var matches []Completion
 	prefix := strings.ToLower(words[len(words)-1])
+	command, _ := resolve(words[0], s.keywords())
 	for _, choice := range choices {
+		if choice.Value == "flash:" && prefix == "flash:" && (command == "copy" || command == "delete" || command == "more") {
+			continue
+		}
 		if strings.HasPrefix(strings.ToLower(choice.Value), prefix) {
 			matches = append(matches, choice)
 		}
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].Value < matches[j].Value })
 	return matches
+}
+
+// FlashCompletion returns matching flash filenames without changing storage.
+func (s *Session) FlashCompletion(line string) ([]Completion, error) {
+	if s.readOnly() || strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
+		return nil, nil
+	}
+	words := strings.Fields(line)
+	if len(words) < 2 {
+		return nil, nil
+	}
+	command, err := resolve(words[0], s.keywords())
+	if err != nil {
+		return nil, nil
+	}
+	valid := len(words) == 2 && (command == "copy" || command == "delete" || command == "more")
+	if len(words) == 3 && command == "copy" {
+		_, err := resolve(words[1], []string{"running-config"})
+		valid = err == nil
+	}
+	prefix := words[len(words)-1]
+	if !valid || !strings.HasPrefix(strings.ToLower(prefix), "flash:") {
+		return nil, nil
+	}
+	if s.flash == nil {
+		return nil, fmt.Errorf("flash storage is unavailable")
+	}
+	entries, err := s.flash.List()
+	if err != nil {
+		return nil, err
+	}
+	var choices []Completion
+	for _, entry := range entries {
+		if entry.Name == StartupFlashName && command != "more" {
+			continue
+		}
+		name := "flash:" + entry.Name
+		if strings.HasPrefix(strings.ToLower(name), strings.ToLower(prefix)) {
+			description := "Configuration backup"
+			if command == "more" {
+				description = "Configuration file"
+			}
+			choices = append(choices, Completion{name, description})
+		}
+	}
+	return choices, nil
 }
 
 func (s *Session) taskChoices(description string) []Completion {

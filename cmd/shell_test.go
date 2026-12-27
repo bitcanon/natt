@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"io"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/bitcanon/natt/internal/interpreter"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
+	"github.com/bitcanon/natt/internal/storage"
 )
 
 func TestShellCompletionAndError(t *testing.T) {
@@ -33,6 +35,7 @@ func TestShellCompletionAndError(t *testing.T) {
 	updated, command = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
 	want := tea.Println("NATT# show ?\n" +
+		"  flash:          List files in flash\n" +
 		"  project         Show project details\n" +
 		"  projects        Show projects\n" +
 		"  running-config  Show the running configuration\n" +
@@ -73,6 +76,126 @@ func TestShellCompletionAndError(t *testing.T) {
 	m = updated.(shellModel)
 	if command != nil || m.input.Value() != `show project "home lab" ` {
 		t.Fatalf("resource completion = %q", m.input.Value())
+	}
+}
+
+func TestFlashCompletionAndConfirmation(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "test"
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := flash.Save("backup", cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := (storage.FlashStartup{Flash: flash}).Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	session := interpreter.New(nruntime.New(cfg), "test")
+	session.SetFlashStore(flash)
+	m := shellModel{session: session, input: newShellInput(session)}
+	for _, tt := range []struct{ input, want string }{
+		{"copy fl", "copy flash:"},
+		{"delete fl", "delete flash:"},
+		{"copy run fl", "copy run flash:"},
+		{"dir fl", "dir flash: "},
+		{"show fl", "show flash: "},
+		{"more fl", "more flash:"},
+		{"more flash:st", "more flash:startup-config "},
+		{"more flash:ba", "more flash:backup.config "},
+		{"copy flash:", "copy flash:backup.config "},
+		{"delete flash:", "delete flash:backup.config "},
+		{"copy run flash:", "copy run flash:backup.config "},
+	} {
+		m.input.SetValue(tt.input)
+		m.input.CursorEnd()
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		m = updated.(shellModel)
+		if m.input.Value() != tt.want {
+			t.Errorf("Tab after %q = %q, want %q", tt.input, m.input.Value(), tt.want)
+		}
+	}
+	m.input.SetValue("delete flash:")
+	m.input.CursorEnd()
+	updated, output := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	if output == nil || !reflect.DeepEqual(output(), tea.Println("NATT# delete flash:?\n  flash:backup.config  Configuration backup")()) {
+		t.Fatal("context help did not show the flash filename")
+	}
+	m.input.SetValue("more flash:")
+	m.input.CursorEnd()
+	updated, output = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expectedMore := tea.Println("NATT# more flash:?\n" +
+		"  flash:backup.config   Configuration file\n" +
+		"  flash:startup-config  Configuration file")
+	if output == nil || !reflect.DeepEqual(output(), expectedMore()) {
+		t.Fatal("more context help did not list startup-config and backups")
+	}
+	m.input.SetValue("more flash:startup-config ")
+	m.input.CursorEnd()
+	updated, output = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	if output == nil || !reflect.DeepEqual(output(), tea.Println("NATT# more flash:startup-config ?\n  <cr>")()) {
+		t.Fatal("more context help did not show the executable hint")
+	}
+	m.input.SetValue("show flash: ")
+	m.input.CursorEnd()
+	updated, output = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	if output == nil || !reflect.DeepEqual(output(), tea.Println("NATT# show flash: ?\n  <cr>")()) {
+		t.Fatal("show flash: context help did not show the executable hint")
+	}
+	enter := func(line string) tea.Cmd {
+		t.Helper()
+		m.input.SetValue(line)
+		m.input.CursorEnd()
+		updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+		return command
+	}
+	enter("delete flash:backup")
+	if !m.confirm || m.input.Prompt != "Delete flash:backup.config? [y/N] " {
+		t.Fatal("delete did not prompt")
+	}
+	enter("maybe")
+	if !m.confirm {
+		t.Fatal("invalid confirmation accepted")
+	}
+	enter("n")
+	if m.confirm || m.flashConfirm != nil {
+		t.Fatal("declining deletion did not clear confirmation")
+	}
+	if exists, err := flash.Exists("backup"); err != nil || !exists {
+		t.Fatalf("declining deletion changed backup: %v, %v", exists, err)
+	}
+	enter("delete flash:backup")
+	enter("y")
+	if exists, err := flash.Exists("backup"); err != nil || exists || m.confirm {
+		t.Fatalf("confirming deletion failed: %v, %v", exists, err)
+	}
+}
+
+func TestMoreFlashPager(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "test"
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := (storage.FlashStartup{Flash: flash}).Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	session := interpreter.New(nruntime.New(cfg), "test")
+	session.SetFlashStore(flash)
+	m := shellModel{session: session, input: newShellInput(session), width: 40, height: 3}
+	m.input.SetValue("more flash:startup-config")
+	updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	if command == nil || !m.paging || m.page == "" || m.View().Content != "--More--" {
+		t.Fatal("more did not start the pager")
+	}
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	m = updated.(shellModel)
+	updated, _ = m.Update(pagePrintedMsg{})
+	m = updated.(shellModel)
+	if m.paging || m.page != "" || m.input.Prompt != session.Prompt() {
+		t.Fatal("quitting more did not restore the prompt")
 	}
 }
 

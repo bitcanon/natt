@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -353,7 +354,7 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := (storage.File{Path: paths.StartupConfig}).Load()
+	saved, err := (storage.FlashStartup{Flash: storage.Flash{Directory: filepath.Join(paths.Directory, "flash")}}).Load()
 	if err != nil || saved.Version != "v1.2.3" || len(saved.Projects) != 1 ||
 		saved.Projects[0].Name != "test" || len(saved.Tasks) != 1 ||
 		saved.Tasks[0].ID != 2 || saved.Tasks[0].Title != "another" {

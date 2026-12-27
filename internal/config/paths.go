@@ -8,10 +8,10 @@ import (
 
 // Paths identifies NATT's user-specific configuration locations.
 type Paths struct {
-	Directory     string
-	StartupConfig string
-	Backups       string
-	Saved         string
+	Directory           string
+	LegacyStartupConfig string
+	Backups             string
+	Saved               string
 }
 
 // UserPaths resolves the configuration paths without creating any files.
@@ -25,9 +25,9 @@ func UserPaths() (Paths, error) {
 	}
 	dir := filepath.Join(base, "natt")
 	return Paths{
-		Directory:     dir,
-		StartupConfig: filepath.Join(dir, "startup.config"),
-		Backups:       filepath.Join(dir, "backups"),
-		Saved:         filepath.Join(dir, "saved"),
+		Directory:           dir,
+		LegacyStartupConfig: filepath.Join(dir, "startup.config"),
+		Backups:             filepath.Join(dir, "backups"),
+		Saved:               filepath.Join(dir, "saved"),
 	}, nil
 }

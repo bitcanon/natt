@@ -46,6 +46,10 @@ var keywordDescriptions = map[string]string{
 	"write":       "Save the configuration",
 	"reload":      "Reload the startup configuration",
 	"quit":        "Exit the interactive shell",
+	"copy":        "Copy a configuration",
+	"dir":         "List files in flash",
+	"delete":      "Delete a file from flash",
+	"more":        "Display a file from flash",
 	"project":     "Create or edit a project",
 	"tag":         "Create or edit a tag",
 	"hostname":    "Set the hostname",
@@ -85,6 +89,10 @@ var showChoices = []Completion{
 
 var configureChoices = []Completion{{"terminal", "Enter configuration mode"}}
 var writeChoices = []Completion{{"memory", "Save the running configuration"}}
+var flashChoice = Completion{"flash:", "Configuration storage"}
+var copySourceChoices = []Completion{{"running-config", "Running configuration"}, flashChoice}
+var copyDestinationChoices = []Completion{{"startup-config", "Startup configuration"}, flashChoice}
+var copyRestoreChoices = []Completion{{"startup-config", "Startup configuration"}}
 var projectStatusChoices = []Completion{
 	{"active", "Set the project status to active"},
 	{"completed", "Set the project status to completed"},

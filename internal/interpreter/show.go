@@ -12,9 +12,16 @@ import (
 
 func (s *Session) show(args []string) (Result, error) {
 	if len(args) == 0 {
+		if s.mode == execMode && !s.readOnly() {
+			return Result{Output: strings.TrimSuffix(showHelp, "\n") + " | flash:\n"}, nil
+		}
 		return Result{Output: showHelp}, nil
 	}
-	command, err := resolve(args[0], []string{"version", "status", "projects", "project", "tag", "tasks", "task", "running-config", "startup-config"})
+	choices := []string{"version", "status", "projects", "project", "tag", "tasks", "task", "running-config", "startup-config"}
+	if s.mode == execMode && !s.readOnly() {
+		choices = append(choices, "flash:")
+	}
+	command, err := resolve(args[0], choices)
 	if err != nil {
 		return Result{}, err
 	}
@@ -86,6 +93,8 @@ func (s *Session) show(args []string) (Result, error) {
 		}
 	}
 	switch command {
+	case "flash:":
+		return s.dirFlash([]string{"flash:"})
 	case "running-config":
 		return Result{Output: s.displayConfig(cfg)}, nil
 	case "startup-config":

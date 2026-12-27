@@ -56,6 +56,7 @@ type Session struct {
 	started   time.Time
 	principal string
 	store     Store
+	flash     FlashStore
 	loading   bool
 	server    func() ServerStatus
 }
@@ -67,6 +68,9 @@ func New(r *nruntime.Runtime, version string) *Session {
 
 // SetStore supplies startup-config persistence for this session.
 func (s *Session) SetStore(store Store) { s.store = store }
+
+// SetFlashStore supplies virtual flash storage for configuration backups.
+func (s *Session) SetFlashStore(flash FlashStore) { s.flash = flash }
 
 // SetServerStatus supplies live SSH server information for show version.
 func (s *Session) SetServerStatus(status func() ServerStatus) { s.server = status }
@@ -121,6 +125,7 @@ type Result struct {
 	Exit              bool
 	ConfirmReload     bool
 	ConfirmDeleteTask int
+	ConfirmFlash      *FlashConfirmation
 	RequestPassword   bool
 }
 
@@ -141,6 +146,14 @@ func (s *Session) Execute(line string) (Result, error) {
 		return Result{}, err
 	}
 	switch words[0] {
+	case "copy":
+		return s.copyConfig(words[1:])
+	case "dir":
+		return s.dirFlash(words[1:])
+	case "more":
+		return s.moreFlash(words[1:])
+	case "delete":
+		return s.deleteFlash(words[1:])
 	case "show":
 		var result Result
 		if s.mode == workProjectMode {
@@ -189,16 +202,7 @@ func (s *Session) Execute(line string) (Result, error) {
 		if _, err := resolve(words[1], []string{"memory"}); err != nil {
 			return Result{}, err
 		}
-		if s.store == nil {
-			return Result{}, fmt.Errorf("startup-config storage is unavailable")
-		}
-		cfg := s.runtime.Running()
-		cfg.Version = s.version
-		if err := s.store.Save(cfg); err != nil {
-			return Result{}, err
-		}
-		s.runtime.Saved(cfg)
-		return Result{Output: "Configuration saved.\n"}, nil
+		return s.writeMemory()
 	case "reload":
 		if len(words) != 1 {
 			return Result{}, fmt.Errorf(usageReload)
@@ -274,7 +278,7 @@ func (s *Session) keywords() []string {
 	common := []string{"exit", "end"}
 	switch s.mode {
 	case execMode:
-		return append(common, "show", "configure", "work", "write", "reload", "quit")
+		return append(common, "show", "configure", "work", "write", "reload", "quit", "copy", "dir", "delete", "more")
 	case configMode:
 		return append(common, "project", "tag", "task", "user", "rename", "hostname", "no")
 	case projectMode:

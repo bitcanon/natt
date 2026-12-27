@@ -26,6 +26,7 @@ func TestCLI(t *testing.T) {
 	t.Setenv("NATT_SERVER_LISTEN", "")
 	t.Setenv("NATT_CLIENT_PORT", "")
 	t.Setenv("NATT_CLIENT_IDENTITY", "")
+	t.Setenv("NATT_STORAGE_FLASH", "")
 	run := func(input string, args ...string) (string, error) {
 		t.Helper()
 		cmd := exec.Command(binary, args...)

@@ -42,15 +42,9 @@ func (f File) Load() (model.Config, error) {
 
 // Save validates and atomically replaces the startup configuration.
 func (f File) Save(cfg model.Config) (result error) {
-	text := interpreter.Format(cfg)
-	parsed, err := interpreter.ParseConfig(strings.NewReader(text))
+	text, err := formatConfig(cfg)
 	if err != nil {
 		return fmt.Errorf("validate startup-config: %w", err)
-	}
-	cfg = cfg.Clone()
-	cfg.Normalize()
-	if !reflect.DeepEqual(cfg, parsed) {
-		return fmt.Errorf("validate startup-config: configuration does not round-trip")
 	}
 	dir := filepath.Dir(f.Path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -78,4 +72,18 @@ func (f File) Save(cfg model.Config) (result error) {
 		return fmt.Errorf("replace startup-config: %w", err)
 	}
 	return nil
+}
+
+func formatConfig(cfg model.Config) (string, error) {
+	text := interpreter.Format(cfg)
+	parsed, err := interpreter.ParseConfig(strings.NewReader(text))
+	if err != nil {
+		return "", err
+	}
+	cfg = cfg.Clone()
+	cfg.Normalize()
+	if !reflect.DeepEqual(cfg, parsed) {
+		return "", fmt.Errorf("configuration does not round-trip")
+	}
+	return text, nil
 }

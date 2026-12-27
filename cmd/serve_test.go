@@ -103,7 +103,8 @@ func TestSSHServerSessions(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	serverDone := make(chan error, 1)
-	go func() { serverDone <- serveSSH(ctx, listener, state, store, hostKey) }()
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	go func() { serverDone <- serveSSH(ctx, listener, state, store, flash, hostKey) }()
 	defer func() {
 		cancel()
 		select {
@@ -156,6 +157,15 @@ func TestSSHServerSessions(t *testing.T) {
 	admin.await("NATT(config-project)*# ")
 	admin.send("end\r")
 	admin.await("NATT*# ")
+	admin.send("copy run remote\r")
+	admin.await("Configuration saved to flash:remote.config.")
+	if backup, err := flash.Load("remote"); err != nil || len(backup.Projects) != 1 || backup.Projects[0].Name != "remote" {
+		t.Fatalf("SSH backup was not saved to the server's flash: %+v, %v", backup, err)
+	}
+	admin.send("\x0c")
+	admin.awaitOnly("NATT*#")
+	admin.send("more flash:remote\r")
+	admin.await("version test")
 
 	second, err := dial("reader", ssh.PublicKeys(userKey))
 	if err != nil {
@@ -258,6 +268,14 @@ func TestSSHServerSessions(t *testing.T) {
 	screen.send("show projects\r")
 	screen.await("remote")
 	screen.send("configure terminal\r")
+	screen.await("% unknown command")
+	screen.send("\x03\x0c")
+	screen.awaitOnly("NATT*#")
+	screen.send("dir flash:\r")
+	screen.await("% unknown command")
+	screen.send("\x03\x0c")
+	screen.awaitOnly("NATT*#")
+	screen.send("more flash:remote\r")
 	screen.await("% unknown command")
 	screen.send("\x03show running-config\r")
 	screen.await("password encrypted <redacted>")

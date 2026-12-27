@@ -60,6 +60,15 @@ func (r *Runtime) Saved(saved model.Config) {
 	r.Reload(saved)
 }
 
+// SetStartup updates startup-config without changing running-config.
+func (r *Runtime) SetStartup(startup model.Config) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	startup = startup.Clone()
+	startup.Normalize()
+	r.startup = startup
+}
+
 // Reload replaces both snapshots after successfully loading startup-config.
 func (r *Runtime) Reload(startup model.Config) {
 	r.mu.Lock()
