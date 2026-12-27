@@ -278,6 +278,9 @@ Backups capture running-config without saving it as startup-config. The
 `.config` extension is added when omitted. Names cannot start with a dot or
 hyphen and may contain only ASCII letters, digits, hyphens, underscores, and dots.
 Names containing dots must end in `.config`.
+Unprefixed abbreviations of `startup-config`, such as `star` and `start`, select
+startup-config as the copy destination. Use `flash:star` to create a backup
+with that name instead.
 `flash:startup-config` is reserved for the live startup configuration: it is
 visible in `dir flash:` but cannot be deleted or overwritten as a backup.
 Overwriting a backup, restoring startup-config, and deleting a backup require

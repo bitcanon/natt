@@ -316,6 +316,94 @@ func TestFlashToFlashCopy(t *testing.T) {
 	}
 }
 
+func TestCopyRunningToStartupAbbreviations(t *testing.T) {
+	for _, destination := range []string{"s", "sta", "star", "start", "startup-conf", "STARTUP-CONFIG"} {
+		t.Run(destination, func(t *testing.T) {
+			cfg := model.Default()
+			cfg.Version = "v1"
+			flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+			store := storage.FlashStartup{Flash: flash}
+			if err := store.Save(cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := flash.Save("star", cfg, false); err != nil {
+				t.Fatal(err)
+			}
+			backupBefore, err := flash.Read("star")
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := nruntime.New(cfg)
+			session := interpreter.New(state, "v1")
+			session.SetFlashStore(flash)
+			session.SetStore(store)
+			for _, line := range []string{"configure terminal", "hostname LIVE", "end"} {
+				if _, err := session.Execute(line); err != nil {
+					t.Fatal(err)
+				}
+			}
+			line := "copy run " + destination
+			if !session.CanExecute(line+" ") || !state.Dirty() {
+				t.Fatalf("context help changed configuration for %q", line)
+			}
+			result, err := session.Execute(line)
+			if err != nil || result.Output != "Configuration saved.\n" || result.ConfirmFlash != nil || state.Dirty() {
+				t.Fatalf("%s: %+v, %v", line, result, err)
+			}
+			if saved, err := store.Load(); err != nil || saved.Hostname != "LIVE" || state.Startup().Hostname != "LIVE" {
+				t.Fatalf("startup not saved: %+v, %v", saved, err)
+			}
+			if backup, err := flash.Read("star"); err != nil || backup != backupBefore {
+				t.Fatalf("existing star.config changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestCopyStartupAbbreviationAndExplicitFlashName(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "v1"
+	backup := cfg
+	backup.Hostname = "BACKUP"
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	store := storage.FlashStartup{Flash: flash}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.Save("backup", backup, false); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(cfg)
+	session := interpreter.New(state, "v1")
+	session.SetFlashStore(flash)
+	session.SetStore(store)
+	result, err := session.Execute("copy flash:backup star")
+	if err != nil || result.ConfirmFlash == nil || state.Startup().Hostname != cfg.Hostname {
+		t.Fatalf("restore confirmation: %+v, %v", result, err)
+	}
+	if _, err := session.ConfirmFlash(result.ConfirmFlash); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := store.Load(); err != nil || saved.Hostname != "BACKUP" || state.Running().Hostname != cfg.Hostname {
+		t.Fatalf("restore changed wrong configuration: %+v, %v", saved, err)
+	}
+	if result, err := session.Execute("copy run flash:star"); err != nil || result.ConfirmFlash != nil {
+		t.Fatalf("explicit flash backup: %+v, %v", result, err)
+	}
+	if saved, err := flash.Load("star"); err != nil || saved.Hostname != cfg.Hostname || state.Startup().Hostname != "BACKUP" {
+		t.Fatalf("explicit flash backup changed startup: %+v, %v", saved, err)
+	}
+	if result, err := session.Execute("copy flash:backup flash:star"); err != nil || result.ConfirmFlash == nil {
+		t.Fatalf("explicit flash overwrite confirmation: %+v, %v", result, err)
+	}
+	if result, err := session.Execute("copy run starter"); err != nil || result.ConfirmFlash != nil {
+		t.Fatalf("non-prefix backup: %+v, %v", result, err)
+	}
+	if exists, err := flash.Exists("starter"); err != nil || !exists {
+		t.Fatalf("non-prefix backup missing: %v, %v", exists, err)
+	}
+}
+
 func TestFlashCommands(t *testing.T) {
 	dir := t.TempDir()
 	cfg := model.Default()

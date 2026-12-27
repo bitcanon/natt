@@ -105,7 +105,8 @@ func parseConfigCopy(args []string) (configCopy, error) {
 	if len(args) != 2 {
 		return configCopy{}, fmt.Errorf("usage: copy running-config startup-config|[flash:]<name> | copy flash:<name> startup-config|running-config|[flash:]<name>")
 	}
-	startup := strings.EqualFold(args[1], "start") || strings.EqualFold(args[1], "startup-config")
+	_, startupErr := resolve(args[1], []string{"startup-config"})
+	startup := startupErr == nil
 	if _, err := resolve(args[0], []string{"running-config"}); err == nil {
 		if startup {
 			return configCopy{startup: true}, nil
