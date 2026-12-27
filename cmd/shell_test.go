@@ -54,8 +54,8 @@ func TestShellCompletionAndError(t *testing.T) {
 	m.input.CursorEnd()
 	updated, command = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(shellModel)
-	if command == nil || m.input.Value() != "unknown" {
-		t.Fatal("invalid command was not preserved for correction")
+	if command == nil || m.input.Value() != "" {
+		t.Fatal("invalid command did not clear the input")
 	}
 
 	m.input.SetValue("configure terminal")
@@ -76,6 +76,59 @@ func TestShellCompletionAndError(t *testing.T) {
 	m = updated.(shellModel)
 	if command != nil || m.input.Value() != `show project "home lab" ` {
 		t.Fatalf("resource completion = %q", m.input.Value())
+	}
+}
+
+func TestFailedCommandHistory(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	m := shellModel{session: session, input: newShellInput(session)}
+	enter := func(line string) tea.Cmd {
+		t.Helper()
+		m.input.SetValue(line)
+		updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+		return command
+	}
+	key := func(code rune) {
+		t.Helper()
+		updated, _ := m.Update(tea.KeyPressMsg{Code: code})
+		m = updated.(shellModel)
+	}
+	enter("show version")
+	output := enter("dir")
+	want := tea.Println("NATT# dir\n% usage: dir flash:")
+	if output == nil || !reflect.DeepEqual(output(), want()) || m.input.Value() != "" || m.input.Prompt != "NATT# " {
+		t.Fatalf("failed command did not clear prompt or report error: %q", m.input.Value())
+	}
+	key(tea.KeyUp)
+	if m.input.Value() != "dir" {
+		t.Fatalf("Up did not recall failed command: %q", m.input.Value())
+	}
+	key(tea.KeyUp)
+	if m.input.Value() != "show version" {
+		t.Fatalf("Up did not recall earlier command: %q", m.input.Value())
+	}
+	key(tea.KeyDown)
+	if m.input.Value() != "dir" {
+		t.Fatalf("Down did not return to failed command: %q", m.input.Value())
+	}
+	key(tea.KeyDown)
+	if m.input.Value() != "" {
+		t.Fatalf("Down did not return to empty prompt: %q", m.input.Value())
+	}
+	m.input.SetValue("draft")
+	key(tea.KeyUp)
+	key(tea.KeyDown)
+	if m.input.Value() != "draft" {
+		t.Fatalf("history navigation did not restore draft: %q", m.input.Value())
+	}
+	enter(`show "`)
+	if m.input.Value() != "" {
+		t.Fatal("parse error did not clear the prompt")
+	}
+	key(tea.KeyUp)
+	if m.input.Value() != `show "` {
+		t.Fatalf("parse error was not retained in history: %q", m.input.Value())
 	}
 }
 

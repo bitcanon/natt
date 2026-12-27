@@ -166,7 +166,12 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	send("help")
 	await("NATT# help\r\n")
 	await(`% unknown command "help"`)
-	if _, err := io.WriteString(stdin, "\x03"); err != nil {
+	awaitPrompt("NATT# ")
+	if _, err := io.WriteString(stdin, "\x1b[A"); err != nil {
+		t.Fatal(err)
+	}
+	awaitPrompt("NATT# help")
+	if _, err := io.WriteString(stdin, "\x1b[B"); err != nil {
 		t.Fatal(err)
 	}
 	awaitPrompt("NATT# ")

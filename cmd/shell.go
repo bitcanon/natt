@@ -323,13 +323,10 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			result, err := m.session.Execute(line)
 			m.input.Prompt = m.session.Prompt()
+			m.input.SetValue("")
 			if err != nil {
-				if sensitive {
-					m.input.SetValue("")
-				}
 				return m, tea.Println(transcript + "\n% " + err.Error())
 			}
-			m.input.SetValue("")
 			if result.RequestPassword {
 				m.passwordStage = 1
 				m.input.EchoMode = textinput.EchoNone
