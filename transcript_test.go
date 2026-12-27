@@ -169,6 +169,10 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 		await("NATT# " + step.command + "\r\n")
 		await(step.result)
 	}
+	send("show version")
+	await("NATT# show version\r\n")
+	await("NATT Software, Version v1.2.3")
+	await("Projects: 0  Tasks: 0  Tags: 0")
 	if _, err := io.WriteString(stdin, "show projcts\x1b[D\x1b[D\x1b[D"); err != nil {
 		t.Fatal(err)
 	}

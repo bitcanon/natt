@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
@@ -44,7 +46,7 @@ func TestProjectsTagsAndModes(t *testing.T) {
 		{"show project HOMELAB", "Status:      active"},
 		{"show tag brief", "Network infrastructure"},
 		{"show tag network", "Network infrastructure"},
-		{"show version", "natt v1"},
+		{"show version", "NATT Software, Version v1"},
 		{"show status", "unsaved changes"},
 	} {
 		result, err := s.Execute(tc.command)
@@ -61,6 +63,51 @@ func TestProjectsTagsAndModes(t *testing.T) {
 	execute(t, s, "configure terminal", "no project homelab", "no tag NETWORK", "end")
 	if len(r.Running().Projects) != 0 || len(r.Running().Tags) != 0 {
 		t.Fatal("resources not deleted")
+	}
+}
+
+func TestShowVersion(t *testing.T) {
+	s := New(nruntime.New(model.Default()), "v1.2.3")
+	s.started = time.Now().Add(-(26*time.Hour + 30*time.Minute + 10*time.Second))
+	execute(t, s, "configure terminal", "hostname LAB", "project homelab", "exit", "tag home", "exit", "task new example", "end")
+	result, err := s.Execute("sh ver")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"NATT - Not Another Task Tool\n",
+		"NATT Software, Version v1.2.3\n",
+		"License: MIT\n",
+		"LAB session uptime is 1d 2h 30m ",
+		"Session started at " + s.started.Format(time.RFC3339),
+		"Process runtime: " + runtime.Version(),
+		"Process platform: " + runtime.GOOS + "/" + runtime.GOARCH,
+		"Projects: 1  Tasks: 1  Tags: 1\n",
+	} {
+		if !strings.Contains(result.Output, want) {
+			t.Errorf("show version missing %q:\n%s", want, result.Output)
+		}
+	}
+	if !result.PageOutput {
+		t.Fatal("show version output must remain pageable")
+	}
+	if result, err := s.Execute("version"); err != nil || result.Output != "natt v1.2.3\n" {
+		t.Fatalf("concise version changed: %q, %v", result.Output, err)
+	}
+}
+
+func TestFormatUptime(t *testing.T) {
+	for _, tc := range []struct {
+		elapsed time.Duration
+		want    string
+	}{
+		{0, "0d 0h 0m 0s"},
+		{61 * time.Second, "0d 0h 1m 1s"},
+		{49*time.Hour + 2*time.Minute + 3*time.Second, "2d 1h 2m 3s"},
+	} {
+		if got := formatUptime(tc.elapsed); got != tc.want {
+			t.Errorf("formatUptime(%s) = %q, want %q", tc.elapsed, got, tc.want)
+		}
 	}
 }
 

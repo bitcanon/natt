@@ -2,7 +2,9 @@ package interpreter
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/bitcanon/natt/internal/model"
@@ -89,7 +91,7 @@ func (s *Session) show(args []string) (Result, error) {
 	case "startup-config":
 		return Result{Output: s.displayConfig(s.runtime.Startup())}, nil
 	case "version":
-		return Result{Output: "natt " + s.version + "\n"}, nil
+		return Result{Output: s.showVersion(cfg)}, nil
 	case "status":
 		state := "saved"
 		if s.runtime.Dirty() {
@@ -98,6 +100,23 @@ func (s *Session) show(args []string) (Result, error) {
 		return Result{Output: fmt.Sprintf("Hostname: %s\nConfiguration: %s\nProjects: %d\nTags: %d\n", cfg.Hostname, state, len(cfg.Projects), len(cfg.Tags))}, nil
 	}
 	return Result{}, fmt.Errorf("unknown show command %q", command)
+}
+
+func (s *Session) showVersion(cfg model.Config) string {
+	return fmt.Sprintf(
+		"NATT - Not Another Task Tool\nNATT Software, Version %s\nLicense: MIT\n\n"+
+			"%s session uptime is %s\nSession started at %s\n"+
+			"Process runtime: %s\nProcess platform: %s/%s\n\n"+
+			"Projects: %d  Tasks: %d  Tags: %d\n",
+		s.version, cfg.Hostname, formatUptime(time.Since(s.started)),
+		s.started.Format(time.RFC3339), runtime.Version(), runtime.GOOS, runtime.GOARCH,
+		len(cfg.Projects), len(cfg.Tasks), len(cfg.Tags),
+	)
+}
+
+func formatUptime(elapsed time.Duration) string {
+	seconds := int64(elapsed / time.Second)
+	return fmt.Sprintf("%dd %dh %dm %ds", seconds/86400, seconds/3600%24, seconds/60%60, seconds%60)
 }
 
 func (s *Session) displayConfig(cfg model.Config) string {

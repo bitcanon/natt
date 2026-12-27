@@ -54,6 +54,11 @@ Other show commands include `show`, `show version`, `show status`,
 `show projects <status>`, `show project <name>`, `show tag <name>`,
 `show running-config`, and `show startup-config`.
 
+`show version` displays the NATT version, session uptime and start time, the
+executing process's Go runtime and platform, and running-configuration counts.
+Session uptime is not machine uptime. Use `natt version` for the concise
+version string.
+
 The word `brief` is reserved for listing in `show tag`; a tag with that name
 remains editable in configuration mode but cannot be shown individually.
 

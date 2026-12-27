@@ -227,6 +227,11 @@ func TestCLI(t *testing.T) {
 			t.Errorf("%v: %q, %v", args, output, err)
 		}
 	}
+	if output, err := run("", "show", "version"); err != nil ||
+		!strings.Contains(output, "NATT Software, Version v1.2.3\n") ||
+		!strings.Contains(output, "Process platform: ") || strings.Contains(output, "--More--") {
+		t.Errorf("show version: %q, %v", output, err)
+	}
 	if output, err := run("", "hello"); err == nil || !strings.Contains(output, "unknown command") {
 		t.Errorf("removed command: %q, %v", output, err)
 	}

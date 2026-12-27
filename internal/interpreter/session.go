@@ -3,6 +3,7 @@ package interpreter
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
@@ -33,13 +34,14 @@ type Session struct {
 	name    string
 	taskID  int
 	version string
+	started time.Time
 	store   Store
 	loading bool
 }
 
 // New creates a command session.
 func New(r *nruntime.Runtime, version string) *Session {
-	return &Session{runtime: r, version: version}
+	return &Session{runtime: r, version: version, started: time.Now()}
 }
 
 // SetStore supplies startup-config persistence for this session.
