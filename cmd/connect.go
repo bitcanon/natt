@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,9 @@ func connect(args []string) (resultErr error) {
 			if option == "--port" || option == "-p" {
 				port = args[i]
 			} else {
+				if args[i] == "" {
+					return fmt.Errorf("%s requires a non-empty path", option)
+				}
 				identity = args[i]
 			}
 		default:
@@ -87,7 +91,14 @@ func connect(args []string) (resultErr error) {
 		signers = append(signers, signer)
 	}
 	var methods []ssh.AuthMethod
-	if agentClient != nil || len(signers) != 0 {
+	var authCallback ssh.ClientAuthCallback
+	if runtime.GOOS == "linux" && identity == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("find home directory for SSH identity: %w", err)
+		}
+		authCallback = defaultIdentityAuth(agentClient, filepath.Join(home, ".ssh", "id_rsa"))
+	} else if agentClient != nil || len(signers) != 0 {
 		methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 			keys := append([]ssh.Signer(nil), signers...)
 			if agentClient != nil {
@@ -109,7 +120,7 @@ func connect(args []string) (resultErr error) {
 		return string(password), nil
 	}))
 	clientConfig := &ssh.ClientConfig{
-		User: user, Auth: methods,
+		User: user, Auth: methods, AuthCallback: authCallback,
 		HostKeyCallback: hostKeyCallback(filepath.Join(paths.Directory, "known_hosts")),
 	}
 	netConn, err := net.DialTimeout("tcp", address, 10*time.Second)
@@ -205,6 +216,39 @@ func connect(args []string) (resultErr error) {
 				width, height = w, h
 			}
 		}
+	}
+}
+
+func defaultIdentityAuth(agentClient agent.Agent, identity string) ssh.ClientAuthCallback {
+	agentTried, identityTried := false, false
+	return func(ctx *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
+		if !slices.Contains(ctx.AllowedMethods, "publickey") {
+			return nil, nil
+		}
+		if !agentTried {
+			agentTried = true
+			if agentClient != nil {
+				keys, err := agentClient.Signers()
+				if err != nil {
+					return nil, fmt.Errorf("read SSH agent keys: %w", err)
+				}
+				if len(keys) != 0 {
+					return ssh.PublicKeys(keys...), nil
+				}
+			}
+		}
+		if !identityTried {
+			identityTried = true
+			signer, err := loadClientKey(identity)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			return ssh.PublicKeys(signer), nil
+		}
+		return nil, nil
 	}
 }
 

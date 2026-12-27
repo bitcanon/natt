@@ -189,8 +189,19 @@ is the saved configuration syntax; `encrypted` is retained as a Cisco-style
 keyword and the hash cannot be decrypted.
 
 Users may authenticate with either their password or an SSH public key. To add
-a key, enter user configuration mode and run `ssh-key "<public-key>"` with an
-OpenSSH-format public key. Multiple keys are supported. `no password` and
+a key, display the public key on the client (for example, `cat ~/.ssh/id_rsa.pub`
+on Linux), then paste its key type and contents into user configuration:
+
+```text
+NATT# configure terminal
+NATT(config)# user admin
+NATT(config-user)# ssh-key ssh-rsa AAAA...paste-the-public-key-here
+NATT(config-user)*# end
+NATT*# write memory
+```
+
+Only share the `.pub` public key, never the private key. Multiple keys are
+supported. `no password` and
 `no ssh-key "<public-key>"` remove login methods; `no user <name>` removes a
 user. A new user defaults to `privilege read-only`; use `privilege admin` for
 full access. Read-only users can run `show`, `version`, `help`, and `exit`,
@@ -219,8 +230,11 @@ verify the displayed fingerprint independently before entering `yes`.
 Accepted host keys are stored in the user's NATT `known_hosts`; a changed key
 is rejected. The server's private host key is stored separately as
 `ssh_host_ed25519_key` in the NATT configuration directory and should be
-protected and backed up. `natt connect` uses SSH agent keys when available;
-`--identity <path>` additionally selects a private key. Standard SSH clients
+protected and backed up. `natt connect` uses SSH agent keys when available.
+On Linux, if no `--identity` is specified, it also tries `~/.ssh/id_rsa` when
+present, after the agent and before password authentication. An encrypted
+private key requires its passphrase. `--identity <path>` selects a different
+private key instead of the Linux default. Standard SSH clients
 can also connect, for example `ssh -p 2222 admin@127.0.0.1`.
 
 The configuration directory and files must be protected by the operating

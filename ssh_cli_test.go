@@ -3,12 +3,13 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/bitcanon/natt/internal/storage"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 )
 
 func testSSHClient(t *testing.T, binary, home string) {
@@ -39,11 +41,11 @@ func testSSHClient(t *testing.T, binary, home string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicKey, err := ssh.NewPublicKey(public)
+	publicKey, err := ssh.NewPublicKey(&private.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,14 +109,56 @@ func testSSHClient(t *testing.T, binary, home string) {
 		t.Fatalf("local process did not respect server lock: %v\n%s", err, output)
 	}
 
-	for _, withKey := range []bool{false, true} {
+	for _, mode := range []string{"password", "explicit", "default", "encrypted-default", "explicit-override", "agent"} {
 		args := ""
-		if withKey {
+		agentSocket := ""
+		var agentListener net.Listener
+		var agentDone chan error
+		if mode == "agent" {
+			agentSocket = filepath.Join(t.TempDir(), "agent.sock")
+			agentListener, err = net.Listen("unix", agentSocket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { agentListener.Close() })
+			keyring := agent.NewKeyring()
+			if err := keyring.Add(agent.AddedKey{PrivateKey: private}); err != nil {
+				t.Fatal(err)
+			}
+			agentDone = make(chan error, 1)
+			go func() {
+				conn, err := agentListener.Accept()
+				if err != nil {
+					agentDone <- err
+					return
+				}
+				defer conn.Close()
+				agentDone <- agent.ServeAgent(keyring, conn)
+			}()
+		}
+		if mode == "explicit" || mode == "explicit-override" {
 			args = " --identity '" + strings.ReplaceAll(identity, "'", "'\\''") + "'"
+		}
+		if mode == "default" || mode == "encrypted-default" {
+			sshDir := filepath.Join(home, ".ssh")
+			if err := os.MkdirAll(sshDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			data := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKey})
+			if mode == "encrypted-default" {
+				block, err := ssh.MarshalPrivateKeyWithPassphrase(private, "", []byte("secret-key-passphrase"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				data = pem.EncodeToMemory(block)
+			}
+			if err := os.WriteFile(filepath.Join(sshDir, "id_rsa"), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		command := fmt.Sprintf("stty rows 24 cols 80; exec '%s' connect --port %s%s admin@127.0.0.1", strings.ReplaceAll(binary, "'", "'\\''"), port, args)
 		client := exec.CommandContext(ctx, script, "-q", "-e", "-c", command, "/dev/null")
-		client.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "USERPROFILE="+home, "SSH_AUTH_SOCK=")
+		client.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "USERPROFILE="+home, "SSH_AUTH_SOCK="+agentSocket)
 		input, err := client.StdinPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -145,7 +189,7 @@ func testSSHClient(t *testing.T, binary, home string) {
 				}
 			}
 		}
-		if !withKey {
+		if mode == "password" {
 			await("Trust this host?")
 			if _, err := io.WriteString(input, "yes\r"); err != nil {
 				t.Fatal(err)
@@ -155,11 +199,19 @@ func testSSHClient(t *testing.T, binary, home string) {
 				t.Fatal(err)
 			}
 		}
-		await("NATT# ")
-		if strings.Contains(ansi.Strip(screen.Render()), password) {
-			t.Fatal("SSH password was echoed")
+		if mode == "encrypted-default" {
+			await("SSH identity passphrase:")
+			if _, err := io.WriteString(input, "secret-key-passphrase\r"); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if !withKey {
+		await("NATT# ")
+		for _, secret := range []string{password, "secret-key-passphrase"} {
+			if strings.Contains(ansi.Strip(screen.Render()), secret) {
+				t.Fatal("SSH secret was echoed")
+			}
+		}
+		if mode == "password" {
 			for _, step := range []struct {
 				input string
 				want  string
@@ -194,7 +246,12 @@ func testSSHClient(t *testing.T, binary, home string) {
 			t.Fatal(err)
 		}
 		if err := client.Wait(); err != nil {
-			t.Fatalf("NATT SSH client (key=%v): %v", withKey, err)
+			t.Fatalf("NATT SSH client (%s): %v", mode, err)
+		}
+		if agentDone != nil {
+			if err := <-agentDone; err != nil && err != io.EOF {
+				t.Fatalf("SSH agent: %v", err)
+			}
 		}
 		input.Close()
 		screen.Close()
