@@ -78,6 +78,116 @@ func TestShellCompletionAndError(t *testing.T) {
 	}
 }
 
+func TestMultilinePaste(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	m := shellModel{session: session, input: newShellInput(session)}
+	updated, command := m.Update(tea.PasteMsg{Content: "conf t\r\ncolor prompt #d8b4fe\r\nend"})
+	m = updated.(shellModel)
+	if command == nil || session.Colors().Color("prompt") != "#d8b4fe" ||
+		m.input.Prompt != "NATT(config)*# " || m.input.Value() != "end" {
+		t.Fatalf("pasted configuration or final line: prompt %q, input %q", m.input.Prompt, m.input.Value())
+	}
+	if !reflect.DeepEqual(m.history, []string{"conf t", "color prompt #d8b4fe"}) {
+		t.Fatalf("paste history: %v", m.history)
+	}
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	if m.input.Prompt != "NATT*# " {
+		t.Fatalf("final pasted command did not run: %q", m.input.Prompt)
+	}
+}
+
+func TestMultilinePastePreservesInputAroundCursor(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+	m := shellModel{session: session, input: newShellInput(session)}
+	m.input.SetValue("hostname tail")
+	m.input.SetCursor(len("hostname "))
+	updated, _ := m.Update(tea.PasteMsg{Content: "LAB\nend\n"})
+	m = updated.(shellModel)
+	if session.Prompt() != "LAB*# " || m.input.Value() != "tail" || m.input.Position() != 0 {
+		t.Fatalf("paste did not preserve suffix: prompt %q, input %q, cursor %d", session.Prompt(), m.input.Value(), m.input.Position())
+	}
+}
+
+func TestMultilinePasteStopsOnErrorOrPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		check       func(*testing.T, shellModel, *nruntime.Runtime)
+	}{
+		{
+			name: "error", input: "conf t\ncolor missing red\nhostname BAD\nend\n",
+			check: func(t *testing.T, m shellModel, r *nruntime.Runtime) {
+				if !m.commandFailed || m.input.Prompt != "NATT(config)# " || r.Running().Hostname != "NATT" {
+					t.Fatal("paste continued after a failed command")
+				}
+			},
+		},
+		{
+			name: "confirmation", input: "conf t\nhostname LAB\nend\nreload\ny\nconf t\nhostname BAD\n",
+			check: func(t *testing.T, m shellModel, r *nruntime.Runtime) {
+				if !m.confirm || r.Running().Hostname != "LAB" || m.input.Value() != "" {
+					t.Fatal("paste answered a confirmation or ran later commands")
+				}
+			},
+		},
+		{
+			name: "password", input: "conf t\nuser bob\npassword\nsecret\nsecret\nend\n",
+			check: func(t *testing.T, m shellModel, _ *nruntime.Runtime) {
+				if m.passwordStage != 1 || m.passwordFirst != "" || m.input.Value() != "" || strings.Contains(strings.Join(m.history, "\n"), "secret") {
+					t.Fatal("paste supplied a password or continued past the prompt")
+				}
+			},
+		},
+		{
+			name: "pager", input: "show version\nconf t\nhostname BAD\n",
+			check: func(t *testing.T, m shellModel, r *nruntime.Runtime) {
+				if !m.paging || r.Running().Hostname != "NATT" {
+					t.Fatal("paste continued while output was paged")
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := nruntime.New(model.Default())
+			session := interpreter.New(r, "dev")
+			m := shellModel{session: session, input: newShellInput(session), width: 40, height: 3}
+			updated, command := m.Update(tea.PasteMsg{Content: tc.input})
+			m = updated.(shellModel)
+			if command == nil {
+				t.Fatal("paste did not produce output")
+			}
+			tc.check(t, m, r)
+		})
+	}
+}
+
+func TestMultilinePasteRejectedAtInteractivePrompts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*shellModel)
+	}{
+		{"confirmation", func(m *shellModel) { m.confirm = true }},
+		{"password", func(m *shellModel) { m.passwordStage = 1 }},
+		{"pager", func(m *shellModel) { m.paging = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := interpreter.New(nruntime.New(model.Default()), "dev")
+			m := shellModel{session: session, input: newShellInput(session)}
+			tc.setup(&m)
+			m.input.SetValue("existing")
+			updated, command := m.Update(tea.PasteMsg{Content: "yes\nother\n"})
+			m = updated.(shellModel)
+			want := tea.Println("% Multiline paste is unavailable during confirmation, password entry, or paging.")
+			if command == nil || !reflect.DeepEqual(command(), want()) || m.input.Value() != "existing" {
+				t.Fatal("multiline paste was not rejected safely")
+			}
+		})
+	}
+}
+
 func TestFailedCommandHistory(t *testing.T) {
 	session := interpreter.New(nruntime.New(model.Default()), "dev")
 	m := shellModel{session: session, input: newShellInput(session)}

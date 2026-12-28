@@ -23,6 +23,10 @@ In the prompt, use Tab for completion, `?` for available keywords and their
 descriptions, Up/Down for history, and Ctrl+L to clear the screen. Tab fills the
 common prefix when choices are ambiguous. Commands can be abbreviated when
 unambiguous. Commands and output remain in terminal scrollback.
+Multiline bracketed paste runs newline-terminated commands in order; a final
+line without a newline remains at the prompt. A paste stops on errors,
+confirmation or password prompts, paging, or exit, and does not run the
+remaining lines.
 Long interactive output pauses at `--More--`; press Space for the next
 page, Enter for the next line, or `q` to stop. Commands run inside the
 interactive shell; one-shot commands and piped input are not supported.

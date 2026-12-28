@@ -85,6 +85,7 @@ type shellModel struct {
 	promptColor   string
 	promptStyled  bool
 	cursorColor   color.Color
+	commandFailed bool
 }
 
 type pagePrintedMsg struct{}
@@ -163,6 +164,9 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if size.Height > 0 {
 			m.height = size.Height
 		}
+	}
+	if paste, ok := msg.(tea.PasteMsg); ok && strings.ContainsAny(paste.Content, "\r\n") {
+		return m.pasteLines(paste.Content)
 	}
 	if key, ok := msg.(tea.KeyPressMsg); ok {
 		if key.String() == "ctrl+l" {
@@ -287,6 +291,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.complete(key.String() == "?")
 			}
 		case "enter":
+			m.commandFailed = false
 			line := m.input.Value()
 			prompt := m.input.Prompt
 			transcript := prompt + line
@@ -322,6 +327,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					m.input.Prompt = m.session.Prompt()
 					if err != nil {
+						m.commandFailed = true
 						return m, tea.Println(transcript + "\n" + m.colorText("% "+err.Error(), "error"))
 					}
 					return m, tea.Println(transcript + "\n" + strings.TrimSuffix(result.Output, "\n"))
@@ -339,6 +345,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.input.Prompt = m.session.Prompt()
 			m.input.SetValue("")
 			if err != nil {
+				m.commandFailed = true
 				return m, tea.Println(transcript + "\n" + m.colorText("% "+err.Error(), "error"))
 			}
 			if result.RequestPassword {
@@ -395,6 +402,39 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var command tea.Cmd
 	m.input, command = m.input.Update(msg)
 	return m, command
+}
+
+func (m shellModel) pasteLines(content string) (tea.Model, tea.Cmd) {
+	if m.confirm || m.passwordStage != 0 || m.paging {
+		return m, tea.Println("% Multiline paste is unavailable during confirmation, password entry, or paging.")
+	}
+	content = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(content)
+	parts := strings.Split(content, "\n")
+	value := []rune(m.input.Value())
+	position := m.input.Position()
+	prefix, suffix := string(value[:position]), string(value[position:])
+	var commands []tea.Cmd
+	for i := 0; i < len(parts)-1; i++ {
+		line := parts[i]
+		if i == 0 {
+			line = prefix + line
+		}
+		m.input.SetValue(line)
+		m.input.CursorEnd()
+		updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+		commands = append(commands, command)
+		if m.commandFailed || m.confirm || m.passwordStage != 0 || m.paging || m.quit {
+			if !m.quit && (strings.Join(parts[i+1:], "\n") != "" || suffix != "") {
+				commands = append(commands, tea.Println("% Paste stopped; remaining lines were not run."))
+			}
+			return m, tea.Sequence(commands...)
+		}
+	}
+	last := parts[len(parts)-1]
+	m.input.SetValue(last + suffix)
+	m.input.SetCursor(len([]rune(last)))
+	return m, tea.Sequence(commands...)
 }
 
 func (m *shellModel) resetPassword() {

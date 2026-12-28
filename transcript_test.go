@@ -163,6 +163,25 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	}
 
 	await("NATT# ")
+	if _, err := io.WriteString(stdin, "\x1b[200~conf t\ncolor prompt #d8b4fe\nno color prompt\nend\n\x1b[201~"); err != nil {
+		t.Fatal(err)
+	}
+	await("NATT# conf t\r\n")
+	await("NATT(config)# color prompt #d8b4fe\r\n")
+	await("NATT(config)*# no color prompt\r\n")
+	await("NATT(config)# end\r\n")
+	awaitPrompt("NATT# ")
+	if _, err := io.WriteString(stdin, "\x1b[200~conf t\nnot-a-command\nhostname BAD\nend\n\x1b[201~"); err != nil {
+		t.Fatal(err)
+	}
+	await("NATT# conf t\r\n")
+	await("NATT(config)# not-a-command\r\n")
+	await(`% unknown command "not-a-command"`)
+	await("% Paste stopped; remaining lines were not run.")
+	awaitPrompt("NATT(config)# ")
+	send("end")
+	await("NATT(config)# end\r\n")
+	awaitPrompt("NATT# ")
 	send("help")
 	await("NATT# help\r\n")
 	await(`% unknown command "help"`)
