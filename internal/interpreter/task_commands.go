@@ -46,11 +46,12 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 		}
 		return Result{}, fmt.Errorf(usageTask)
 	}
-	if words[0] != "" && strings.HasPrefix("new", strings.ToLower(words[0])) {
-		if s.mode == workProjectMode {
-			return Result{}, fmt.Errorf("tasks can only be created in configuration mode")
-		}
+	if s.mode == configMode && matchesKeyword(words[0], "new") ||
+		s.mode == workProjectMode && matchesKeyword(words[0], "add") {
 		if len(words) < 2 || strings.TrimSpace(strings.Join(words[1:], " ")) == "" {
+			if s.mode == workProjectMode {
+				return Result{}, fmt.Errorf(usageWorkTaskAdd)
+			}
 			return Result{}, fmt.Errorf(usageTaskNew)
 		}
 		title := strings.Join(words[1:], " ")
@@ -59,6 +60,18 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 		err := s.runtime.Update(func(cfg *model.Config) error {
 			if hasDefaultProject(*cfg) {
 				return fmt.Errorf("rename the existing project %q before creating tasks", "default")
+			}
+			projectName := ""
+			if s.mode == workProjectMode && !strings.EqualFold(s.name, "default") {
+				for _, project := range cfg.Projects {
+					if strings.EqualFold(project.Name, s.name) {
+						projectName = project.Name
+						break
+					}
+				}
+				if projectName == "" {
+					return fmt.Errorf("project %q not found", s.name)
+				}
 			}
 			id = max(cfg.NextTaskID, nextSavedID)
 			if id == 0 {
@@ -71,13 +84,18 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 				return fmt.Errorf("next task ID %d is already in use", id)
 			}
 			cfg.NextTaskID = id + 1
-			cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: title, Status: model.TaskPending, Priority: model.PriorityNormal})
+			cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: title, Project: projectName, Status: model.TaskPending, Priority: model.PriorityNormal})
 			return nil
 		})
 		if err != nil {
 			return Result{}, err
 		}
-		s.taskID, s.mode = id, taskMode
+		s.taskID = id
+		if s.mode == workProjectMode {
+			s.mode = workTaskMode
+		} else {
+			s.mode = taskMode
+		}
 		return Result{Output: fmt.Sprintf("Created task %d.\n", id)}, nil
 	}
 	if len(words) != 1 {

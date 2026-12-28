@@ -88,7 +88,8 @@ func TestProjectWorkMode(t *testing.T) {
 		line string
 		want []string
 	}{
-		{"task ", []string{"1", "2"}},
+		{"task ", []string{"1", "2", "add"}},
+		{"task a", []string{"add"}},
 		{"show task ", []string{"1", "2", "status"}},
 		{"show ", []string{"task"}},
 		{"show task status ", []string{"all", "completed", "in-progress", "pending", "project", "tag"}},
@@ -126,6 +127,67 @@ func TestProjectWorkMode(t *testing.T) {
 	}
 	if _, err := s.ConfirmReload(); err != nil || r.Running().Tasks[0].Status != model.TaskInProgress {
 		t.Fatalf("reload did not restore saved task: %v", err)
+	}
+}
+
+func TestAddTaskInProjectWorkMode(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "Home Lab", Status: model.ProjectActive}}
+	r := nruntime.New(cfg)
+	s := New(r, "v1")
+	store := &testStore{cfg: cfg}
+	s.SetStore(store)
+	execute(t, s, `use project "home lab"`)
+	before := r.Running()
+	for _, line := range []string{"task add", `task add ""`, `task add "   "`} {
+		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(before, r.Running()) || s.Prompt() != "NATT(project-Home Lab)# " {
+			t.Errorf("%q changed state or succeeded: %v", line, err)
+		}
+	}
+	result, err := s.Execute("task add take out the dishes")
+	if err != nil || result.Output != "Created task 1.\n" || s.Prompt() != "NATT(project-Home Lab-task-1)*# " {
+		t.Fatalf("create: %+v, %v, prompt %q", result, err, s.Prompt())
+	}
+	want := model.Task{ID: 1, Title: "take out the dishes", Project: "Home Lab", Status: model.TaskPending, Priority: model.PriorityNormal}
+	if got := r.Running().Tasks[0]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("created task: %+v", got)
+	}
+	execute(t, s, "priority high", "exit")
+	result, err = s.Execute("show task status")
+	if err != nil || !strings.Contains(result.Output, "take out the dishes") {
+		t.Fatalf("new task missing from project: %q, %v", result.Output, err)
+	}
+	execute(t, s, "end", "write memory", "use project default")
+	result, err = s.Execute(`task a "unassigned task"`)
+	if err != nil || result.Output != "Created task 2.\n" || s.Prompt() != "NATT(project-default-task-2)*# " {
+		t.Fatalf("create in default: %+v, %v, prompt %q", result, err, s.Prompt())
+	}
+	if got := r.Running().Tasks[1]; got.Project != "" || got.Title != "unassigned task" {
+		t.Fatalf("created default task: %+v", got)
+	}
+	execute(t, s, "exit", "end", "write memory")
+	restarted := New(nruntime.New(store.cfg), "v1")
+	result, err = restarted.Execute("show task status all")
+	if err != nil || !strings.Contains(result.Output, "take out the dishes") || !strings.Contains(result.Output, "unassigned task") {
+		t.Fatalf("saved tasks missing after restart: %q, %v", result.Output, err)
+	}
+}
+
+func TestAddTaskWhenSelectedProjectWasRemoved(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}
+	r := nruntime.New(cfg)
+	s := New(r, "v1")
+	execute(t, s, "use project home")
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.Projects = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := r.Running()
+	if _, err := s.Execute("task add orphan"); err == nil || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatalf("created task for removed project: %v", err)
 	}
 }
 

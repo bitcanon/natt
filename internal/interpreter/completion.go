@@ -68,6 +68,12 @@ func (s *Session) CompletionUsage(line string) string {
 			return usageTaskNew
 		}
 	}
+	if len(words) == 2 && s.mode == workProjectMode {
+		command, err := resolve(words[0], s.keywords())
+		if err == nil && command == "task" && matchesKeyword(words[1], "add") {
+			return usageWorkTaskAdd
+		}
+	}
 	return ""
 }
 
@@ -285,7 +291,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && command == "task" && s.mode == configMode:
 			choices = append([]Completion{taskNewChoice}, s.taskChoices(taskEditDescription)...)
 		case len(words) == 2 && command == "task" && s.mode == workProjectMode:
-			choices = s.taskChoices(taskEditDescription)
+			choices = append([]Completion{taskAddChoice}, s.taskChoices(taskEditDescription)...)
 		case len(words) == 2 && command == "rename" && s.mode == configMode:
 			choices = []Completion{renameProjectChoice}
 		case len(words) == 2 && command == "no":

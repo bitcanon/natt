@@ -165,7 +165,7 @@ if a change has already occurred, the error says so.
 
 ## Tasks
 
-Tasks are created and edited in configuration mode:
+Tasks can be created and edited in configuration mode:
 
 ```text
 NATT# configure terminal
@@ -192,7 +192,7 @@ Dates use `YYYY-MM-DD`; due dates and notes are optional.
 
 ### Project work mode
 
-Enter this mode with `use project <name>` to update a project and its existing
+Enter this mode with `use project <name>` to update a project and its
 tasks without entering configuration mode:
 
 ```text
@@ -201,6 +201,9 @@ NATT(project-homelab)# show task status
 NATT(project-homelab)# task 1
 NATT(project-homelab-task-1)*# status completed
 NATT(project-homelab-task-1)*# exit
+NATT(project-homelab)*# task add Check the router
+Created task 2.
+NATT(project-homelab-task-2)*# exit
 NATT(project-homelab)*# show task status completed
 NATT(project-homelab)*# end
 NATT*# write memory
@@ -211,15 +214,16 @@ NATT*# write memory
 filter them. `show task status` also supports project and tag filters, but never
 lists tasks outside the selected project.
 `show task <id>` displays details, and `task <id>` opens a task for editing;
-both accept only tasks in the selected project. Project work mode also supports
+both accept only tasks in the selected project. `task add <title>` creates a task
+in the selected project and opens it for editing. Project work mode also supports
 `description`, `status`, `color`, `no description`, and `no color`.
 Task work mode supports the same task fields as configuration mode.
 If a task is moved to another project, `exit` returns to the original project.
 
-`exit` returns one level; `end` returns to privileged mode. Project and task
-creation and deletion remain in configuration mode. Existing configuration-mode
-editing commands continue to work. All changes remain unsaved until
-`write memory`.
+`exit` returns one level; `end` returns to privileged mode. Project creation
+and deletion, and task deletion, remain in configuration mode. Existing
+configuration-mode editing commands continue to work. All changes remain
+unsaved until `write memory`.
 
 Tasks without an assigned project use the implicit `default` project, which
 does not appear in `show project status`. `project default` or `no project` clears

@@ -575,9 +575,17 @@ func TestWorkModeContextHelpAndCompletion(t *testing.T) {
 	input.SetValue("task ")
 	input.CursorEnd()
 	updated, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
-	expected = tea.Println("NATT(project-home)*# task ?\n% usage: task <id>\n  task  Edit a task in this project\n  1     Edit this task")
+	expected = tea.Println("NATT(project-home)*# task ?\n% usage: task <id> | task add <title>\n" +
+		"  task  Create or edit a task in this project\n  1     Edit this task\n  add   Create a task in this project")
 	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "task " {
 		t.Fatal("work-mode task help did not restrict choices to the selected project")
+	}
+	input.SetValue("task add ")
+	input.CursorEnd()
+	updated, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected = tea.Println("NATT(project-home)*# task add ?\n% usage: task add <title>")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "task add " {
+		t.Fatal("work-mode task add help did not show title usage")
 	}
 }
 

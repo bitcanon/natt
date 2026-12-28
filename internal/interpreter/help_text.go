@@ -29,7 +29,8 @@ const (
 	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|project <name>|tag <name>]"
 	usageShowTask       = "usage: show task status [filter] | <id>"
 	usageUseProject     = "usage: use project <name>"
-	usageWorkTask       = "usage: task <id>"
+	usageWorkTask       = "usage: task <id> | task add <title>"
+	usageWorkTaskAdd    = "usage: task add <title>"
 	usageWorkShowTask   = "usage: show task status [filter] | <id>"
 	usageDue            = "usage: due <YYYY-MM-DD>"
 
@@ -127,9 +128,10 @@ var taskStatusFilterChoices = []Completion{
 	{"tag", "Filter tasks by tag"},
 }
 var taskNewChoice = Completion{"new", "Create a task"}
+var taskAddChoice = Completion{"add", "Create a task in this project"}
 var taskEditDescription = "Edit this task"
 var taskShowDescription = "Show task details"
-var workTaskDescription = "Edit a task in this project"
+var workTaskDescription = "Create or edit a task in this project"
 var useProjectChoice = Completion{"project", "Select a project context"}
 var workProjectDescription = "Work on this project"
 var workDefaultDescription = "Work on unassigned tasks"
