@@ -70,14 +70,3 @@ func renderSpans(text string, spans []interpreter.OutputSpan, colors model.Color
 	out.WriteString(text[pos:])
 	return out.String()
 }
-
-func promptStyle(colors model.Colors, profile colorprofile.Profile) lipgloss.Style {
-	style := lipgloss.NewStyle()
-	if profile < colorprofile.ANSI || colors.Disabled {
-		return style
-	}
-	if color := terminalColor(colors.Color("prompt"), profile); color != nil {
-		return style.Foreground(color)
-	}
-	return style
-}

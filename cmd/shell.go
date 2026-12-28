@@ -82,7 +82,9 @@ type shellModel struct {
 	clearInput    []tea.Msg
 	output        *shellOutput
 	colorProfile  colorprofile.Profile
-	promptColor   string
+	promptText    string
+	promptSpans   []interpreter.OutputSpan
+	promptColorOn bool
 	promptStyled  bool
 	cursorColor   color.Color
 	commandFailed bool
@@ -103,6 +105,7 @@ func runShell(session *interpreter.Session) error {
 	output, writer := newShellOutput(os.Stdout)
 	defer close(output.done)
 	m := shellModel{session: session, input: input, output: output, colorProfile: localColorProfile()}
+	m.setSessionPrompt()
 	m.syncPromptStyle()
 	if _, err := tea.NewProgram(m, tea.WithOutput(writer)).Run(); err != nil {
 		return fmt.Errorf("run interactive prompt: %w", err)
@@ -249,7 +252,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pos = len(m.history)
 			if m.confirm {
 				m.confirm = false
-				m.input.Prompt = m.session.Prompt()
+				m.setSessionPrompt()
 				message := m.cancelConfirmation()
 				return m, tea.Println(message)
 			}
@@ -258,7 +261,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.input.Value() == "" {
 				if m.confirm {
 					m.confirm = false
-					m.input.Prompt = m.session.Prompt()
+					m.setSessionPrompt()
 					message := m.cancelConfirmation()
 					return m, tea.Println(message)
 				}
@@ -294,6 +297,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.commandFailed = false
 			line := m.input.Value()
 			prompt := m.input.Prompt
+			promptSpans := append([]interpreter.OutputSpan(nil), m.currentPromptSpans()...)
 			transcript := prompt + line
 			sensitive := m.session.IsPasswordCommand(line)
 			if sensitive && len(strings.Fields(line)) > 1 {
@@ -306,7 +310,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, tea.Println(transcript + "\nPlease answer yes or no.")
 				}
 				m.confirm = false
-				m.input.Prompt = m.session.Prompt()
+				m.setSessionPrompt()
 				if answer == "y" || answer == "yes" {
 					var result interpreter.Result
 					var err error
@@ -325,7 +329,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					} else {
 						result, err = m.session.ConfirmReload()
 					}
-					m.input.Prompt = m.session.Prompt()
+					m.setSessionPrompt()
 					if err != nil {
 						m.commandFailed = true
 						return m, tea.Println(transcript + "\n" + m.colorText("% "+err.Error(), "error"))
@@ -342,45 +346,45 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			result, err := m.session.Execute(line)
 			m.syncPromptStyle()
-			m.input.Prompt = m.session.Prompt()
+			m.setSessionPrompt()
 			m.input.SetValue("")
 			if err != nil {
 				m.commandFailed = true
-				return m, tea.Println(transcript + "\n" + m.colorText("% "+err.Error(), "error"))
+				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + m.colorText("% "+err.Error(), "error"))
 			}
 			if result.RequestPassword {
 				m.passwordStage = 1
 				m.input.EchoMode = textinput.EchoNone
 				m.input.Prompt = "Password: "
-				return m, tea.Println(transcript)
+				return m, tea.Println(m.render(transcript, promptSpans))
 			}
 			if result.ConfirmReload {
 				m.confirm = true
 				m.input.Prompt = "Discard unsaved changes? [y/N] "
-				return m, tea.Println(transcript)
+				return m, tea.Println(m.render(transcript, promptSpans))
 			}
 			if result.ConfirmDeleteTask != 0 {
 				m.confirm = true
 				m.deleteTask = result.ConfirmDeleteTask
 				m.input.Prompt = fmt.Sprintf("Delete task %d? [y/N] ", m.deleteTask)
-				return m, tea.Println(transcript)
+				return m, tea.Println(m.render(transcript, promptSpans))
 			}
 			if result.ConfirmDeleteProject != nil {
 				m.confirm = true
 				m.deleteProject = result.ConfirmDeleteProject
 				m.input.Prompt = result.ConfirmDeleteProject.Prompt
-				return m, tea.Println(transcript + "\n" + strings.TrimSuffix(result.Output, "\n"))
+				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + strings.TrimSuffix(result.Output, "\n"))
 			}
 			if result.ConfirmFlash != nil {
 				m.confirm = true
 				m.flashConfirm = result.ConfirmFlash
 				m.input.Prompt = result.ConfirmFlash.Prompt
-				return m, tea.Println(transcript)
+				return m, tea.Println(m.render(transcript, promptSpans))
 			}
 			if result.Output != "" {
 				transcript += "\n" + strings.TrimSuffix(result.Output, "\n")
 			}
-			spans := []interpreter.OutputSpan{{Start: 0, End: len(prompt), Role: "prompt"}}
+			spans := promptSpans
 			offset := len(transcript) - len(strings.TrimSuffix(result.Output, "\n"))
 			for _, span := range result.Spans {
 				span.Start += offset
@@ -442,7 +446,7 @@ func (m *shellModel) resetPassword() {
 	m.passwordFirst = ""
 	m.input.SetValue("")
 	m.input.EchoMode = textinput.EchoNormal
-	m.input.Prompt = m.session.Prompt()
+	m.setSessionPrompt()
 }
 
 func (m shellModel) nextPage(advance pageAdvance) (tea.Model, tea.Cmd) {
@@ -523,13 +527,13 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 	line := []rune(m.input.Value())
 	position := m.input.Position()
 	before := string(line[:position])
-	display := m.input.Prompt + m.input.Value()
+	display := m.render(m.input.Prompt+m.input.Value(), m.currentPromptSpans())
 	flashChoices, err := m.session.FlashCompletion(before)
 	if err != nil {
 		return m, tea.Println(display + "\n" + m.colorText("% "+err.Error(), "error"))
 	}
 	if help {
-		display = m.input.Prompt + before + "?" + string(line[position:])
+		display = m.render(m.input.Prompt+before+"?"+string(line[position:]), m.currentPromptSpans())
 		choices := m.session.ContextHelp(before)
 		choices = append(choices, flashChoices...)
 		usage := m.session.CompletionUsage(before)
@@ -637,26 +641,43 @@ func (m shellModel) View() tea.View {
 		}
 		return tea.NewView("--More--")
 	}
-	return tea.NewView(m.input.View())
+	input := m.input
+	input.Prompt = m.render(input.Prompt, m.currentPromptSpans())
+	return tea.NewView(input.View())
+}
+
+func (m *shellModel) setSessionPrompt() {
+	m.promptText, m.promptSpans = m.session.PromptWithSpans()
+	m.input.Prompt = m.promptText
+}
+
+func (m shellModel) currentPromptSpans() []interpreter.OutputSpan {
+	if m.confirm || m.passwordStage != 0 || m.input.Prompt != m.promptText {
+		return nil
+	}
+	return m.promptSpans
 }
 
 func (m *shellModel) syncPromptStyle() {
 	colors := m.session.Colors()
-	color := ""
-	if m.colorProfile >= colorprofile.ANSI && !colors.Disabled {
-		color = colors.Color("prompt")
+	if !m.confirm && m.passwordStage == 0 && m.promptText != m.input.Prompt {
+		prompt, spans := m.session.PromptWithSpans()
+		if prompt == m.input.Prompt {
+			m.promptText, m.promptSpans = prompt, spans
+		}
 	}
-	if m.promptStyled && m.promptColor == color {
+	enabled := m.colorProfile >= colorprofile.ANSI && !colors.Disabled
+	if m.promptStyled && m.promptColorOn == enabled {
 		return
 	}
 	styles := m.input.Styles()
 	if !m.promptStyled {
 		m.cursorColor = styles.Cursor.Color
 	}
-	m.promptColor, m.promptStyled = color, true
-	styles.Focused.Prompt = promptStyle(colors, m.colorProfile)
+	m.promptColorOn, m.promptStyled = enabled, true
+	styles.Focused.Prompt = lipgloss.NewStyle()
 	styles.Blurred.Prompt = styles.Focused.Prompt
-	if color == "" {
+	if !enabled {
 		styles.Cursor.Color = lipgloss.NoColor{}
 	} else {
 		styles.Cursor.Color = m.cursorColor

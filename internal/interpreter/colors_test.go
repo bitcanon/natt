@@ -17,7 +17,7 @@ func TestColorConfigurationRoundTrip(t *testing.T) {
 	s := New(r, "v1")
 	store := &testStore{cfg: cfg}
 	s.SetStore(store)
-	execute(t, s, "configure terminal", "color status-completed yellow", "color prompt magenta", "color task-id bright-magenta", "color due-today #Ff8700", "no color enable")
+	execute(t, s, "configure terminal", "color status-completed yellow", "color prompt magenta", "color prompt-context #abcdef", "color prompt-parentheses #123456", "color prompt-separator #fedcba", "color prompt-project-name bright-magenta", "color prompt-dirty red", "color prompt-symbol green", "color task-id bright-magenta", "color due-today #Ff8700", "no color enable")
 	before := r.Running()
 	for _, line := range []string{"color missing red", "color prompt orange", "color prompt #123", "color prompt #12+abc", "color prompt #zz0000", "color prompt", "no color missing"} {
 		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(before, r.Running()) {
@@ -29,6 +29,15 @@ func TestColorConfigurationRoundTrip(t *testing.T) {
 	}
 	if got := s.Complete("color prompt m"); !reflect.DeepEqual(got, []string{"magenta"}) {
 		t.Fatalf("color completion: %v", got)
+	}
+	if got := s.Complete("color prompt-par"); !reflect.DeepEqual(got, []string{"prompt-parentheses"}) {
+		t.Fatalf("prompt parentheses completion: %v", got)
+	}
+	if got := s.Complete("color prompt-pro"); !reflect.DeepEqual(got, []string{"prompt-project-name"}) {
+		t.Fatalf("prompt project name completion: %v", got)
+	}
+	if got := s.Complete("color prompt-sep"); !reflect.DeepEqual(got, []string{"prompt-separator"}) {
+		t.Fatalf("prompt separator completion: %v", got)
 	}
 	if got := s.Complete("color due-"); !reflect.DeepEqual(got, []string{"due-future", "due-overdue", "due-today"}) {
 		t.Fatalf("due color completion: %v", got)
@@ -44,9 +53,14 @@ func TestColorConfigurationRoundTrip(t *testing.T) {
 	if strings.Contains(formatted, "\x1b") || !strings.Contains(formatted, "no color enable\n") ||
 		!strings.Contains(formatted, "color status-completed yellow\n") ||
 		!strings.Contains(formatted, "color due-today #ff8700\n") ||
-		!strings.Contains(formatted, "color task-id bright-magenta\n") {
+		!strings.Contains(formatted, "color task-id bright-magenta\n") ||
+		!strings.Contains(formatted, "color prompt-context #abcdef\n") ||
+		!strings.Contains(formatted, "color prompt-parentheses #123456\n") ||
+		!strings.Contains(formatted, "color prompt-separator #fedcba\n") ||
+		!strings.Contains(formatted, "color prompt-project-name bright-magenta\n") {
 		t.Fatalf("invalid saved colors: %q", formatted)
 	}
+
 	parsed, err := ParseConfig(strings.NewReader(formatted))
 	if err != nil || !reflect.DeepEqual(parsed, store.cfg) {
 		t.Fatalf("color settings did not round-trip: %+v, %v", parsed.Colors, err)
@@ -61,8 +75,8 @@ func TestColorConfigurationRoundTrip(t *testing.T) {
 	if got := s.Colors().Color("prompt"); got != "magenta" {
 		t.Fatalf("color preference snapshot was shared: %q", got)
 	}
-	execute(t, s, "configure terminal", "color enable", "no color prompt", "end")
-	if got := r.Running().Colors; got.Disabled || got.Color("prompt") != "cyan" || got.Color("status-completed") != "yellow" {
+	execute(t, s, "configure terminal", "color enable", "no color prompt", "no color prompt-parentheses", "no color prompt-separator", "no color prompt-project-name", "end")
+	if got := r.Running().Colors; got.Disabled || got.Color("prompt") != "cyan" || got.Color("prompt-parentheses") != "white" || got.Color("prompt-separator") != "white" || got.Color("prompt-project-name") != "cyan" || got.Color("status-completed") != "yellow" {
 		t.Fatalf("enable or reset failed: %+v", got)
 	}
 	result, err := s.Execute("reload")
@@ -76,6 +90,41 @@ func TestColorConfigurationRoundTrip(t *testing.T) {
 	if got := r.Running().Projects[0].Color; got != "blue" {
 		t.Fatalf("project color setting changed behavior: %q", got)
 	}
+}
+
+func TestPromptSpansHandleProjectNames(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "Å(home)-lab", Status: model.ProjectActive}}
+	cfg.Tasks = []model.Task{{ID: 42, Title: "example", Project: "Å(home)-lab", Status: model.TaskPending}}
+	session := New(nruntime.New(cfg), "v1")
+	execute(t, session, `use project "å(home)-lab"`, "description example")
+	check := func(expected string, want []struct{ text, role string }) {
+		t.Helper()
+		prompt, spans := session.PromptWithSpans()
+		if prompt != expected || session.Prompt() != prompt {
+			t.Fatalf("prompt: %q", prompt)
+		}
+		if len(spans) != len(want) {
+			t.Fatalf("prompt spans: %+v", spans)
+		}
+		for i, span := range spans {
+			if span.Start < 0 || span.End > len(prompt) || prompt[span.Start:span.End] != want[i].text || span.Role != want[i].role {
+				t.Errorf("prompt span %d: %+v", i, span)
+			}
+		}
+	}
+	check("NATT(project-Å(home)-lab)*# ", []struct{ text, role string }{
+		{"NATT", "prompt"}, {"(", "prompt-parentheses"}, {"project", "prompt-context"},
+		{"-", "prompt-separator"}, {"Å(home)-lab", "prompt-project-name"},
+		{")", "prompt-parentheses"}, {"*", "prompt-dirty"}, {"#", "prompt-symbol"},
+	})
+	execute(t, session, "task 42")
+	check("NATT(project-Å(home)-lab-task-42)*# ", []struct{ text, role string }{
+		{"NATT", "prompt"}, {"(", "prompt-parentheses"}, {"project", "prompt-context"},
+		{"-", "prompt-separator"}, {"Å(home)-lab", "prompt-project-name"}, {"-", "prompt-separator"},
+		{"task", "prompt-context"}, {"-", "prompt-separator"}, {"42", "prompt-context"},
+		{")", "prompt-parentheses"}, {"*", "prompt-dirty"}, {"#", "prompt-symbol"},
+	})
 }
 
 func TestDueRolesUseLocalCalendarDates(t *testing.T) {

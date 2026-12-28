@@ -89,7 +89,7 @@ func TestShellAppliesConfiguredSemanticColors(t *testing.T) {
 	m := shellModel{session: s, input: newShellInput(s), colorProfile: colorprofile.ANSI, height: 24}
 	m.input.SetValue("show task status all")
 	_, print := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	want := tea.Println("\x1b[35mNATT# \x1b[0mshow task status all\n" + output)
+	want := tea.Println("\x1b[35mNATT\x1b[0m\x1b[32m#\x1b[0m show task status all\n" + output)
 	if print == nil || !reflect.DeepEqual(print(), want()) {
 		t.Fatal("configured colors were not applied to the intended shell output")
 	}
@@ -141,7 +141,7 @@ func TestTaskColorsInShellOutput(t *testing.T) {
 	if time.Now().Format("2006-01-02") != today {
 		t.Skip("local day changed during test")
 	}
-	want := tea.Println("\x1b[36mNATT# \x1b[0mshow task status all\n" + output)
+	want := tea.Println("\x1b[36mNATT\x1b[0m\x1b[32m#\x1b[0m show task status all\n" + output)
 	if print == nil || !reflect.DeepEqual(print(), want()) {
 		t.Fatal("configured task colors were not applied to their intended cells")
 	}
@@ -164,5 +164,87 @@ func TestColorCommandsUpdatePromptImmediately(t *testing.T) {
 	m = updated.(shellModel)
 	if got := m.View().Content; strings.Contains(got, "\x1b[38;2;255;135;0m") || strings.Contains(got, "\x1b[37") {
 		t.Fatalf("prompt remained colored after disabling: %q", got)
+	}
+}
+
+func TestSegmentedPromptColors(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}
+	cfg.Colors.Overrides = map[string]string{
+		"prompt": "magenta", "prompt-context": "bright-blue", "prompt-separator": "red",
+		"prompt-project-name": "bright-magenta", "prompt-dirty": "yellow", "prompt-symbol": "green",
+	}
+	session := interpreter.New(nruntime.New(cfg), "v1")
+	for _, line := range []string{"use project home", "description home project"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := shellModel{session: session, input: newShellInput(session), colorProfile: colorprofile.ANSI}
+	m.syncPromptStyle()
+	want := "\x1b[35mNATT\x1b[0m\x1b[37m(\x1b[0m\x1b[94mproject\x1b[0m\x1b[31m-\x1b[0m\x1b[95mhome\x1b[0m\x1b[37m)\x1b[0m\x1b[33m*\x1b[0m\x1b[32m#\x1b[0m "
+	if got := m.View().Content; !strings.HasPrefix(got, want) {
+		t.Fatalf("prompt segments: %q, want prefix %q", got, want)
+	}
+	result, err := session.Execute("show task status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := strings.TrimSuffix(result.Output, "\n")
+	for _, header := range []string{"ID", "STATUS", "PRIORITY", "PROJECT", "DUE", "TITLE"} {
+		output = strings.Replace(output, header, "\x1b[36m"+header+"\x1b[0m", 1)
+	}
+	m.input.SetValue("show task status")
+	_, print := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if print == nil || !reflect.DeepEqual(print(), tea.Println(want+"show task status\n"+output)()) {
+		t.Fatal("command transcript did not preserve the segmented prompt")
+	}
+}
+
+func TestPromptSegmentColorsChangeImmediately(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "v1")
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+
+	m := shellModel{session: session, input: newShellInput(session), colorProfile: colorprofile.TrueColor}
+	for _, line := range []string{"color prompt-context #abcdef", "color prompt-parentheses #123456", "color prompt-dirty bright-red", "color prompt-symbol bright-green"} {
+		m.input.SetValue(line)
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+	}
+	want := "\x1b[36mNATT\x1b[0m\x1b[38;2;18;52;86m(\x1b[0m\x1b[38;2;171;205;239mconfig\x1b[0m\x1b[38;2;18;52;86m)\x1b[0m\x1b[91m*\x1b[0m\x1b[92m#\x1b[0m "
+	if got := m.View().Content; !strings.HasPrefix(got, want) {
+		t.Fatalf("updated prompt segments: %q, want prefix %q", got, want)
+	}
+	m.input.SetValue("no color enable")
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	got := m.View().Content
+	if !strings.HasPrefix(ansi.Strip(got), "NATT(config)*# ") ||
+		strings.Contains(got, "\x1b[38;2;") || strings.Contains(got, "\x1b[91m") || strings.Contains(got, "\x1b[92m") {
+		t.Fatalf("disabled segmented prompt: %q", got)
+	}
+}
+
+func TestProjectPromptColorsConfiguredInShell(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "coding", Status: model.ProjectActive}}
+	session := interpreter.New(nruntime.New(cfg), "v1")
+	m := shellModel{session: session, input: newShellInput(session), colorProfile: colorprofile.TrueColor}
+	for _, line := range []string{
+		"conf t", "color prompt-context #abcdef", "color prompt-separator #123456",
+		"color prompt-project-name #fedcba", "end", "use project coding",
+	} {
+		m.input.SetValue(line)
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+		if m.commandFailed {
+			t.Fatalf("command failed: %s", line)
+		}
+	}
+	want := "\x1b[36mNATT\x1b[0m\x1b[37m(\x1b[0m\x1b[38;2;171;205;239mproject\x1b[0m\x1b[38;2;18;52;86m-\x1b[0m\x1b[38;2;254;220;186mcoding\x1b[0m\x1b[37m)\x1b[0m\x1b[33m*\x1b[0m\x1b[32m#\x1b[0m "
+	if got := m.View().Content; !strings.HasPrefix(got, want) {
+		t.Fatalf("configured project prompt: %q, want prefix %q", got, want)
 	}
 }

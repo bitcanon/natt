@@ -162,6 +162,11 @@ func TestSSHServerSessions(t *testing.T) {
 	admin.await("NATT(config)# ")
 	admin.send("project remote\r")
 	admin.await("NATT(config-project)*# ")
+	admin.awaitPromptColors("NATT(config-project)*# ", map[int]ansi.BasicColor{
+		0: ansi.Cyan, len("NATT"): ansi.White, len("NATT("): ansi.BrightBlue,
+		len("NATT(config"): ansi.White, len("NATT(config-"): ansi.BrightBlue, len("NATT(config-project"): ansi.White,
+		len("NATT(config-project)"): ansi.Yellow, len("NATT(config-project)*"): ansi.Green,
+	})
 	logs, err := logBuffer.Read()
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +182,13 @@ func TestSSHServerSessions(t *testing.T) {
 			t.Errorf("SSH log exposed a credential")
 		}
 	}
+	admin.send("end\r")
+	admin.await("NATT*# ")
+	admin.send("use project remote\r")
+	admin.await("NATT(project-remote)*# ")
+	admin.awaitPromptColors("NATT(project-remote)*# ", map[int]ansi.BasicColor{
+		len("NATT("): ansi.BrightBlue, len("NATT(project"): ansi.White, len("NATT(project-"): ansi.Cyan,
+	})
 	admin.send("end\r")
 	admin.await("NATT*# ")
 	admin.send("copy run remote\r")
@@ -481,6 +493,38 @@ func (s *testSSHScreen) awaitColored(text string) {
 		case <-ticker.C:
 		case <-deadline:
 			s.t.Fatalf("%q was not colored in SSH terminal", text)
+		}
+	}
+}
+
+func (s *testSSHScreen) awaitPromptColors(prompt string, colors map[int]ansi.BasicColor) {
+	s.t.Helper()
+	deadline := time.After(5 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		display := ansi.Strip(s.screen.Render())
+		for row, line := range strings.Split(display, "\n") {
+			col := strings.Index(line, prompt)
+			if col < 0 {
+				continue
+			}
+			matches := true
+			for offset, color := range colors {
+				cell := s.screen.CellAt(col+offset, row)
+				if cell == nil || cell.Style.Fg != color {
+					matches = false
+					break
+				}
+			}
+			if matches {
+				return
+			}
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			s.t.Fatalf("prompt segments were not colored as expected: %q", prompt)
 		}
 	}
 }

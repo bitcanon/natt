@@ -413,6 +413,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			input := newShellInput(session)
 			output, writer := newShellOutput(channel)
 			shell := shellModel{session: session, input: input, output: output, colorProfile: remoteColorProfile(terminal.Term)}
+			shell.setSessionPrompt()
 			shell.syncPromptStyle()
 			// The SSH channel represents the client's PTY but has no local terminal file descriptor.
 			program = tea.NewProgram(shell,

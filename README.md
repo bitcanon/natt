@@ -53,6 +53,12 @@ NATT(config)# color due-today yellow
 NATT(config)# color task-id cyan
 NATT(config)# color due-future #40c080
 NATT(config)# color prompt magenta
+NATT(config)# color prompt-context bright-blue
+NATT(config)# color prompt-separator white
+NATT(config)# color prompt-project-name cyan
+NATT(config)# color prompt-parentheses white
+NATT(config)# color prompt-dirty yellow
+NATT(config)# color prompt-symbol green
 NATT(config)# no color enable
 NATT(config)# color enable
 NATT(config)# no color prompt
@@ -72,6 +78,13 @@ For unfinished tasks, overdue dates are red, dates due today are yellow, and
 future dates are green. Dates use the server's local calendar day (or the
 local machine's when running `natt shell`); completed tasks' dates remain
 uncolored.
+
+The prompt colors are configured separately: `prompt` colors the hostname,
+`prompt-context` colors mode keywords, `prompt-separator` colors dashes between
+prompt segments, and `prompt-project-name` colors the selected project name.
+`prompt-parentheses` colors the surrounding parentheses (white by default),
+`prompt-dirty` colors `*`, and `prompt-symbol` colors `#`. Existing
+`color prompt` settings continue to control the hostname.
 
 The local shell also respects a nonempty `NO_COLOR` environment variable.
 SSH color support is detected from the client's terminal type; the shared

@@ -98,28 +98,56 @@ func (s *Session) readOnly() bool {
 
 // Prompt returns the current mode and unsaved-state indicator.
 func (s *Session) Prompt() string {
+	prompt, _ := s.PromptWithSpans()
+	return prompt
+}
+
+// PromptWithSpans returns the plain prompt and its semantic color spans.
+func (s *Session) PromptWithSpans() (string, []OutputSpan) {
 	label := ""
+	suffix := ""
+	suffixRole := "prompt-context"
+	hasSuffix := false
 	switch s.mode {
 	case configMode:
-		label = "(config)"
+		label = "config"
 	case projectMode:
-		label = "(config-project)"
+		label, suffix, hasSuffix = "config", "project", true
 	case tagMode:
-		label = "(config-tag)"
+		label, suffix, hasSuffix = "config", "tag", true
 	case taskMode:
-		label = "(config-task)"
-	case workProjectMode:
-		label = fmt.Sprintf("(project-%s)", s.name)
-	case workTaskMode:
-		label = fmt.Sprintf("(project-%s-task-%d)", s.name, s.taskID)
+		label, suffix, hasSuffix = "config", "task", true
+	case workProjectMode, workTaskMode:
+		label, suffix, hasSuffix = "project", s.name, true
+		suffixRole = "prompt-project-name"
 	case userMode:
-		label = "(config-user)"
+		label, suffix, hasSuffix = "config", "user", true
 	}
 	dirty := ""
 	if s.runtime.Dirty() {
 		dirty = "*"
 	}
-	return s.runtime.Running().Hostname + label + dirty + "# "
+	var out outputBuilder
+	out.styled(s.runtime.Running().Hostname, "prompt")
+	if label != "" {
+		out.styled("(", "prompt-parentheses")
+		out.styled(label, "prompt-context")
+		if hasSuffix {
+			out.styled("-", "prompt-separator")
+			out.styled(suffix, suffixRole)
+		}
+		if s.mode == workTaskMode {
+			out.styled("-", "prompt-separator")
+			out.styled("task", "prompt-context")
+			out.styled("-", "prompt-separator")
+			out.styled(fmt.Sprint(s.taskID), "prompt-context")
+		}
+		out.styled(")", "prompt-parentheses")
+	}
+	out.styled(dirty, "prompt-dirty")
+	out.styled("#", "prompt-symbol")
+	out.WriteByte(' ')
+	return out.String(), out.spans
 }
 
 // Result contains a command's output and any interaction request.
