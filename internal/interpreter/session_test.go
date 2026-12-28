@@ -142,7 +142,7 @@ func TestHelpCommandRemoved(t *testing.T) {
 		{"tag", tagMode, false, "description"},
 		{"task", taskMode, false, "title"},
 		{"user", userMode, false, "privilege"},
-		{"work project", workProjectMode, false, "show"},
+		{"use project", workProjectMode, false, "show"},
 		{"work task", workTaskMode, false, "title"},
 		{"read-only", execMode, true, "show"},
 	} {
@@ -216,7 +216,7 @@ func TestShowCurrentItem(t *testing.T) {
 		t.Fatalf("ambiguous status abbreviation: %v", err)
 	}
 	execute(t, s, "st pending")
-	execute(t, s, "end", `work project "Home Lab"`, "task 1")
+	execute(t, s, "end", `use project "Home Lab"`, "task 1")
 	check(taskOutput, "Show the current task")
 	if err := r.Update(func(cfg *model.Config) error {
 		cfg.Tasks = nil

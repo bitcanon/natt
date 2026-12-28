@@ -56,9 +56,9 @@ func (s *Session) CompletionUsage(line string) string {
 		}
 	}
 	if len(words) == 2 && s.mode == execMode {
-		if command, err := resolve(words[0], s.keywords()); err == nil && command == "work" {
+		if command, err := resolve(words[0], s.keywords()); err == nil && command == "use" {
 			if _, err := resolve(words[1], []string{"project"}); err == nil {
-				return usageWorkProject
+				return usageUseProject
 			}
 		}
 	}
@@ -121,6 +121,14 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 func (s *Session) ContextHelp(line string) []Completion {
 	if strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
 		words := strings.Fields(line)
+		if len(words) == 2 && s.mode == execMode && matchesKeyword(words[0], "use") &&
+			matchesKeyword(words[1], "project") {
+			choices := make([]Completion, 0, 2)
+			if !hasDefaultProject(s.runtime.Running()) {
+				choices = append(choices, Completion{"default", workDefaultDescription})
+			}
+			return append(choices, Completion{"<name>", "Select a project by name"})
+		}
 		if len(words) == 2 && matchesKeyword(words[0], "show") {
 			sub, err := resolve(words[1], []string{"project", "tag", "task"})
 			if err == nil && (s.mode == execMode || s.mode == workProjectMode && sub == "task") {
@@ -239,8 +247,8 @@ func (s *Session) CompletionHelp(line string) []Completion {
 					choices = append(append([]Completion(nil), choices...), Completion{"flash:", "List files in flash"}, Completion{"logging", "Show event log"})
 				}
 			}
-		case len(words) == 2 && command == "work":
-			choices = []Completion{workProjectChoice}
+		case len(words) == 2 && command == "use":
+			choices = []Completion{useProjectChoice}
 		case len(words) == 2 && command == "configure":
 			choices = configureChoices
 		case len(words) == 2 && command == "logging" && s.mode == configMode:
@@ -323,7 +331,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			if kind, err := resolve(words[1], []string{"project"}); err == nil && kind == "project" {
 				choices = s.resourceChoices("project", renameProjectDescription)
 			}
-		case len(words) == 3 && command == "work":
+		case len(words) == 3 && command == "use":
 			if _, err := resolve(words[1], []string{"project"}); err == nil {
 				if !hasDefaultProject(s.runtime.Running()) {
 					choices = append(choices, Completion{"default", workDefaultDescription})

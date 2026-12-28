@@ -192,11 +192,11 @@ Dates use `YYYY-MM-DD`; due dates and notes are optional.
 
 ### Project work mode
 
-Use work mode to update a project and its existing tasks without entering
-configuration mode:
+Enter this mode with `use project <name>` to update a project and its existing
+tasks without entering configuration mode:
 
 ```text
-NATT# work project homelab
+NATT# use project homelab
 NATT(project-homelab)# show task status
 NATT(project-homelab)# task 1
 NATT(project-homelab-task-1)*# status completed
@@ -223,7 +223,7 @@ editing commands continue to work. All changes remain unsaved until
 
 Tasks without an assigned project use the implicit `default` project, which
 does not appear in `show project status`. `project default` or `no project` clears
-an assignment. Use `work project default` to update unassigned tasks; the
+an assignment. Use `use project default` to update unassigned tasks; the
 implicit project has no editable properties. A real project named `default`
 cannot be created. If an older
 configuration already has one, it remains loadable; use

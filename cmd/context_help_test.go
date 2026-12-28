@@ -519,19 +519,32 @@ func TestWorkModeContextHelpAndCompletion(t *testing.T) {
 		}
 
 	}
-	if got := session.Complete("work project "); !reflect.DeepEqual(got, []string{"default", "home", "other"}) {
-		t.Fatalf("work project choices: %v", got)
-	}
-	if _, err := session.Execute("work project home"); err != nil {
-		t.Fatal(err)
+	if got := session.Complete("use project "); !reflect.DeepEqual(got, []string{"default", "home", "other"}) {
+		t.Fatalf("use project choices: %v", got)
 	}
 	input := textinput.New()
 	input.Prompt = session.Prompt()
 	input.Focus()
-	input.SetValue("show task ")
+	input.SetValue("use project ")
 	input.CursorEnd()
 	updated, print := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
-	expected := tea.Println("NATT(project-home)*# show task ?\n" +
+	expected := tea.Println("NATT*# use project ?\n" +
+		"% usage: use project <name>\n" +
+		"  default  Work on unassigned tasks\n" +
+		"  <name>   Select a project by name")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "use project " {
+		t.Fatal("use-project help did not show concise choices or retain the input")
+	}
+	if _, err := session.Execute("use project home"); err != nil {
+		t.Fatal(err)
+	}
+	input = textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("show task ")
+	input.CursorEnd()
+	updated, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expected = tea.Println("NATT(project-home)*# show task ?\n" +
 		"  status  Show tasks by status\n" +
 		"  <id>    Show task details by ID")
 	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show task " {

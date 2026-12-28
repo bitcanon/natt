@@ -28,7 +28,7 @@ const (
 	usageRenameProject  = "usage: rename project <old-name> <new-name>"
 	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|project <name>|tag <name>]"
 	usageShowTask       = "usage: show task status [filter] | <id>"
-	usageWorkProject    = "usage: work project <name>"
+	usageUseProject     = "usage: use project <name>"
 	usageWorkTask       = "usage: task <id>"
 	usageWorkShowTask   = "usage: show task status [filter] | <id>"
 	usageDue            = "usage: due <YYYY-MM-DD>"
@@ -41,7 +41,7 @@ var keywordDescriptions = map[string]string{
 	"exit":        "Leave the current mode",
 	"end":         "Return to privileged mode",
 	"configure":   "Enter configuration mode",
-	"work":        "Enter project work mode",
+	"use":         "Select a project context",
 	"write":       "Save the configuration",
 	"reload":      "Reload the startup configuration",
 	"quit":        "Exit the interactive shell",
@@ -130,7 +130,7 @@ var taskNewChoice = Completion{"new", "Create a task"}
 var taskEditDescription = "Edit this task"
 var taskShowDescription = "Show task details"
 var workTaskDescription = "Edit a task in this project"
-var workProjectChoice = Completion{"project", "Select a project to work on"}
+var useProjectChoice = Completion{"project", "Select a project context"}
 var workProjectDescription = "Work on this project"
 var workDefaultDescription = "Work on unassigned tasks"
 var workShowTaskChoice = Completion{"task", "Show task status or details in this project"}

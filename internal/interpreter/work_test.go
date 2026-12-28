@@ -26,19 +26,19 @@ func TestProjectWorkMode(t *testing.T) {
 	store := &testStore{cfg: cfg}
 	s.SetStore(store)
 	before := r.Running()
-	for _, line := range []string{"work project missing", "work project", "work project home extra"} {
+	for _, line := range []string{"work project home", "use project missing", "use project", "use project home extra"} {
 		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(before, r.Running()) || s.Prompt() != "NATT# " {
 			t.Errorf("%q changed state or succeeded: %v", line, err)
 		}
 	}
-	if !s.CanExecute(`work project "home lab" `) || s.Prompt() != "NATT# " {
+	if !s.CanExecute(`use project "home lab" `) || s.Prompt() != "NATT# " {
 		t.Fatal("work mode preview changed the session or was rejected")
 	}
 	globalListing, err := s.Execute(`show task status project "Home Lab"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	execute(t, s, `work project "home LAB"`)
+	execute(t, s, `use project "home LAB"`)
 	if got := s.Prompt(); got != "NATT(project-Home Lab)# " {
 		t.Fatalf("project prompt: %q", got)
 	}
@@ -117,7 +117,7 @@ func TestProjectWorkMode(t *testing.T) {
 	if project.Description != "New description" || project.Status != model.ProjectCompleted || project.Color != "" {
 		t.Fatalf("updated project: %#v", project)
 	}
-	execute(t, s, "end", "write memory", "work project other", "task 1", "status completed", "end")
+	execute(t, s, "end", "write memory", "use project other", "task 1", "status completed", "end")
 	if s.Prompt() != "NATT*# " || !r.Dirty() {
 		t.Fatal("task changes were unexpectedly saved")
 	}
@@ -139,7 +139,7 @@ func TestDefaultProjectWorkMode(t *testing.T) {
 	cfg.NextTaskID = 3
 	r := nruntime.New(cfg)
 	s := New(r, "v1")
-	execute(t, s, "work project DEFAULT")
+	execute(t, s, "use project DEFAULT")
 	if s.Prompt() != "NATT(project-default)# " {
 		t.Fatalf("default prompt: %q", s.Prompt())
 	}
@@ -159,7 +159,7 @@ func TestDefaultProjectWorkMode(t *testing.T) {
 	legacy := model.Default()
 	legacy.Projects = []model.Project{{Name: "default", Status: model.ProjectActive}}
 	s = New(nruntime.New(legacy), "v1")
-	if _, err := s.Execute("work project default"); err == nil || !strings.Contains(err.Error(), "rename") {
+	if _, err := s.Execute("use project default"); err == nil || !strings.Contains(err.Error(), "rename") {
 		t.Fatal("legacy default project should require migration")
 	}
 }

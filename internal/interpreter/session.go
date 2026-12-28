@@ -185,8 +185,8 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		}
 		result.PageOutput = err == nil && result.Output != ""
 		return result, err
-	case "work":
-		return Result{}, s.workProject(words[1:])
+	case "use":
+		return Result{}, s.useProject(words[1:])
 	case "configure":
 		if len(words) != 2 {
 			return Result{}, fmt.Errorf(usageConfigure)
@@ -321,7 +321,7 @@ func (s *Session) keywords() []string {
 	common := []string{"exit", "end"}
 	switch s.mode {
 	case execMode:
-		return append(common, "show", "configure", "work", "write", "reload", "quit", "copy", "dir", "delete", "more")
+		return append(common, "show", "configure", "use", "write", "reload", "quit", "copy", "dir", "delete", "more")
 	case configMode:
 		return append(common, "project", "tag", "task", "user", "rename", "hostname", "logging", "no")
 	case projectMode:

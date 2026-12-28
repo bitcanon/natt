@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-func (s *Session) workProject(args []string) error {
+func (s *Session) useProject(args []string) error {
 	if len(args) != 2 {
-		return fmt.Errorf(usageWorkProject)
+		return fmt.Errorf(usageUseProject)
 	}
 	if _, err := resolve(args[0], []string{"project"}); err != nil {
 		return err
