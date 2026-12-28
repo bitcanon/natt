@@ -1,0 +1,27 @@
+conf t
+color enable
+color prompt #bd93f9
+color prompt-context #8be9fd
+color prompt-separator #f8f8f2
+color prompt-project-name #50fa7b
+color prompt-parentheses #f8f8f2
+color prompt-dirty #f1fa8c
+color prompt-symbol #ff79c6
+color keyword #ff79c6
+color heading #bd93f9
+color label #8be9fd
+color error #ff5555
+color success #50fa7b
+color status-active #8be9fd
+color status-archived #6272a4
+color status-completed #50fa7b
+color status-in-progress #ffb86c
+color status-pending #f8f8f2
+color task-id #bd93f9
+color priority-high #ff5555
+color priority-normal #f1fa8c
+color priority-low #50fa7b
+color due-overdue #ff5555
+color due-today #f1fa8c
+color due-future #50fa7b
+end

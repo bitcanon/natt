@@ -86,6 +86,14 @@ prompt segments, and `prompt-project-name` colors the selected project name.
 `prompt-dirty` colors `*`, and `prompt-symbol` colors `#`. Existing
 `color prompt` settings continue to control the hostname.
 
+Paste-ready themes are available in [themes/](themes/): [Catppuccin Mocha](themes/catppuccin-mocha.txt)
+([palette](https://github.com/catppuccin/catppuccin)),
+[Dracula](themes/dracula.txt) ([palette](https://draculatheme.com/contribute)),
+and [Nord](themes/nord.txt) ([palette](https://www.nordtheme.com/docs/colors-and-palettes/)).
+From `NATT#`, paste the contents of one file; press Enter if the last line
+remains at the prompt. Run `write memory` to save the settings. These themes
+set NATT's colors, not the terminal background, and work best on a dark background.
+
 The local shell also respects a nonempty `NO_COLOR` environment variable.
 SSH color support is detected from the client's terminal type; the shared
 configuration can disable it. Configuration displays and stored files remain
