@@ -2,6 +2,7 @@
 /natt
 /natt.exe
 /dist/
+/.natt-build.lock/
 
 # Go test and profiling artifacts
 *.test

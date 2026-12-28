@@ -68,6 +68,7 @@ func TestProjectsTagsAndModes(t *testing.T) {
 
 func TestShowVersion(t *testing.T) {
 	s := New(nruntime.New(model.Default()), "v1.2.3")
+	s.SetBuildNumber("1234")
 	s.started = time.Now().Add(-(26*time.Hour + 30*time.Minute + 10*time.Second))
 	execute(t, s, "configure terminal", "hostname LAB", "project homelab", "exit", "tag home", "exit", "task new example", "end")
 	result, err := s.Execute("sh ver")
@@ -76,7 +77,7 @@ func TestShowVersion(t *testing.T) {
 	}
 	for _, want := range []string{
 		"NATT - Not Another Task Tool\n",
-		"NATT Software, Version v1.2.3\n",
+		"NATT Software, Version v1.2.3 (build 1234)\n",
 		"License: MIT\n",
 		"LAB session uptime is 1d 2h 30m ",
 		"Session started at " + s.started.Format(time.RFC3339),
@@ -372,6 +373,7 @@ func TestConfigurationVersionTracksLastSuccessfulSave(t *testing.T) {
 	cfg.Version = "v1"
 	r := nruntime.New(cfg)
 	s := New(r, "v2")
+	s.SetBuildNumber("1234")
 	store := &testStore{cfg: cfg}
 	s.SetStore(store)
 	execute(t, s, "configure terminal", "project test", "end")

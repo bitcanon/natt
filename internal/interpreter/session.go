@@ -53,6 +53,7 @@ type Session struct {
 	name      string
 	taskID    int
 	version   string
+	build     string
 	started   time.Time
 	principal string
 	store     Store
@@ -65,6 +66,9 @@ type Session struct {
 func New(r *nruntime.Runtime, version string) *Session {
 	return &Session{runtime: r, version: version, started: time.Now()}
 }
+
+// SetBuildNumber supplies the build identifier displayed by show version.
+func (s *Session) SetBuildNumber(build string) { s.build = build }
 
 // SetStore supplies startup-config persistence for this session.
 func (s *Session) SetStore(store Store) { s.store = store }

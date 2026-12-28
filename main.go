@@ -24,13 +24,21 @@ SOFTWARE.
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 
 	"github.com/bitcanon/natt/cmd"
 )
 
+//go:embed version
+var versionMetadata string
+
 func main() {
+	if err := cmd.SetVersionMetadata(versionMetadata); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if err := cmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

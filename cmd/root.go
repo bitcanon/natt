@@ -18,20 +18,34 @@ import (
 )
 
 var buildVersion string
+var sourceVersion string
+var sourceBuild string
 
 func appVersion() string {
 	if version := strings.TrimSpace(buildVersion); version != "" {
 		return version
 	}
-	if data, err := os.ReadFile("version"); err == nil && strings.TrimSpace(string(data)) != "" {
-		return strings.TrimSpace(string(data))
-	}
-	if exe, err := os.Executable(); err == nil {
-		if data, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "version")); err == nil && strings.TrimSpace(string(data)) != "" {
-			return strings.TrimSpace(string(data))
-		}
+	if sourceVersion != "" {
+		return sourceVersion
 	}
 	return "dev"
+}
+
+// SetVersionMetadata supplies the version and build number embedded in the binary.
+func SetVersionMetadata(metadata string) error {
+	fields := strings.Fields(metadata)
+	if len(fields) != 2 || !validCalendarVersion(fields[0]) || !validBuildNumber(fields[1]) {
+		return fmt.Errorf("invalid embedded version metadata")
+	}
+	sourceVersion, sourceBuild = fields[0], fields[1]
+	return nil
+}
+
+func appVersionDisplay() string {
+	if sourceBuild == "" {
+		return appVersion()
+	}
+	return fmt.Sprintf("%s (build %s)", appVersion(), sourceBuild)
 }
 
 // Execute starts the outer CLI.
@@ -50,7 +64,7 @@ func newRootCommand() *cobra.Command {
 	var configFile string
 	root := &cobra.Command{
 		Use: "natt", Short: "Not Another Task Tool",
-		Version: appVersion(), SilenceErrors: true, SilenceUsage: true,
+		Version: appVersionDisplay(), SilenceErrors: true, SilenceUsage: true,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -190,6 +204,7 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 		}
 	}()
 	session := interpreter.New(state, appVersion())
+	session.SetBuildNumber(sourceBuild)
 	session.SetStore(store)
 	session.SetFlashStore(flash)
 	return run(state, store, session)

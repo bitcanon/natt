@@ -3,26 +3,55 @@ set -euo pipefail
 
 PROJDIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJDIR"
+source "${PROJDIR}/script/version.sh"
 
-RAW_VERSION="$(tr -d '[:space:]' < version)"
-if [[ ! "$RAW_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-  echo "invalid version in version file: ${RAW_VERSION:-<empty>}" >&2
-  exit 1
-fi
+lock_version
+load_version
+require_clean() {
+  local status
+  status="$(git status --porcelain --untracked-files=normal)"
+  if [[ -n "$status" ]]; then
+    echo "$1" >&2
+    exit 1
+  fi
+}
+require_clean "release requires a clean Git worktree; commit or remove pending changes first"
 
-VERSION="${RAW_VERSION#v}"
 TAG="v${VERSION}"
+if git show-ref --verify --quiet "refs/tags/${TAG}"; then
+  echo "release tag ${TAG} already exists" >&2
+  exit 1
+else
+  result=$?
+  if (( result != 1 )); then
+    echo "failed to check release tag ${TAG}" >&2
+    exit "$result"
+  fi
+fi
 MODULE_PATH="$(go list -m)"
 BINARY_NAME="${BINARY_NAME:-${MODULE_PATH##*/}}"
 OUTPUT_DIR="${OUTPUT_DIR:-${PROJDIR}/dist}"
-LD_PKG="${MODULE_PATH}/cmd"
-GO_LDFLAGS="-s -w -X ${LD_PKG}.buildVersion=${TAG}"
+GO_LDFLAGS="-s -w"
+GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
 
 echo "Release version: ${VERSION} (tag: ${TAG})"
 echo "Executable: ${BINARY_NAME}"
 
 echo "Running tests..."
 go test ./...
+
+require_clean "worktree changed during tests; release aborted"
+increment_build
+echo "Committing ${VERSION} (build ${BUILD_NUMBER})..."
+git add -- version
+git commit -m "Release ${TAG} (build ${BUILD_NUMBER})"
+COMMITTED_VERSION="$(git show HEAD:version)"
+WORKTREE_VERSION="$(< version)"
+if [[ "$COMMITTED_VERSION" != "$VERSION $BUILD_NUMBER" || "$WORKTREE_VERSION" != "$VERSION $BUILD_NUMBER" ]]; then
+  echo "release commit or version file does not match the selected build; no tag was created" >&2
+  exit 1
+fi
+require_clean "worktree changed during the release commit; no tag was created"
 
 mkdir -p "$OUTPUT_DIR"
 FILES=()
@@ -56,7 +85,7 @@ for ARCH in amd64 386 arm64; do
   done
 done
 
-GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
+require_clean "worktree changed during the release build; no tag was created"
 echo "Creating Git tag ${TAG}..."
 git tag -a "$TAG" -m "Release ${TAG}"
 git push --follow-tags
@@ -64,4 +93,4 @@ git push --follow-tags
 echo "Publishing GitHub release for ${GITHUB_REPOSITORY}..."
 gh release create "$TAG" "${FILES[@]}" --repo "$GITHUB_REPOSITORY"
 
-echo "Done. Binaries embed version ${TAG}; archives are in ${OUTPUT_DIR}."
+echo "Done. Binaries embed ${VERSION} (build ${BUILD_NUMBER}); archives are in ${OUTPUT_DIR}."

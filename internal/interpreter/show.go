@@ -115,11 +115,15 @@ func (s *Session) show(args []string) (Result, error) {
 
 func (s *Session) showVersion(cfg model.Config) string {
 	var out strings.Builder
+	version := s.version
+	if s.build != "" {
+		version += " (build " + s.build + ")"
+	}
 	fmt.Fprintf(&out,
 		"NATT - Not Another Task Tool\nNATT Software, Version %s\nLicense: MIT\n\n"+
 			"%s session uptime is %s\nSession started at %s\n"+
 			"Process runtime: %s\nProcess platform: %s/%s\n\n",
-		s.version, cfg.Hostname, formatUptime(time.Since(s.started)),
+		version, cfg.Hostname, formatUptime(time.Since(s.started)),
 		s.started.Format(time.RFC3339), runtime.Version(), runtime.GOOS, runtime.GOARCH,
 	)
 	if s.server == nil {

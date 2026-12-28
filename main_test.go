@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,8 +10,49 @@ import (
 	"testing"
 )
 
+func TestEmbeddedSourceVersion(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "natt")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	metadata, err := os.ReadFile("version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(metadata))
+	if len(fields) != 2 {
+		t.Fatalf("invalid version metadata: %q", metadata)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "version"), []byte("99.12.1 999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(binary, "--version")
+	command.Dir = dir
+	command.Env = append(os.Environ(),
+		"HOME="+dir, "USERPROFILE="+dir,
+		"XDG_CONFIG_HOME="+filepath.Join(dir, "config"),
+		"APPDATA="+filepath.Join(dir, "config"))
+	output, err := command.CombinedOutput()
+	want := fmt.Sprintf("natt %s (build %s)\n", fields[0], fields[1])
+	if err != nil || string(output) != want {
+		t.Fatalf("version: %q, want %q: %v", output, want, err)
+	}
+}
+
 func TestCLI(t *testing.T) {
 	dir := t.TempDir()
+	metadata, err := os.ReadFile("version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(metadata))
+	if len(fields) != 2 {
+		t.Fatalf("invalid version metadata: %q", metadata)
+	}
 	binary := filepath.Join(dir, "natt")
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
@@ -41,7 +83,10 @@ func TestCLI(t *testing.T) {
 			t.Errorf("help %v: %q, %v", args, output, err)
 		}
 	}
-	if output, err := run("", "--version"); err != nil || output != "natt v1.2.3\n" {
+	if err := os.WriteFile(filepath.Join(dir, "version"), []byte("99.12.1 999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := run("", "--version"); err != nil || output != "natt v1.2.3 (build "+fields[1]+")\n" {
 		t.Errorf("--version: %q, %v", output, err)
 	}
 	for _, args := range [][]string{{"version"}, {"show", "version"}, {"hello"}} {

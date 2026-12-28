@@ -401,6 +401,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 				return
 			}
 			session := interpreter.New(state, appVersion())
+			session.SetBuildNumber(sourceBuild)
 			session.SetStore(store)
 			session.SetFlashStore(flash)
 			if err := session.SetRemoteUser(conn.User()); err != nil {
