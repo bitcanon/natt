@@ -79,7 +79,8 @@ func TestCLI(t *testing.T) {
 	}
 	for _, args := range [][]string{nil, {"help"}, {"--help"}} {
 		output, err := run("", args...)
-		if err != nil || !strings.Contains(output, "shell") || !strings.Contains(output, "serve") || !strings.Contains(output, "client") {
+		if err != nil || !strings.Contains(output, "shell") || !strings.Contains(output, "serve") ||
+			!strings.Contains(output, "[user@]host") || strings.Contains(output, "client") || strings.Contains(output, "connect") {
 			t.Errorf("help %v: %q, %v", args, output, err)
 		}
 	}
@@ -89,18 +90,13 @@ func TestCLI(t *testing.T) {
 	if output, err := run("", "--version"); err != nil || output != "natt v1.2.3 (build "+fields[1]+")\n" {
 		t.Errorf("--version: %q, %v", output, err)
 	}
-	for _, args := range [][]string{{"version"}, {"show", "version"}, {"hello"}} {
-		if output, err := run("", args...); err == nil || !strings.Contains(output, "unknown command") {
-			t.Errorf("removed %v: %q, %v", args, output, err)
-		}
-	}
 	if output, err := run("show version\n", "shell"); err == nil || !strings.Contains(output, "requires a terminal") {
 		t.Errorf("piped shell: %q, %v", output, err)
 	}
 	if output, err := run("show version\n"); err != nil || strings.Contains(output, "NATT Software") || !strings.Contains(output, "Usage:") {
 		t.Errorf("piped root: %q, %v", output, err)
 	}
-	for _, command := range []string{"shell", "serve", "client", "connect"} {
+	for _, command := range []string{"shell", "serve", "completion"} {
 		if output, err := run("", command, "--help"); err != nil || !strings.Contains(output, "Usage:") {
 			t.Errorf("%s help: %q, %v", command, output, err)
 		}
@@ -114,7 +110,7 @@ func TestCLI(t *testing.T) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
 		displaySettings = filepath.Join("~", "Library", "Application Support", "natt", "config.yaml")
 	}
-	for _, args := range [][]string{{"--help"}, {"client", "--help"}, {"client"}} {
+	for _, args := range [][]string{{"--help"}, {"example.invalid", "--help"}, {}} {
 		if output, err := run("", args...); err != nil || !strings.Contains(output, "(default: "+displaySettings+")") || strings.Contains(output, dir) {
 			t.Errorf("%v settings path: %q, %v", args, output, err)
 		}
@@ -132,7 +128,7 @@ func TestCLI(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", outside)
 			want = filepath.Join("$XDG_CONFIG_HOME", "natt", "config.yaml")
 		}
-		if output, err := run("", "client", "--help"); err != nil || !strings.Contains(output, "(default: "+want+")") || strings.Contains(output, outside) {
+		if output, err := run("", "--help"); err != nil || !strings.Contains(output, "(default: "+want+")") || strings.Contains(output, outside) {
 			t.Errorf("external settings path: %q, %v", output, err)
 		}
 	})
@@ -151,7 +147,7 @@ func TestCLI(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", outside)
 			want = filepath.Join("$XDG_CONFIG_HOME", "natt", "config.yaml")
 		}
-		if output, err := run("", "client", "--help"); err != nil || !strings.Contains(output, "(default: "+want+")") || strings.Contains(output, outside) {
+		if output, err := run("", "--help"); err != nil || !strings.Contains(output, "(default: "+want+")") || strings.Contains(output, outside) {
 			t.Errorf("settings path without home: %q, %v", output, err)
 		}
 	})
@@ -161,7 +157,7 @@ func TestCLI(t *testing.T) {
 		}
 		t.Setenv("XDG_CONFIG_HOME", "")
 		want := filepath.Join("~", ".config", "natt", "config.yaml")
-		if output, err := run("", "client", "--help"); err != nil || !strings.Contains(output, "(default: "+want+")") || strings.Contains(output, dir) {
+		if output, err := run("", "--help"); err != nil || !strings.Contains(output, "(default: "+want+")") || strings.Contains(output, dir) {
 			t.Errorf("default settings path: %q, %v", output, err)
 		}
 	})
@@ -174,30 +170,29 @@ func TestCLI(t *testing.T) {
 		default:
 			t.Setenv("XDG_CONFIG_HOME", "relative")
 		}
-		if output, err := run("", "client", "--help"); err == nil || !strings.Contains(output, "configuration directory") {
+		if output, err := run("", "--help"); err == nil || !strings.Contains(output, "configuration directory") {
 			t.Errorf("help with invalid config directory: %q, %v", output, err)
 		}
 		if output, err := run("", "--version"); err == nil || !strings.Contains(output, "configuration directory") {
 			t.Errorf("version with invalid config directory: %q, %v", output, err)
 		}
 	})
-	for _, command := range []string{"client", "connect"} {
-		help, err := run("", command, "--help")
-		if err != nil {
-			t.Fatalf("%s --help: %v", command, err)
-		}
-		if output, err := run("", command); err != nil || output != help {
-			t.Errorf("%s without target: %q, %v", command, output, err)
-		}
+	help, err := run("", "--help")
+	if err != nil {
+		t.Fatalf("root --help: %v", err)
+	}
+	if output, err := run(""); err != nil || output != help {
+		t.Errorf("root without target: %q, %v", output, err)
 	}
 	for _, tc := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"client", "admin@host", "--port", "0"}, "invalid SSH port"},
-		{[]string{"client", "admin@host", "-i", ""}, "non-empty path"},
-		{[]string{"connect", "admin@host", "-p", "2222"}, "requires an interactive terminal"},
-		{[]string{"client", "admin@host", "extra"}, "accepts at most 1 arg"},
+		{[]string{"admin@host", "--port", "0"}, "invalid SSH port"},
+		{[]string{"admin@host", "-i", ""}, "non-empty path"},
+		{[]string{"host", "-l", ""}, "non-empty username"},
+		{[]string{"host", "-p", "2222"}, "requires an interactive terminal"},
+		{[]string{"host", "extra"}, "accepts at most 1 arg"},
 	} {
 		if output, err := run("", tc.args...); err == nil || !strings.Contains(output, tc.want) {
 			t.Errorf("%v: %q, %v", tc.args, output, err)
@@ -222,7 +217,7 @@ func TestCLI(t *testing.T) {
 				t.Error(err)
 			}
 		})
-		if output, err := run("", "client", "admin@host"); err == nil || !strings.Contains(output, "invalid SSH port") {
+		if output, err := run("", "admin@host"); err == nil || !strings.Contains(output, "invalid SSH port") {
 			t.Fatalf("executable settings not applied: %q, %v", output, err)
 		}
 		userDir, err := os.UserConfigDir()
@@ -233,7 +228,7 @@ func TestCLI(t *testing.T) {
 		if err := os.WriteFile(userSettings, []byte("client:\n  port: 2222\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if output, err := run("", "client", "admin@host"); err == nil || !strings.Contains(output, "requires an interactive terminal") {
+		if output, err := run("", "admin@host"); err == nil || !strings.Contains(output, "requires an interactive terminal") {
 			t.Fatalf("user settings did not override executable settings: %q, %v", output, err)
 		}
 		if err := os.WriteFile(userSettings, []byte("client:\n  port: 0\n"), 0o600); err != nil {
@@ -243,7 +238,7 @@ func TestCLI(t *testing.T) {
 		if err := os.WriteFile(custom, []byte("{}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if output, err := run("", "--config", custom, "client", "admin@host"); err == nil || !strings.Contains(output, "requires an interactive terminal") {
+		if output, err := run("", "--config", custom, "admin@host"); err == nil || !strings.Contains(output, "requires an interactive terminal") {
 			t.Fatalf("explicit file did not replace discovered files: %q, %v", output, err)
 		}
 	})
@@ -251,10 +246,10 @@ func TestCLI(t *testing.T) {
 	if err := os.WriteFile(settingsFile, []byte("client:\n  port: 0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := run("", "--config", settingsFile, "client", "admin@host"); err == nil || !strings.Contains(output, "invalid SSH port") {
+	if output, err := run("", "--config", settingsFile, "admin@host"); err == nil || !strings.Contains(output, "invalid SSH port") {
 		t.Errorf("custom config: %q, %v", output, err)
 	}
-	if output, err := run("", "--config", settingsFile, "client", "admin@host", "--port", "2222"); err == nil || !strings.Contains(output, "requires an interactive terminal") {
+	if output, err := run("", "--config", settingsFile, "admin@host", "--port", "2222"); err == nil || !strings.Contains(output, "requires an interactive terminal") {
 		t.Errorf("flag overrides custom config: %q, %v", output, err)
 	}
 	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {

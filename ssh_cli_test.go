@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -70,6 +71,16 @@ func testSSHClient(t *testing.T, binary, home string) {
 		Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: hash,
 		SSHKeys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(publicKey)))},
 	}}
+	currentUser, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if currentUser.Username != "admin" {
+		cfg.Users = append(cfg.Users, model.User{
+			Name: currentUser.Username, Privilege: model.PrivilegeAdmin, PasswordHash: hash,
+			SSHKeys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(publicKey)))},
+		})
+	}
 	if err := (storage.File{Path: paths.LegacyStartupConfig}).Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -110,13 +121,19 @@ func testSSHClient(t *testing.T, binary, home string) {
 	if output, err := exec.Command(binary, "serve").CombinedOutput(); err == nil || !strings.Contains(string(output), "configuration is in use") {
 		t.Fatalf("local process did not respect server lock: %v\n%s", err, output)
 	}
-	for _, args := range [][]string{{"--help"}, {"--version"}, {"client", "--help"}, {"completion", "bash"}} {
+	for _, args := range [][]string{{"--help"}, {"--version"}, {"127.0.0.1", "--help"}, {"completion", "bash"}} {
 		if output, err := exec.Command(binary, args...).CombinedOutput(); err != nil {
 			t.Fatalf("%v blocked by server lock: %v\n%s", args, err, output)
 		}
 	}
 
-	for _, mode := range []string{"password", "explicit", "default", "encrypted-default", "explicit-override", "agent"} {
+	for _, mode := range []string{"password", "explicit", "default", "default-ed25519", "encrypted-default", "explicit-override", "agent", "login-flag", "login-override"} {
+		for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
+			err := os.Remove(filepath.Join(home, ".ssh", name))
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
 		args := ""
 		agentSocket := ""
 		var agentListener net.Listener
@@ -146,7 +163,7 @@ func testSSHClient(t *testing.T, binary, home string) {
 		if mode == "explicit" || mode == "explicit-override" {
 			args = " --identity '" + strings.ReplaceAll(identity, "'", "'\\''") + "'"
 		}
-		if mode == "default" || mode == "encrypted-default" {
+		if mode == "default" || mode == "default-ed25519" || mode == "encrypted-default" {
 			sshDir := filepath.Join(home, ".ssh")
 			if err := os.MkdirAll(sshDir, 0o700); err != nil {
 				t.Fatal(err)
@@ -159,15 +176,26 @@ func testSSHClient(t *testing.T, binary, home string) {
 				}
 				data = pem.EncodeToMemory(block)
 			}
-			if err := os.WriteFile(filepath.Join(sshDir, "id_rsa"), data, 0o600); err != nil {
+			identityName := "id_rsa"
+			if mode == "default-ed25519" {
+				identityName = "id_ed25519"
+			}
+			if err := os.WriteFile(filepath.Join(sshDir, identityName), data, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		clientCommand := "client"
-		if mode == "password" {
-			clientCommand = "connect"
+		target := "admin@127.0.0.1"
+		if mode == "password" || mode == "login-flag" {
+			target = "127.0.0.1"
+		} else if mode == "login-override" {
+			target = "wrong-user@127.0.0.1"
 		}
-		command := fmt.Sprintf("stty rows 24 cols 80; exec '%s' %s --port %s%s admin@127.0.0.1", strings.ReplaceAll(binary, "'", "'\\''"), clientCommand, port, args)
+		if mode == "login-flag" {
+			args += " -l " + currentUser.Username
+		} else if mode == "login-override" {
+			args += " --login admin"
+		}
+		command := fmt.Sprintf("stty rows 24 cols 80; exec '%s' --port %s%s %s", strings.ReplaceAll(binary, "'", "'\\''"), port, args, target)
 		client := exec.CommandContext(ctx, script, "-q", "-e", "-c", command, "/dev/null")
 		client.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "USERPROFILE="+home, "SSH_AUTH_SOCK="+agentSocket)
 		input, err := client.StdinPipe()
@@ -205,6 +233,8 @@ func testSSHClient(t *testing.T, binary, home string) {
 			if _, err := io.WriteString(input, "yes\r"); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if mode == "password" || mode == "login-flag" || mode == "login-override" {
 			await("'s password:")
 			if _, err := io.WriteString(input, password+"\r"); err != nil {
 				t.Fatal(err)

@@ -15,7 +15,7 @@ func TestDefaultIdentityAuth(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "id_rsa")
 	ctx := &ssh.ClientAuthContext{AllowedMethods: []string{"publickey", "password"}}
-	missing := defaultIdentityAuth(nil, path)
+	missing := defaultIdentityAuth(nil, []string{path})
 	if method, err := missing(ctx); err != nil || method != nil {
 		t.Fatalf("missing default identity should allow password authentication: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestDefaultIdentityAuth(t *testing.T) {
 	if err := keyring.Add(agent.AddedKey{PrivateKey: key}); err != nil {
 		t.Fatal(err)
 	}
-	callback := defaultIdentityAuth(keyring, path)
+	callback := defaultIdentityAuth(keyring, []string{path})
 	if method, err := callback(&ssh.ClientAuthContext{AllowedMethods: []string{"password"}}); err != nil || method != nil {
 		t.Fatalf("key authentication was selected when not allowed: %v", err)
 	}

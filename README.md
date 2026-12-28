@@ -10,12 +10,14 @@ Requires Go 1.26 or later.
 go build -o natt .
 ./natt                    # Show available modes
 ./natt help
+./natt todo.conf-t.se     # Connect to the SSH server (default port 2222)
 ./natt shell              # Local interactive prompt
 ./natt serve              # SSH server
-./natt client admin@host  # SSH client
 ```
 
-Run `natt client` without a target to see its help.
+Use `user@host` to select a remote account explicitly; otherwise NATT uses the
+current OS username. `-l <username>` overrides the username in `user@host`.
+The port and identity can be set with `--port` and `-i, --identity`.
 
 In the prompt, use Tab for completion, `?` for available keywords and their
 descriptions, Up/Down for history, and Ctrl+L to clear the screen. Tab fills the
@@ -291,7 +293,7 @@ Start the server and connect from another terminal:
 
 ```sh
 ./natt serve --listen 127.0.0.1:2222
-./natt client admin@127.0.0.1 --port 2222
+./natt admin@127.0.0.1 --port 2222
 ```
 
 The server defaults to `127.0.0.1:2222`; select an appropriate private
@@ -299,7 +301,7 @@ interface explicitly for remote access. The server requires at least one saved
 administrator with a password or key, permits one interactive session at a
 time, and does not provide an OS shell, command execution, or port forwarding.
 While the server is running, other local NATT processes cannot access the same
-configuration or flash directory; use `natt client` instead. `natt connect` remains an alias.
+configuration or flash directory; connect with `natt <host>` instead.
 The server holds running changes
 across disconnects, but, as in local mode, a restart discards changes that
 were not saved with `write memory`.
@@ -309,11 +311,11 @@ verify the displayed fingerprint independently before entering `yes`.
 Accepted host keys are stored in the user's NATT `known_hosts`; a changed key
 is rejected. The server's private host key is stored separately as
 `ssh_host_ed25519_key` in the NATT configuration directory and should be
-protected and backed up. `natt client` uses SSH agent keys when available.
-On Linux, if no identity is configured, it also tries `~/.ssh/id_rsa` when
-present, after the agent and before password authentication. An encrypted
-private key requires its passphrase. `--identity <path>` selects a different
-private key instead of the Linux default. Standard SSH clients
+protected and backed up. `natt <host>` tries SSH agent keys, then the current user's
+`~/.ssh/id_ed25519`, `id_ecdsa`, and `id_rsa` keys, before password
+authentication. These profile keys are checked on all platforms. An encrypted
+private key requires its passphrase. `-i, --identity <path>` selects a
+specific private key. Standard SSH clients
 can also connect, for example `ssh -p 2222 admin@127.0.0.1`.
 
 The configuration directory and files must be protected by the operating
@@ -428,8 +430,8 @@ created on first launch.
 The environment variables are
 `NATT_SERVER_LISTEN`, `NATT_CLIENT_PORT`, `NATT_CLIENT_IDENTITY`, and
 `NATT_STORAGE_FLASH`.
-The corresponding flags are `serve --listen`, `client --port` (`-p`), and
-`client --identity` (`-i`). The default client identity is automatic rather
+The corresponding flags are `serve --listen`, `--port` (`-p`), `--identity`
+(`-i`), and `--login` (`-l`). The default client identity is automatic rather
 than a fixed path; see the SSH section above.
 
 ### Startup configuration

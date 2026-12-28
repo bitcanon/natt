@@ -61,12 +61,31 @@ func Execute() error {
 }
 
 func newRootCommand() *cobra.Command {
-	var configFile string
+	var configFile, login string
 	root := &cobra.Command{
-		Use: "natt", Short: "Not Another Task Tool",
+		Use: "natt [user@]host", Short: "Not Another Task Tool",
 		Version: appVersionDisplay(), SilenceErrors: true, SilenceUsage: true,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			paths, err := config.UserPaths()
+			if err != nil {
+				return err
+			}
+			settings, err := loadCLISettings(paths, configFile, cmd)
+			if err != nil {
+				return err
+			}
+			if cmd.Flags().Changed("identity") && settings.identity == "" {
+				return fmt.Errorf("--identity requires a non-empty path")
+			}
+			if cmd.Flags().Changed("login") && login == "" {
+				return fmt.Errorf("--login requires a non-empty username")
+			}
+			return runSSHClient(settings.port, settings.identity, login, args[0])
+		},
 	}
 	root.SetVersionTemplate("natt {{.Version}}\n")
 	settingsDescription := "CLI settings file"
@@ -76,6 +95,9 @@ func newRootCommand() *cobra.Command {
 		settingsDescription += fmt.Sprintf(" (default: %s)", displayCLISettingsPath(paths))
 	}
 	root.PersistentFlags().StringVar(&configFile, "config", "", settingsDescription)
+	root.Flags().StringP("port", "p", defaultClientPort, "SSH server port")
+	root.Flags().StringP("identity", "i", "", "SSH private key path")
+	root.Flags().StringVarP(&login, "login", "l", "", "SSH login username")
 
 	shell := &cobra.Command{
 		Use: "shell", Short: "Start a local interactive shell", Args: cobra.NoArgs,
@@ -113,30 +135,7 @@ func newRootCommand() *cobra.Command {
 		},
 	}
 	serve.Flags().String("listen", defaultServerListen, "SSH listen address")
-	client := &cobra.Command{
-		Use: "client user@host", Aliases: []string{"connect"},
-		Short: "Connect to a NATT SSH server", Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				return cmd.Help()
-			}
-			paths, err := config.UserPaths()
-			if err != nil {
-				return err
-			}
-			settings, err := loadCLISettings(paths, configFile, cmd)
-			if err != nil {
-				return err
-			}
-			if cmd.Flags().Changed("identity") && settings.identity == "" {
-				return fmt.Errorf("--identity requires a non-empty path")
-			}
-			return connect(settings.port, settings.identity, args[0])
-		},
-	}
-	client.Flags().StringP("port", "p", defaultClientPort, "SSH server port")
-	client.Flags().StringP("identity", "i", "", "SSH private key path")
-	root.AddCommand(shell, serve, client, newCompletionCommand(root))
+	root.AddCommand(shell, serve, newCompletionCommand(root))
 	var initHelpFlags func(*cobra.Command)
 	initHelpFlags = func(command *cobra.Command) {
 		command.InitDefaultHelpFlag()

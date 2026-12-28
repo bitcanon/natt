@@ -22,10 +22,7 @@ func TestCLISettingsPrecedence(t *testing.T) {
 	t.Setenv("NATT_CLIENT_IDENTITY", "")
 	t.Setenv("NATT_STORAGE_FLASH", "")
 	root := newRootCommand()
-	client, _, err := root.Find([]string{"client"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := root
 	if err := initializeCLISettings(paths); err != nil {
 		t.Fatal(err)
 	}
@@ -96,10 +93,7 @@ func TestFlashSettingsPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("NATT_STORAGE_FLASH", "")
 	paths := config.Paths{Directory: dir}
-	client, _, err := newRootCommand().Find([]string{"client"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newRootCommand()
 	defaultFile := defaultCLISettingsPath(paths)
 	systemFile := filepath.Join(dir, "system.yaml")
 	userFlash := filepath.Join(dir, "user-flash")
@@ -165,10 +159,7 @@ func TestInitializeCLISettings(t *testing.T) {
 				t.Fatalf("settings %q: %q, %v", path, got, err)
 			}
 		}
-		client, _, err := newRootCommand().Find([]string{"client"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		client := newRootCommand()
 		settings, err := loadCLISettingsLayers(client, []settingsFile{{path: defaultCLISettingsPath(paths)}})
 		if err != nil || settings.port != "4321" {
 			t.Fatalf("migrated settings not loaded: %+v, %v", settings, err)
@@ -203,10 +194,7 @@ func TestInitializeCLISettings(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		client, _, err := newRootCommand().Find([]string{"client"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		client := newRootCommand()
 		t.Setenv("NATT_SERVER_LISTEN", "")
 		t.Setenv("NATT_CLIENT_PORT", "")
 		t.Setenv("NATT_CLIENT_IDENTITY", "")
@@ -223,10 +211,7 @@ func TestCLISettingsErrors(t *testing.T) {
 	t.Setenv("NATT_CLIENT_PORT", "")
 	t.Setenv("NATT_CLIENT_IDENTITY", "")
 	root := newRootCommand()
-	client, _, err := root.Find([]string{"client"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := root
 	if _, err := loadCLISettings(paths, filepath.Join(dir, "missing.yaml"), client); err == nil {
 		t.Fatal("explicit missing file accepted")
 	}

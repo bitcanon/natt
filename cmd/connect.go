@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -22,14 +23,27 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-func connect(port, identity, target string) (resultErr error) {
+func runSSHClient(port, identity, login, target string) (resultErr error) {
 	number, err := strconv.Atoi(port)
 	if err != nil || number < 1 || number > 65535 {
 		return fmt.Errorf("invalid SSH port %q", port)
 	}
-	user, host, ok := strings.Cut(target, "@")
-	if !ok || user == "" || host == "" || strings.ContainsAny(user, " \t\r\n@") || strings.ContainsAny(host, " \t\r\n@") {
-		return fmt.Errorf("usage: natt client [--port port] [--identity key] user@host")
+	remoteUser, host, ok := strings.Cut(target, "@")
+	if !ok {
+		host = target
+	}
+	if login != "" {
+		remoteUser = login
+	} else if !ok {
+		currentUser, err := user.Current()
+		if err != nil {
+			return fmt.Errorf("find current user for SSH connection: %w", err)
+		}
+		remoteUser = currentUser.Username
+	}
+	if remoteUser == "" || host == "" ||
+		strings.ContainsAny(remoteUser, " \t\r\n@") || strings.ContainsAny(host, " \t\r\n@") {
+		return fmt.Errorf("usage: natt [-l username] [--identity key] [user@]host")
 	}
 	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
 		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
@@ -68,12 +82,12 @@ func connect(port, identity, target string) (resultErr error) {
 	}
 	var methods []ssh.AuthMethod
 	var authCallback ssh.ClientAuthCallback
-	if runtime.GOOS == "linux" && identity == "" {
-		home, err := os.UserHomeDir()
+	if identity == "" {
+		identities, err := defaultSSHIdentities()
 		if err != nil {
-			return fmt.Errorf("find home directory for SSH identity: %w", err)
+			return err
 		}
-		authCallback = defaultIdentityAuth(agentClient, filepath.Join(home, ".ssh", "id_rsa"))
+		authCallback = defaultIdentityAuth(agentClient, identities)
 	} else if agentClient != nil || len(signers) != 0 {
 		methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 			keys := append([]ssh.Signer(nil), signers...)
@@ -88,7 +102,7 @@ func connect(port, identity, target string) (resultErr error) {
 		}))
 	}
 	methods = append(methods, ssh.PasswordCallback(func() (string, error) {
-		password, err := promptSecret(user + "@" + host + "'s password: ")
+		password, err := promptSecret(remoteUser + "@" + host + "'s password: ")
 		if err != nil {
 			return "", err
 		}
@@ -96,7 +110,7 @@ func connect(port, identity, target string) (resultErr error) {
 		return string(password), nil
 	}))
 	clientConfig := &ssh.ClientConfig{
-		User: user, Auth: methods, AuthCallback: authCallback,
+		User: remoteUser, Auth: methods, AuthCallback: authCallback,
 		HostKeyCallback: hostKeyCallback(filepath.Join(paths.Directory, "known_hosts")),
 	}
 	netConn, err := net.DialTimeout("tcp", address, 10*time.Second)
@@ -195,8 +209,22 @@ func connect(port, identity, target string) (resultErr error) {
 	}
 }
 
-func defaultIdentityAuth(agentClient agent.Agent, identity string) ssh.ClientAuthCallback {
-	agentTried, identityTried := false, false
+func defaultSSHIdentities() ([]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("find home directory for SSH identity: %w", err)
+	}
+	sshDirectory := filepath.Join(home, ".ssh")
+	return []string{
+		filepath.Join(sshDirectory, "id_ed25519"),
+		filepath.Join(sshDirectory, "id_ecdsa"),
+		filepath.Join(sshDirectory, "id_rsa"),
+	}, nil
+}
+
+func defaultIdentityAuth(agentClient agent.Agent, identities []string) ssh.ClientAuthCallback {
+	agentTried := false
+	nextIdentity := 0
 	return func(ctx *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 		if !slices.Contains(ctx.AllowedMethods, "publickey") {
 			return nil, nil
@@ -213,11 +241,12 @@ func defaultIdentityAuth(agentClient agent.Agent, identity string) ssh.ClientAut
 				}
 			}
 		}
-		if !identityTried {
-			identityTried = true
+		for nextIdentity < len(identities) {
+			identity := identities[nextIdentity]
+			nextIdentity++
 			signer, err := loadClientKey(identity)
 			if errors.Is(err, os.ErrNotExist) {
-				return nil, nil
+				continue
 			}
 			if err != nil {
 				return nil, err
