@@ -80,7 +80,7 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	await := func(want string) {
 		t.Helper()
 		for {
-			text := strings.ReplaceAll(output.String(), "\x1b[K", "")
+			text := ansi.Strip(output.String())
 			if offset := strings.Index(text[position:], want); offset >= 0 {
 				position += offset + len(want)
 				return

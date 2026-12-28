@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"fmt"
+	"image/color"
 	"io"
 	"os"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/bitcanon/natt/internal/interpreter"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 )
@@ -69,6 +71,7 @@ type shellModel struct {
 	width         int
 	height        int
 	page          string
+	pageSpans     []interpreter.OutputSpan
 	paging        bool
 	pageBusy      bool
 	pageQueue     []pageAdvance
@@ -78,6 +81,10 @@ type shellModel struct {
 	clearing      bool
 	clearInput    []tea.Msg
 	output        *shellOutput
+	colorProfile  colorprofile.Profile
+	promptColor   string
+	promptStyled  bool
+	cursorColor   color.Color
 }
 
 type pagePrintedMsg struct{}
@@ -94,7 +101,9 @@ func runShell(session *interpreter.Session) error {
 	input := newShellInput(session)
 	output, writer := newShellOutput(os.Stdout)
 	defer close(output.done)
-	if _, err := tea.NewProgram(shellModel{session: session, input: input, output: output}, tea.WithOutput(writer)).Run(); err != nil {
+	m := shellModel{session: session, input: input, output: output, colorProfile: localColorProfile()}
+	m.syncPromptStyle()
+	if _, err := tea.NewProgram(m, tea.WithOutput(writer)).Run(); err != nil {
 		return fmt.Errorf("run interactive prompt: %w", err)
 	}
 	return nil
@@ -110,6 +119,7 @@ func newShellInput(session *interpreter.Session) textinput.Model {
 func (m shellModel) Init() tea.Cmd { return textinput.Blink }
 
 func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.syncPromptStyle()
 	if _, ok := msg.(screenClearedMsg); ok {
 		pending := m.clearInput
 		m.clearing = false
@@ -133,6 +143,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pageBusy = false
 		if m.page == "" || m.pageQuit {
 			m.page = ""
+			m.pageSpans = nil
 			m.paging = false
 			m.pageQueue = nil
 			m.pageQuit = false
@@ -175,7 +186,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.input.SetValue("")
 				if m.passwordStage == 1 {
 					if password == "" {
-						return m, tea.Println("% Password must not be empty.")
+						return m, tea.Println(m.colorText("% Password must not be empty.", "error"))
 					}
 					m.passwordFirst = password
 					m.passwordStage = 2
@@ -184,14 +195,14 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				if password != m.passwordFirst {
 					m.resetPassword()
-					return m, tea.Println("% Passwords do not match.")
+					return m, tea.Println(m.colorText("% Passwords do not match.", "error"))
 				}
 				err := m.session.SetPassword(password)
 				m.resetPassword()
 				if err != nil {
-					return m, tea.Println("% " + err.Error())
+					return m, tea.Println(m.colorText("% "+err.Error(), "error"))
 				}
-				return m, tea.Println("Password updated.")
+				return m, tea.Println(m.colorText("Password updated.", "success"))
 			}
 			var command tea.Cmd
 			m.input, command = m.input.Update(msg)
@@ -221,6 +232,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.nextPage(pageLine)
 			case "q", "ctrl+c":
 				m.page = ""
+				m.pageSpans = nil
 				m.paging = false
 				return m, nil
 			default:
@@ -276,7 +288,8 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			line := m.input.Value()
-			transcript := m.input.Prompt + line
+			prompt := m.input.Prompt
+			transcript := prompt + line
 			sensitive := m.session.IsPasswordCommand(line)
 			if sensitive && len(strings.Fields(line)) > 1 {
 				transcript = m.input.Prompt + "password [redacted]"
@@ -309,7 +322,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					m.input.Prompt = m.session.Prompt()
 					if err != nil {
-						return m, tea.Println(transcript + "\n% " + err.Error())
+						return m, tea.Println(transcript + "\n" + m.colorText("% "+err.Error(), "error"))
 					}
 					return m, tea.Println(transcript + "\n" + strings.TrimSuffix(result.Output, "\n"))
 				}
@@ -322,10 +335,11 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.draft = ""
 			}
 			result, err := m.session.Execute(line)
+			m.syncPromptStyle()
 			m.input.Prompt = m.session.Prompt()
 			m.input.SetValue("")
 			if err != nil {
-				return m, tea.Println(transcript + "\n% " + err.Error())
+				return m, tea.Println(transcript + "\n" + m.colorText("% "+err.Error(), "error"))
 			}
 			if result.RequestPassword {
 				m.passwordStage = 1
@@ -359,15 +373,23 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if result.Output != "" {
 				transcript += "\n" + strings.TrimSuffix(result.Output, "\n")
 			}
+			spans := []interpreter.OutputSpan{{Start: 0, End: len(prompt), Role: "prompt"}}
+			offset := len(transcript) - len(strings.TrimSuffix(result.Output, "\n"))
+			for _, span := range result.Spans {
+				span.Start += offset
+				span.End += offset
+				spans = append(spans, span)
+			}
 			if result.PageOutput {
 				m.page = transcript
+				m.pageSpans = spans
 				return m.nextPage(pageScreen)
 			}
 			if result.Exit {
 				m.quit = true
-				return m, tea.Sequence(tea.Println(transcript), tea.Quit)
+				return m, tea.Sequence(tea.Println(m.render(transcript, spans)), tea.Quit)
 			}
-			return m, tea.Println(transcript)
+			return m, tea.Println(m.render(transcript, spans))
 		}
 	}
 	var command tea.Cmd
@@ -397,7 +419,16 @@ func (m shellModel) nextPage(advance pageAdvance) (tea.Model, tea.Cmd) {
 	}
 	page, rest := splitPage(m.page, width, rows)
 	m.page = rest
-	print := tea.Println(strings.TrimSuffix(page, "\n"))
+	print := tea.Println(m.render(strings.TrimSuffix(page, "\n"), m.pageSpans))
+	var remaining []interpreter.OutputSpan
+	for _, span := range m.pageSpans {
+		if span.End > len(page) {
+			span.Start = max(0, span.Start-len(page))
+			span.End -= len(page)
+			remaining = append(remaining, span)
+		}
+	}
+	m.pageSpans = remaining
 	if !m.paging && rest == "" {
 		return m, print
 	}
@@ -455,7 +486,7 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 	display := m.input.Prompt + m.input.Value()
 	flashChoices, err := m.session.FlashCompletion(before)
 	if err != nil {
-		return m, tea.Println(display + "\n% " + err.Error())
+		return m, tea.Println(display + "\n" + m.colorText("% "+err.Error(), "error"))
 	}
 	if help {
 		display = m.input.Prompt + before + "?" + string(line[position:])
@@ -475,7 +506,7 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 			fmt.Fprintf(&output, "\n%% %s", usage)
 		}
 		for _, choice := range choices {
-			fmt.Fprintf(&output, "\n  %s%s%s", choice.Value, strings.Repeat(" ", width-lipgloss.Width(choice.Value)+2), choice.Description)
+			fmt.Fprintf(&output, "\n  %s%s%s", m.colorText(choice.Value, "keyword"), strings.Repeat(" ", width-lipgloss.Width(choice.Value)+2), choice.Description)
 		}
 		if canExecute {
 			output.WriteString("\n  " + interpreter.ExecutableHint)
@@ -567,4 +598,36 @@ func (m shellModel) View() tea.View {
 		return tea.NewView("--More--")
 	}
 	return tea.NewView(m.input.View())
+}
+
+func (m *shellModel) syncPromptStyle() {
+	colors := m.session.Colors()
+	color := ""
+	if m.colorProfile >= colorprofile.ANSI && !colors.Disabled {
+		color = colors.Color("prompt")
+	}
+	if m.promptStyled && m.promptColor == color {
+		return
+	}
+	styles := m.input.Styles()
+	if !m.promptStyled {
+		m.cursorColor = styles.Cursor.Color
+	}
+	m.promptColor, m.promptStyled = color, true
+	styles.Focused.Prompt = promptStyle(colors, m.colorProfile)
+	styles.Blurred.Prompt = styles.Focused.Prompt
+	if color == "" {
+		styles.Cursor.Color = lipgloss.NoColor{}
+	} else {
+		styles.Cursor.Color = m.cursorColor
+	}
+	m.input.SetStyles(styles)
+}
+
+func (m shellModel) colorText(text, role string) string {
+	return colorText(text, role, m.session.Colors(), m.colorProfile)
+}
+
+func (m shellModel) render(text string, spans []interpreter.OutputSpan) string {
+	return renderSpans(text, spans, m.session.Colors(), m.colorProfile)
 }

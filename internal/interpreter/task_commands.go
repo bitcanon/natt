@@ -96,7 +96,7 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 		} else {
 			s.mode = taskMode
 		}
-		return Result{Output: fmt.Sprintf("Created task %d.\n", id)}, nil
+		return messageResult(fmt.Sprintf("Created task %d.\n", id), "success"), nil
 	}
 	if len(words) != 1 {
 		if s.mode == workProjectMode {

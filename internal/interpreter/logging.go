@@ -3,7 +3,6 @@ package interpreter
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/bitcanon/natt/internal/model"
 )
@@ -74,8 +73,13 @@ func (s *Session) showLogging(args []string) (Result, error) {
 	if cfg.Disabled {
 		status = "disabled"
 	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "Syslog logging: %s\n\n    Buffer logging: level %s, %d messages retained\n\nLog Buffer (%d bytes):\n\n", status, cfg.Level, len(lines), cfg.Size)
+	var out outputBuilder
+	out.field("Syslog logging: ", status, "")
+	out.WriteString("\n    ")
+	out.styled("Buffer logging:", "label")
+	fmt.Fprintf(&out, " level %s, %d messages retained\n\n", cfg.Level, len(lines))
+	out.styled(fmt.Sprintf("Log Buffer (%d bytes):", cfg.Size), "heading")
+	out.WriteString("\n\n")
 	if last > 0 && last < len(lines) {
 		lines = lines[len(lines)-last:]
 	}
@@ -88,5 +92,5 @@ func (s *Session) showLogging(args []string) (Result, error) {
 			fmt.Fprintln(&out, line)
 		}
 	}
-	return Result{Output: out.String()}, nil
+	return out.result(), nil
 }

@@ -117,7 +117,10 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 		if err != nil {
 			return model.Config{}, fmt.Errorf("line %d: %w", line, err)
 		}
-		if command == "exit" || command == "no" && !(s.mode == configMode && len(words) == 3 && strings.EqualFold(words[1], "logging") && strings.EqualFold(words[2], "on")) || command == "rename" || command == "task" {
+		validNo := s.mode == configMode && len(words) == 3 &&
+			(strings.EqualFold(words[1], "logging") && strings.EqualFold(words[2], "on") ||
+				strings.EqualFold(words[1], "color") && strings.EqualFold(words[2], "enable"))
+		if command == "exit" || command == "no" && !validNo || command == "rename" || command == "task" {
 			return model.Config{}, fmt.Errorf("line %d: command %q is not valid in a configuration file", line, words[0])
 		}
 		if s.mode == configMode && len(words) == 2 && (command == "project" || command == "tag" || command == "user") {
@@ -181,6 +184,14 @@ func Format(cfg model.Config) string {
 		out.WriteString("logging on\n")
 	}
 	fmt.Fprintf(&out, "logging buffered %s\nlogging buffered size %d\n", cfg.Logging.Level, cfg.Logging.Size)
+	if cfg.Colors.Disabled {
+		out.WriteString("no color enable\n")
+	}
+	for _, role := range model.ColorRoles() {
+		if color := cfg.Colors.Overrides[role]; color != "" {
+			fmt.Fprintf(&out, "color %s %s\n", role, color)
+		}
+	}
 	if cfg.NextTaskID != 0 {
 		fmt.Fprintf(&out, "next-task-id %d\n", cfg.NextTaskID)
 	}

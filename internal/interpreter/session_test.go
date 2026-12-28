@@ -576,7 +576,7 @@ func TestShowProjectsTable(t *testing.T) {
 		"--------- -------- --------------------------\n" +
 		"empty     active\n" +
 		"\nTotal: 1 projects\n"
-	if got := showProjects(withoutDescription, ""); got != want {
+	if got := showProjects(withoutDescription, "").Output; got != want {
 		t.Fatalf("project without description:\n%q\nwant:\n%q", got, want)
 	}
 
@@ -589,7 +589,7 @@ func TestShowProjectsTable(t *testing.T) {
 		"網路project completed 123456789012345678901234567\n" +
 		"中          active    test\n" +
 		"\nTotal: 2 projects\n"
-	if got := showProjects(projects, ""); got != want {
+	if got := showProjects(projects, "").Output; got != want {
 		t.Fatalf("wide project table:\n%q\nwant:\n%q", got, want)
 	}
 }
@@ -609,7 +609,7 @@ func TestShowTagsTable(t *testing.T) {
 	want = "NAME      DESCRIPTION\n" +
 		"--------- --------------------------\n" +
 		"\nTotal: 0 tags\n"
-	if got := showTagSummary(nil); got != want {
+	if got := showTagSummary(nil).Output; got != want {
 		t.Fatalf("empty tags:\n%q\nwant:\n%q", got, want)
 	}
 
@@ -622,7 +622,7 @@ func TestShowTagsTable(t *testing.T) {
 		"網路tagging 123456789012345678901234567\n" +
 		"中\n" +
 		"\nTotal: 2 tags\n"
-	if got := showTagSummary(tags); got != want {
+	if got := showTagSummary(tags).Output; got != want {
 		t.Fatalf("wide tag table:\n%q\nwant:\n%q", got, want)
 	}
 }

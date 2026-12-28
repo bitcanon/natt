@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"maps"
 	"reflect"
 	"sync"
 
@@ -77,6 +78,15 @@ func (r *Runtime) Running() model.Config {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.running.Clone()
+}
+
+// Colors returns an independent snapshot of terminal color preferences.
+func (r *Runtime) Colors() model.Colors {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	colors := r.running.Colors
+	colors.Overrides = maps.Clone(colors.Overrides)
+	return colors
 }
 
 // Update applies a successful change to running-config only.

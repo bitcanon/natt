@@ -42,6 +42,9 @@ func (s *Session) CompletionUsage(line string) string {
 		if s.mode == configMode && command == "task" {
 			return usageTask
 		}
+		if s.mode == configMode && command == "color" {
+			return usageColor
+		}
 		if s.mode == workProjectMode && command == "task" {
 			return usageWorkTask
 		}
@@ -93,6 +96,11 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 	}
 	if len(words) == 2 {
 		command, err := resolve(words[0], s.keywords())
+		if err == nil && command == "color" && s.mode == configMode {
+			if _, err := resolve(words[1], model.ColorRoles()); err == nil {
+				return []Completion{{"<#RRGGBB>", "Set a hexadecimal RGB color"}}
+			}
+		}
 		if err == nil && command == "copy" {
 			if _, err := resolve(words[1], []string{"running-config"}); err == nil {
 				return []Completion{{"<name>", "Save to flash with this name"}}
@@ -226,6 +234,9 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			if s.mode == workProjectMode && keyword == "task" {
 				description = workTaskDescription
 			}
+			if s.mode == configMode && keyword == "color" {
+				description = "Configure terminal colors"
+			}
 			if (s.mode == taskMode || s.mode == workTaskMode) && taskFieldDescriptions[keyword] != "" {
 				description = taskFieldDescriptions[keyword]
 			}
@@ -257,6 +268,14 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			choices = []Completion{useProjectChoice}
 		case len(words) == 2 && command == "configure":
 			choices = configureChoices
+		case len(words) == 2 && command == "color" && s.mode == configMode:
+			choices = colorRoleChoices()
+		case len(words) == 3 && command == "color" && s.mode == configMode:
+			if _, err := resolve(words[1], model.ColorRoles()); err == nil {
+				for _, color := range model.ColorNames() {
+					choices = append(choices, Completion{color, "Set this color"})
+				}
+			}
 		case len(words) == 2 && command == "logging" && s.mode == configMode:
 			choices = []Completion{{"on", "Enable logging"}, {"buffered", "Configure the log buffer"}}
 		case len(words) == 3 && command == "logging" && s.mode == configMode && matchesKeyword(words[1], "buffered"):
@@ -297,7 +316,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && command == "no":
 			switch s.mode {
 			case configMode:
-				choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"})
+				choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"color", "Reset or disable terminal colors"})
 			case projectMode, workProjectMode:
 				choices = removeProjectFieldChoices
 			case tagMode:
@@ -315,11 +334,13 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && s.mode == configMode && (command == "tag" || command == "user"):
 			choices = s.resourceChoices(command, editResourceDescriptions[command])
 		case len(words) == 3 && command == "no" && s.mode == configMode:
-			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "logging"})
+			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "color"})
 			if kind == "task" {
 				choices = s.taskChoices(taskDeleteDescription)
 			} else if kind == "logging" {
 				choices = []Completion{{"on", "Disable logging"}}
+			} else if kind == "color" {
+				choices = colorRoleChoices()
 			} else {
 				choices = s.resourceChoices(kind, deleteResourceDescriptions[kind])
 			}
@@ -408,6 +429,14 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].Value < matches[j].Value })
 	return matches
+}
+
+func colorRoleChoices() []Completion {
+	choices := []Completion{{"enable", "Enable or disable terminal colors"}}
+	for _, role := range model.ColorRoles() {
+		choices = append(choices, Completion{role, "Configure this color role"})
+	}
+	return choices
 }
 
 func matchesKeyword(word, keyword string) bool {

@@ -125,6 +125,7 @@ func (s *Session) Prompt() string {
 // Result contains a command's output and any interaction request.
 type Result struct {
 	Output               string
+	Spans                []OutputSpan
 	PageOutput           bool
 	Exit                 bool
 	ConfirmReload        bool
@@ -240,7 +241,7 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		}
 	case "no":
 		if s.mode == configMode && len(words) >= 2 {
-			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "logging"})
+			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "color"})
 			if err != nil {
 				return Result{}, err
 			}
@@ -259,9 +260,16 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 				}
 				return Result{}, s.runtime.Update(func(c *model.Config) error { c.Logging.Disabled = true; return nil })
 			}
+			if kind == "color" {
+				return Result{}, s.configureColor(words[2:], true)
+			}
 		}
 	case "logging":
 		return Result{}, s.configureLogging(words[1:])
+	case "color":
+		if s.mode == configMode {
+			return Result{}, s.configureColor(words[1:], false)
+		}
 	case "password":
 		if s.mode == userMode && len(words) == 1 && !s.loading {
 			return Result{RequestPassword: true}, nil
@@ -323,7 +331,7 @@ func (s *Session) keywords() []string {
 	case execMode:
 		return append(common, "show", "configure", "use", "write", "reload", "quit", "copy", "dir", "delete", "more")
 	case configMode:
-		return append(common, "project", "tag", "task", "user", "rename", "hostname", "logging", "no")
+		return append(common, "project", "tag", "task", "user", "rename", "hostname", "logging", "color", "no")
 	case projectMode:
 		if !s.loading {
 			common = append(common, "show")

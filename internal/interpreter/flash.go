@@ -152,7 +152,7 @@ func (s *Session) writeMemory() (Result, error) {
 	if err := s.event("SAVE", "Running configuration saved"); err != nil {
 		return Result{}, fmt.Errorf("configuration saved but logging failed: %w", err)
 	}
-	return Result{Output: "Configuration saved.\n"}, nil
+	return messageResult("Configuration saved.\n", "success"), nil
 }
 
 func (s *Session) saveFlash(name string, overwrite bool) (Result, error) {

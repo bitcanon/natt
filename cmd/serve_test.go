@@ -148,6 +148,7 @@ func TestSSHServerSessions(t *testing.T) {
 
 	admin := openTestSSHScreen(t, client, "xterm-256color")
 	admin.await("NATT# ")
+	admin.awaitColored("NATT#")
 	admin.awaitCursorBlink("NATT# ")
 	admin.send("ver")
 	admin.await("NATT# ver")
@@ -453,6 +454,29 @@ func (s *testSSHScreen) awaitCursorBlink(prompt string) {
 		case <-ticker.C:
 		case <-deadline:
 			s.t.Fatalf("cursor did not blink after %q; screen:\n%s", prompt, display)
+		}
+	}
+}
+
+func (s *testSSHScreen) awaitColored(text string) {
+	s.t.Helper()
+	deadline := time.After(5 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		display := ansi.Strip(s.screen.Render())
+		for row, line := range strings.Split(display, "\n") {
+			col := strings.Index(line, text)
+			if col >= 0 {
+				if cell := s.screen.CellAt(col, row); cell != nil && cell.Style.Fg == ansi.Cyan {
+					return
+				}
+			}
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			s.t.Fatalf("%q was not colored in SSH terminal", text)
 		}
 	}
 }

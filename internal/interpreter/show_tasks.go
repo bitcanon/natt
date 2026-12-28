@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bitcanon/natt/internal/model"
 )
@@ -15,7 +16,7 @@ func taskProject(task model.Task) string {
 	return task.Project
 }
 
-func showTask(task model.Task) string {
+func showTask(task model.Task) Result {
 	due, notes, tags := task.Due, task.Notes, strings.Join(task.Tags, ", ")
 	if due == "" {
 		due = "-"
@@ -26,8 +27,17 @@ func showTask(task model.Task) string {
 	if tags == "" {
 		tags = "-"
 	}
-	return fmt.Sprintf("Task: %d\n\nTitle:    %s\nStatus:   %s\nPriority: %s\nProject:  %s\nDue:      %s\nTags:     %s\nNotes:    %s\n",
-		task.ID, task.Title, task.Status, task.Priority, taskProject(task), due, tags, notes)
+	var out outputBuilder
+	out.field("Task: ", strconv.Itoa(task.ID), "task-id")
+	out.WriteByte('\n')
+	out.field("Title:    ", task.Title, "")
+	out.field("Status:   ", string(task.Status), statusRole(string(task.Status)))
+	out.field("Priority: ", string(task.Priority), priorityRole(string(task.Priority)))
+	out.field("Project:  ", taskProject(task), "")
+	out.field("Due:      ", due, dueRole(task.Due, task.Status, time.Now()))
+	out.field("Tags:     ", tags, "")
+	out.field("Notes:    ", notes, "")
+	return out.result()
 }
 
 func showTasks(cfg model.Config, args []string, projectScope string) (Result, error) {
@@ -94,5 +104,21 @@ func showTasks(cfg model.Config, args []string, projectScope string) (Result, er
 		rows = append(rows, []string{strconv.Itoa(task.ID), string(task.Status), string(task.Priority), taskProject(task), due, task.Title})
 	}
 	columns := []tableColumn{{"ID", 3}, {"STATUS", 11}, {"PRIORITY", 8}, {"PROJECT", 9}, {"DUE", 10}, {"TITLE", 26}}
-	return Result{Output: fmt.Sprintf("%s\nTotal: %d tasks\n", formatTable(columns, rows), len(rows))}, nil
+	now := time.Now()
+	result := formatTable(columns, rows, func(column int, row []string) string {
+		switch column {
+		case 0:
+			return "task-id"
+		case 1:
+			return statusRole(row[column])
+		case 2:
+			return priorityRole(row[column])
+		case 4:
+			return dueRole(row[column], model.TaskStatus(row[1]), now)
+		default:
+			return ""
+		}
+	})
+	result.Output += fmt.Sprintf("\nTotal: %d tasks\n", len(rows))
+	return result, nil
 }

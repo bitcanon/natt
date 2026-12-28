@@ -44,7 +44,7 @@ func (s *Session) show(args []string) (Result, error) {
 		if task == nil {
 			return Result{}, fmt.Errorf("task %d not found", id)
 		}
-		return Result{Output: showTask(*task)}, nil
+		return showTask(*task), nil
 	case "project":
 		isProjectName := false
 		if len(args) >= 2 {
@@ -66,14 +66,20 @@ func (s *Session) show(args []string) (Result, error) {
 					return Result{}, fmt.Errorf("invalid project status %q", args[2])
 				}
 			}
-			return Result{Output: showProjects(cfg.Projects, filter)}, nil
+			return showProjects(cfg.Projects, filter), nil
 		}
 		if len(args) != 2 {
 			return Result{}, fmt.Errorf(usageShowProject)
 		}
 		for _, project := range cfg.Projects {
 			if strings.EqualFold(project.Name, args[1]) {
-				return Result{Output: fmt.Sprintf("Project: %s\n\nDescription: %s\nStatus:      %s\nColor:       %s\n", project.Name, project.Description, project.Status, project.Color)}, nil
+				var out outputBuilder
+				out.field("Project: ", project.Name, "")
+				out.WriteByte('\n')
+				out.field("Description: ", project.Description, "")
+				out.field("Status:      ", string(project.Status), statusRole(string(project.Status)))
+				out.field("Color:       ", project.Color, "")
+				return out.result(), nil
 			}
 		}
 		return Result{}, fmt.Errorf("project %q not found", args[1])
@@ -87,14 +93,18 @@ func (s *Session) show(args []string) (Result, error) {
 				if len(args) != 2 {
 					return Result{}, fmt.Errorf(usageShowTag)
 				}
-				return Result{Output: fmt.Sprintf("Tag: %s\n\nDescription: %s\n", tag.Name, tag.Description)}, nil
+				var out outputBuilder
+				out.field("Tag: ", tag.Name, "")
+				out.WriteByte('\n')
+				out.field("Description: ", tag.Description, "")
+				return out.result(), nil
 			}
 		}
 		if matchesKeyword(args[1], "summary") {
 			if len(args) != 2 {
 				return Result{}, fmt.Errorf(usageShowTagSummary)
 			}
-			return Result{Output: showTagSummary(cfg.Tags)}, nil
+			return showTagSummary(cfg.Tags), nil
 		}
 		if len(args) != 2 {
 			return Result{}, fmt.Errorf(usageShowTag)
@@ -113,13 +123,19 @@ func (s *Session) show(args []string) (Result, error) {
 	case "startup-config":
 		return Result{Output: s.displayConfig(s.runtime.Startup())}, nil
 	case "version":
-		return Result{Output: s.showVersion(cfg)}, nil
+		text := s.showVersion(cfg)
+		return Result{Output: text, Spans: []OutputSpan{{Start: 0, End: len("NATT - Not Another Task Tool"), Role: "heading"}}}, nil
 	case "status":
 		state := "saved"
 		if s.runtime.Dirty() {
 			state = "unsaved changes"
 		}
-		return Result{Output: fmt.Sprintf("Hostname: %s\nConfiguration: %s\nProjects: %d\nTags: %d\n", cfg.Hostname, state, len(cfg.Projects), len(cfg.Tags))}, nil
+		var out outputBuilder
+		out.field("Hostname: ", cfg.Hostname, "")
+		out.field("Configuration: ", state, "")
+		out.field("Projects: ", fmt.Sprint(len(cfg.Projects)), "")
+		out.field("Tags: ", fmt.Sprint(len(cfg.Tags)), "")
+		return out.result(), nil
 	}
 	return Result{}, fmt.Errorf("unknown show command %q", command)
 }
@@ -184,7 +200,7 @@ func (s *Session) displayConfig(cfg model.Config) string {
 	return fmt.Sprintf("Building configuration...\nCurrent configuration : %d bytes\n%s", len(body), body)
 }
 
-func showProjects(projects []model.Project, filter string) string {
+func showProjects(projects []model.Project, filter string) Result {
 	var rows [][]string
 	for _, p := range projects {
 		if filter == "" || string(p.Status) == filter {
@@ -192,16 +208,25 @@ func showProjects(projects []model.Project, filter string) string {
 		}
 	}
 	columns := []tableColumn{{"NAME", 9}, {"STATUS", 8}, {"DESCRIPTION", 26}}
-	return fmt.Sprintf("%s\nTotal: %d projects\n", formatTable(columns, rows), len(rows))
+	result := formatTable(columns, rows, func(column int, row []string) string {
+		if column == 1 {
+			return statusRole(row[column])
+		}
+		return ""
+	})
+	result.Output += fmt.Sprintf("\nTotal: %d projects\n", len(rows))
+	return result
 }
 
-func showTagSummary(tags []model.Tag) string {
+func showTagSummary(tags []model.Tag) Result {
 	var rows [][]string
 	for _, tag := range tags {
 		rows = append(rows, []string{tag.Name, tag.Description})
 	}
 	columns := []tableColumn{{"NAME", 9}, {"DESCRIPTION", 26}}
-	return fmt.Sprintf("%s\nTotal: %d tags\n", formatTable(columns, rows), len(rows))
+	result := formatTable(columns, rows, nil)
+	result.Output += fmt.Sprintf("\nTotal: %d tags\n", len(rows))
+	return result
 }
 
 type tableColumn struct {
@@ -210,7 +235,7 @@ type tableColumn struct {
 }
 
 // formatTable renders the default style for tabular output.
-func formatTable(columns []tableColumn, rows [][]string) string {
+func formatTable(columns []tableColumn, rows [][]string, cellRole func(int, []string) string) Result {
 	widths := make([]int, len(columns))
 	headers := make([]string, len(columns))
 	separators := make([]string, len(columns))
@@ -227,8 +252,8 @@ func formatTable(columns []tableColumn, rows [][]string) string {
 		separators[i] = strings.Repeat("-", width)
 	}
 
-	var out strings.Builder
-	writeRow := func(values []string) {
+	var out outputBuilder
+	writeRow := func(values []string, header bool, data bool) {
 		last := len(values) - 1
 		for last > 0 && values[last] == "" {
 			last--
@@ -237,17 +262,23 @@ func formatTable(columns []tableColumn, rows [][]string) string {
 			if i > 0 {
 				out.WriteByte(' ')
 			}
-			out.WriteString(values[i])
+			role := ""
+			if header {
+				role = "heading"
+			} else if data && cellRole != nil {
+				role = cellRole(i, values)
+			}
+			out.styled(values[i], role)
 			if i < last {
 				out.WriteString(strings.Repeat(" ", widths[i]-lipgloss.Width(values[i])))
 			}
 		}
 		out.WriteByte('\n')
 	}
-	writeRow(headers)
-	writeRow(separators)
+	writeRow(headers, true, false)
+	writeRow(separators, false, false)
 	for _, row := range rows {
-		writeRow(row)
+		writeRow(row, false, true)
 	}
-	return out.String()
+	return out.result()
 }

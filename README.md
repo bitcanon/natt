@@ -35,6 +35,45 @@ Use the status and summary views to list available resources.
 Application help and usage texts are maintained in
 `internal/interpreter/help_text.go`.
 
+## Terminal colors
+
+On terminals that support color, NATT highlights prompts, help keywords,
+table headings, field labels, statuses, task IDs, priorities, due dates, and
+selected messages. Colors are a shared configuration for local and SSH sessions:
+
+```text
+NATT# configure terminal
+NATT(config)# color status-completed green
+NATT(config)# color priority-high red
+NATT(config)# color due-today yellow
+NATT(config)# color task-id cyan
+NATT(config)# color due-future #40c080
+NATT(config)# color prompt magenta
+NATT(config)# no color enable
+NATT(config)# color enable
+NATT(config)# no color prompt
+NATT(config)# end
+NATT*# write memory
+```
+
+`no color enable` disables coloring, `color enable` enables it, and
+`no color <role>` restores that role's default. Use `color ?` and
+`color <role> ?` to see the available roles and colors. Supported colors are
+black, red, green, yellow, blue, magenta, cyan, and white, plus their
+`bright-` variants (for example, `bright-blue`). Task and project statuses
+share the corresponding status color. You can also use six-digit RGB codes
+such as `#40c080`; terminals with fewer colors use the closest available color.
+By default, high, normal, and low priorities are red, yellow, and green.
+For unfinished tasks, overdue dates are red, dates due today are yellow, and
+future dates are green. Dates use the server's local calendar day (or the
+local machine's when running `natt shell`); completed tasks' dates remain
+uncolored.
+
+The local shell also respects a nonempty `NO_COLOR` environment variable.
+SSH color support is detected from the client's terminal type; the shared
+configuration can disable it. Configuration displays and stored files remain
+plain text. Project `color` fields are separate from these terminal settings.
+
 ## Projects and tags
 
 ```text

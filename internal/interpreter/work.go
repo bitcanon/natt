@@ -51,5 +51,5 @@ func (s *Session) showWorkProject(args []string) (Result, error) {
 	if task == nil || !strings.EqualFold(taskProject(*task), s.name) {
 		return Result{}, fmt.Errorf("task %d not found", id)
 	}
-	return Result{Output: showTask(*task)}, nil
+	return showTask(*task), nil
 }
