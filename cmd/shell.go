@@ -459,7 +459,7 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 	}
 	if help {
 		display = m.input.Prompt + before + "?" + string(line[position:])
-		choices := append(m.session.ArgumentHelp(before), m.session.CompletionHelp(before)...)
+		choices := m.session.ContextHelp(before)
 		choices = append(choices, flashChoices...)
 		usage := m.session.CompletionUsage(before)
 		canExecute := position == len(line) && (strings.HasSuffix(before, " ") || strings.HasSuffix(before, "\t")) && m.session.CanExecute(before)

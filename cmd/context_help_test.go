@@ -17,43 +17,43 @@ func TestProjectStatusContextHelp(t *testing.T) {
 	input := textinput.New()
 	input.Prompt = session.Prompt()
 	input.Focus()
-	input.SetValue("show projects")
+	input.SetValue("show project status")
 	input.CursorEnd()
 	m := shellModel{session: session, input: input}
 
 	updated, print := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = updated.(shellModel)
-	expectedTab := tea.Println("NATT# show projects\n  active  archived  completed")
-	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show projects " {
+	expectedTab := tea.Println("NATT# show project status\n  active  archived  completed")
+	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show project status " {
 		t.Fatal("Tab did not retain the compact status list")
 	}
 
 	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = updated.(shellModel)
-	expectedTab = tea.Println("NATT# show projects \n  active  archived  completed")
-	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show projects " {
+	expectedTab = tea.Println("NATT# show project status \n  active  archived  completed")
+	if print == nil || !reflect.DeepEqual(print(), expectedTab()) || m.input.Value() != "show project status " {
 		t.Fatal("Tab after a space did not retain the compact status list")
 	}
 
 	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
-	expectedHelp := tea.Println("NATT# show projects ?\n" +
+	expectedHelp := tea.Println("NATT# show project status ?\n" +
 		"  active     show active projects\n" +
 		"  archived   show archived projects\n" +
 		"  completed  show completed projects\n" +
 		"  <cr>")
-	if print == nil || !reflect.DeepEqual(print(), expectedHelp()) || m.input.Value() != "show projects " {
+	if print == nil || !reflect.DeepEqual(print(), expectedHelp()) || m.input.Value() != "show project status " {
 		t.Fatal("context help did not show descriptions or retain the input")
 	}
 
-	m.input.SetValue("show projects aTAIL")
-	m.input.SetCursor(len("show projects a"))
+	m.input.SetValue("show project status aTAIL")
+	m.input.SetCursor(len("show project status a"))
 	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
-	expectedPartial := tea.Println("NATT# show projects a?TAIL\n" +
+	expectedPartial := tea.Println("NATT# show project status a?TAIL\n" +
 		"  active    show active projects\n" +
 		"  archived  show archived projects")
-	if print == nil || !reflect.DeepEqual(print(), expectedPartial()) || m.input.Value() != "show projects aTAIL" || m.input.Position() != len("show projects a") {
+	if print == nil || !reflect.DeepEqual(print(), expectedPartial()) || m.input.Value() != "show project status aTAIL" || m.input.Position() != len("show project status a") {
 		t.Fatal("partial context help did not filter choices or retain the cursor")
 	}
 
@@ -86,22 +86,26 @@ func TestProjectStatusContextHelp(t *testing.T) {
 	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
 	expectedNames := tea.Println("NATT*# show project ?\n" +
-		"  ab    Show project details\n" +
-		"  demo  Show project details\n" +
-		"  中    Show project details")
+		"  status  Show projects by status\n" +
+		"  <name>  Show project details")
 	if print == nil || !reflect.DeepEqual(print(), expectedNames()) || m.input.Value() != "show project " {
-		t.Fatal("resource help columns were not aligned")
+		t.Fatal("project syntax help was not concise")
+	}
+	if got := session.Complete("show project "); !reflect.DeepEqual(got, []string{"ab", "demo", "status", "中"}) {
+		t.Fatalf("project Tab completion did not retain resource names: %v", got)
 	}
 }
 
-func TestBriefContextHelp(t *testing.T) {
+func TestTagSummaryContextHelp(t *testing.T) {
 	session := interpreter.New(nruntime.New(model.Default()), "dev")
 	for _, tt := range []struct {
 		line string
 		want string
 	}{
-		{"show tag ", "NATT# show tag ?\n  brief  Show tags"},
-		{"show tag brief ", "NATT# show tag brief ?\n  <cr>"},
+		{"show tag ", "NATT# show tag ?\n" +
+			"  summary  Show all tags\n" +
+			"  <name>   Show tag details"},
+		{"show tag summary ", "NATT# show tag summary ?\n  <cr>"},
 	} {
 		input := textinput.New()
 		input.Prompt = session.Prompt()
@@ -123,11 +127,11 @@ func TestNoMatchingCompletionIsSilent(t *testing.T) {
 		input := textinput.New()
 		input.Prompt = session.Prompt()
 		input.Focus()
-		input.SetValue("show projects zTAIL")
-		input.SetCursor(len("show projects z"))
+		input.SetValue("show project status zTAIL")
+		input.SetCursor(len("show project status z"))
 		updated, command := (shellModel{session: session, input: input}).Update(key)
 		got := updated.(shellModel).input
-		if command != nil || got.Value() != "show projects zTAIL" || got.Position() != len("show projects z") {
+		if command != nil || got.Value() != "show project status zTAIL" || got.Position() != len("show project status z") {
 			t.Errorf("%s changed input or printed output", key.String())
 		}
 	}
@@ -493,16 +497,16 @@ func TestTaskContextHelpAndCompletion(t *testing.T) {
 	if _, err := session.Execute("end"); err != nil {
 		t.Fatal(err)
 	}
-	if got := session.Complete("show task "); !reflect.DeepEqual(got, []string{"1"}) {
+	if got := session.Complete("show task "); !reflect.DeepEqual(got, []string{"1", "status"}) {
 		t.Fatalf("show task completion: %v", got)
 	}
-	if got := session.Complete("show tasks "); !reflect.DeepEqual(got, []string{"all", "completed", "in-progress", "pending", "project", "tag"}) {
+	if got := session.Complete("show task status "); !reflect.DeepEqual(got, []string{"all", "completed", "in-progress", "pending", "project", "tag"}) {
 		t.Fatalf("show task filter choices: %v", got)
 	}
-	if got := session.Complete("show tasks project "); !reflect.DeepEqual(got, []string{"default", "home"}) {
+	if got := session.Complete("show task status project "); !reflect.DeepEqual(got, []string{"default", "home"}) {
 		t.Fatalf("task filter completion: %v", got)
 	}
-	if got := session.Complete("show tasks tag "); !reflect.DeepEqual(got, []string{"network"}) {
+	if got := session.Complete("show task status tag "); !reflect.DeepEqual(got, []string{"network"}) {
 		t.Fatalf("tag filter completion: %v", got)
 	}
 }
@@ -527,7 +531,9 @@ func TestWorkModeContextHelpAndCompletion(t *testing.T) {
 	input.SetValue("show task ")
 	input.CursorEnd()
 	updated, print := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
-	expected := tea.Println("NATT(project-home)*# show task ?\n  1  Show task details")
+	expected := tea.Println("NATT(project-home)*# show task ?\n" +
+		"  status  Show tasks by status\n" +
+		"  <id>    Show task details by ID")
 	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show task " {
 		t.Fatal("work-mode show task help did not list the current project's tasks")
 	}
@@ -535,15 +541,14 @@ func TestWorkModeContextHelpAndCompletion(t *testing.T) {
 	input.CursorEnd()
 	updated, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	expected = tea.Println("NATT(project-home)*# show ?\n" +
-		"  task   Show a task in this project\n" +
-		"  tasks  Show tasks in this project")
+		"  task  Show task status or details in this project")
 	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show " {
-		t.Fatal("work-mode show help did not include both task commands")
+		t.Fatal("work-mode show help did not show the task command")
 	}
-	input.SetValue("show tasks ")
+	input.SetValue("show task status ")
 	input.CursorEnd()
 	updated, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
-	expected = tea.Println("NATT(project-home)*# show tasks ?\n" +
+	expected = tea.Println("NATT(project-home)*# show task status ?\n" +
 		"  all          Show all tasks\n" +
 		"  completed    Show completed tasks\n" +
 		"  in-progress  Show tasks in progress\n" +
@@ -551,8 +556,8 @@ func TestWorkModeContextHelpAndCompletion(t *testing.T) {
 		"  project      Filter tasks by project\n" +
 		"  tag          Filter tasks by tag\n" +
 		"  <cr>")
-	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show tasks " {
-		t.Fatal("work-mode show tasks help did not show filters and <cr>")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show task status " {
+		t.Fatal("work-mode show task status help did not show filters and <cr>")
 	}
 	input.SetValue("task ")
 	input.CursorEnd()

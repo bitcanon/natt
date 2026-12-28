@@ -37,14 +37,12 @@ func TestShellCompletionAndError(t *testing.T) {
 	want := tea.Println("NATT# show ?\n" +
 		"  flash:          List files in flash\n" +
 		"  logging         Show event log\n" +
-		"  project         Show project details\n" +
-		"  projects        Show projects\n" +
+		"  project         Show project status or details\n" +
 		"  running-config  Show the running configuration\n" +
 		"  startup-config  Show the startup configuration\n" +
 		"  status          Show configuration status\n" +
-		"  tag             Show tags or tag details\n" +
-		"  task            Show a task\n" +
-		"  tasks           Show tasks\n" +
+		"  tag             Show tag summary or details\n" +
+		"  task            Show task status or details\n" +
 		"  version         Show the application version\n" +
 		"  <cr>")
 	if command == nil || !reflect.DeepEqual(command(), want()) || m.input.Value() != "show " {
@@ -325,7 +323,7 @@ func TestAmbiguousCompletionExtendsCommonPrefix(t *testing.T) {
 				t.Fatal("ambiguous choices were not printed")
 			}
 			if tt.name == "common prefix" {
-				expected := tea.Println("NATT# show t\n  tag  task  tasks")
+				expected := tea.Println("NATT# show t\n  tag  task")
 				if !reflect.DeepEqual(print(), expected()) {
 					t.Fatal("completion list did not retain the entered command")
 				}
@@ -489,7 +487,7 @@ func TestShowPager(t *testing.T) {
 		t.Fatal("short output unexpectedly started the pager")
 	}
 	m.height = 3
-	enter("show tasks")
+	enter("show task status")
 	if m.page == "" {
 		t.Fatal("non-configuration show output did not start the pager")
 	}
@@ -498,7 +496,7 @@ func TestShowPager(t *testing.T) {
 	updated, _ = m.Update(pagePrintedMsg{})
 	m = updated.(shellModel)
 	enter("work project default")
-	enter("sh tasks")
+	enter("sh task status")
 	if m.page == "" {
 		t.Fatal("project-mode show output did not start the pager")
 	}

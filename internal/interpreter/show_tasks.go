@@ -40,7 +40,7 @@ func showTasks(cfg model.Config, args []string, projectScope string) (Result, er
 		}
 		if filter == "project" || filter == "tag" {
 			if len(args) != 2 {
-				return Result{}, fmt.Errorf(usageShowTasks)
+				return Result{}, fmt.Errorf(usageShowTaskStatus)
 			}
 			value = args[1]
 			found := filter == "project" && strings.EqualFold(value, "default")
@@ -57,7 +57,7 @@ func showTasks(cfg model.Config, args []string, projectScope string) (Result, er
 				return Result{}, fmt.Errorf("%s %q not found", filter, value)
 			}
 		} else if len(args) != 1 {
-			return Result{}, fmt.Errorf(usageShowTasks)
+			return Result{}, fmt.Errorf(usageShowTaskStatus)
 		}
 	}
 

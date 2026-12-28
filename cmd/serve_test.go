@@ -285,7 +285,7 @@ func TestSSHServerSessions(t *testing.T) {
 	}
 	screen := openTestSSHScreen(t, reader, "vt100")
 	screen.await("NATT*# ")
-	screen.send("show projects\r")
+	screen.send("show project status\r")
 	screen.await("remote")
 	screen.send("configure terminal\r")
 	screen.await("% unknown command")

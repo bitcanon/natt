@@ -29,6 +29,9 @@ interactive shell; one-shot commands and piped input are not supported.
 In configuration mode, `project ?` and `tag ?` display usage, a command
 description, and existing names. Context help displays `<cr>` when the entered
 command can be executed by pressing Enter.
+For `show project`, `show task`, and `show tag`, `?` shows reserved subcommands
+and argument placeholders, while Tab continues to offer existing names and IDs.
+Use the status and summary views to list available resources.
 Application help and usage texts are maintained in
 `internal/interpreter/help_text.go`.
 
@@ -44,8 +47,8 @@ NATT(config-project)*# exit
 NATT(config)*# tag networking
 NATT(config-tag)*# description Network infrastructure
 NATT(config-tag)*# end
-NATT*# show projects
-NATT*# show tag brief
+NATT*# show project status
+NATT*# show tag summary
 NATT*# write memory
 NATT#
 ```
@@ -60,8 +63,9 @@ without leaving the mode, including any unsaved changes. Use `sh` for `show` or
 `st` for `status`; `s` is ambiguous.
 
 Other show commands include `show`, `show version`, `show status`,
-`show projects <status>`, `show project <name>`, `show tag <name>`,
-`show running-config`, and `show startup-config`.
+`show project status [filter]`, `show project <name>`,
+`show task status [filter]`, `show task <id>`, `show tag summary`,
+`show tag <name>`, `show running-config`, and `show startup-config`.
 
 `show version` displays the NATT version, session uptime and start time, the
 executing process's Go runtime and platform, and running-configuration counts.
@@ -71,11 +75,12 @@ address can be a wildcard such as `0.0.0.0`; the connection address is the
 specific server endpoint used by the current client. Session and server uptime
 are not machine uptime. Use `natt --version` for the concise version string.
 
-The word `brief` is reserved for listing in `show tag`; a tag with that name
-remains editable in configuration mode but cannot be shown individually.
+The words `status` and `summary` are reserved for these views; projects named
+`status` and tags named `summary` remain editable but cannot be shown
+individually.
 
 Tabular output uses headers and dashed separators by default. For example,
-`show projects` displays:
+`show project status` displays:
 
 ```text
 NAME      STATUS   DESCRIPTION
@@ -85,7 +90,7 @@ homelab   active   The Home Lab project
 Total: 1 projects
 ```
 
-`show tag brief` uses the same style:
+`show tag summary` uses the same style:
 
 ```text
 NAME      DESCRIPTION
@@ -174,7 +179,7 @@ NATT(config-task)*# notes "Schedule downtime first"
 NATT(config-task)*# status in-progress
 NATT(config-task)*# end
 NATT*# write memory
-NATT# show tasks
+NATT# show task status
 NATT# show task 1
 ```
 
@@ -192,18 +197,18 @@ configuration mode:
 
 ```text
 NATT# work project homelab
-NATT(project-homelab)# show tasks
+NATT(project-homelab)# show task status
 NATT(project-homelab)# task 1
 NATT(project-homelab-task-1)*# status completed
 NATT(project-homelab-task-1)*# exit
-NATT(project-homelab)*# show tasks completed
+NATT(project-homelab)*# show task status completed
 NATT(project-homelab)*# end
 NATT*# write memory
 ```
 
-`show tasks` lists the selected project's pending and in-progress tasks; use
+`show task status` lists the selected project's pending and in-progress tasks; use
 `all`, `pending`, `in-progress`, or `completed` to
-filter them. `show tasks` also supports project and tag filters, but never
+filter them. `show task status` also supports project and tag filters, but never
 lists tasks outside the selected project.
 `show task <id>` displays details, and `task <id>` opens a task for editing;
 both accept only tasks in the selected project. Project work mode also supports
@@ -217,7 +222,7 @@ editing commands continue to work. All changes remain unsaved until
 `write memory`.
 
 Tasks without an assigned project use the implicit `default` project, which
-does not appear in `show projects`. `project default` or `no project` clears
+does not appear in `show project status`. `project default` or `no project` clears
 an assignment. Use `work project default` to update unassigned tasks; the
 implicit project has no editable properties. A real project named `default`
 cannot be created. If an older
@@ -234,9 +239,9 @@ Tags cannot be deleted until their task assignments are removed. Deleting a
 project with tasks lists the associated task IDs and asks for confirmation;
 confirming deletes the project and those tasks from running-config.
 
-`show tasks` lists pending and in-progress tasks. Use `show tasks all`,
-`show tasks pending`, `show tasks in-progress`, or `show tasks completed` to
-choose a status. `show tasks project <name>` and `show tasks tag <name>` filter
+`show task status` lists pending and in-progress tasks. Use `show task status all`,
+`show task status pending`, `show task status in-progress`, or `show task status completed` to
+choose a status. `show task status project <name>` and `show task status tag <name>` filter
 the open tasks. `status completed` completes a task; `status pending` reopens
 it. `no task <id>` in configuration mode requests confirmation before deletion.
 

@@ -33,13 +33,12 @@ func (s *Session) showWorkProject(args []string) (Result, error) {
 	if len(args) == 0 {
 		return Result{}, fmt.Errorf(usageWorkShowTask)
 	}
-	command, err := resolve(args[0], []string{"task", "tasks"})
-	if err != nil {
+	if _, err := resolve(args[0], []string{"task"}); err != nil {
 		return Result{}, err
 	}
 	cfg := s.runtime.Running()
-	if command == "tasks" {
-		return showTasks(cfg, args[1:], s.name)
+	if len(args) >= 2 && matchesKeyword(args[1], "status") {
+		return showTasks(cfg, args[2:], s.name)
 	}
 	if len(args) != 2 {
 		return Result{}, fmt.Errorf(usageWorkShowTask)

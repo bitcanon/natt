@@ -34,7 +34,7 @@ func TestProjectWorkMode(t *testing.T) {
 	if !s.CanExecute(`work project "home lab" `) || s.Prompt() != "NATT# " {
 		t.Fatal("work mode preview changed the session or was rejected")
 	}
-	globalListing, err := s.Execute(`show tasks project "Home Lab"`)
+	globalListing, err := s.Execute(`show task status project "Home Lab"`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,13 +48,13 @@ func TestProjectWorkMode(t *testing.T) {
 		exclude []string
 	}{
 		{"show task 2", []string{"done home"}, nil},
-		{"show tasks", []string{"open home", "Total: 1 tasks"}, []string{"done home", "other project", "unassigned"}},
-		{"show tasks all", []string{"open home", "done home", "Total: 2 tasks"}, []string{"other project", "unassigned"}},
-		{"show tasks pen", []string{"open home", "Total: 1 tasks"}, []string{"done home", "other project"}},
-		{"show tasks completed", []string{"done home", "Total: 1 tasks"}, []string{"open home", "other project"}},
-		{"show tasks tag NETWORK", []string{"open home", "Total: 1 tasks"}, []string{"other project", "unassigned"}},
-		{`show tasks project "Home Lab"`, []string{"open home", "Total: 1 tasks"}, []string{"other project"}},
-		{"show tasks project other", []string{"Total: 0 tasks"}, []string{"other project", "open home"}},
+		{"show task status", []string{"open home", "Total: 1 tasks"}, []string{"done home", "other project", "unassigned"}},
+		{"show task status all", []string{"open home", "done home", "Total: 2 tasks"}, []string{"other project", "unassigned"}},
+		{"show task status pen", []string{"open home", "Total: 1 tasks"}, []string{"done home", "other project"}},
+		{"show task status completed", []string{"done home", "Total: 1 tasks"}, []string{"open home", "other project"}},
+		{"show task status tag NETWORK", []string{"open home", "Total: 1 tasks"}, []string{"other project", "unassigned"}},
+		{`show task status project "Home Lab"`, []string{"open home", "Total: 1 tasks"}, []string{"other project"}},
+		{"show task status project other", []string{"Total: 0 tasks"}, []string{"other project", "open home"}},
 	} {
 		result, err := s.Execute(tc.command)
 		if err != nil || !result.PageOutput {
@@ -72,14 +72,14 @@ func TestProjectWorkMode(t *testing.T) {
 			}
 		}
 	}
-	listing, err := s.Execute("show tasks")
+	listing, err := s.Execute("show task status")
 	if err != nil || listing.Output != globalListing.Output {
 		t.Fatalf("project task table differs from main-prompt listing: %v", err)
 	}
-	if !s.CanExecute("show tasks ") || !s.CanExecute("show tasks all ") || s.CanExecute("show tasks bogus ") {
-		t.Fatal("show tasks context help does not match syntax")
+	if !s.CanExecute("show task status ") || !s.CanExecute("show task status all ") || s.CanExecute("show task status bogus ") {
+		t.Fatal("show task status context help does not match syntax")
 	}
-	for _, line := range []string{"task new forbidden", "no task 1", "task 3", "show task 3", "show task brief", "show task b", "show task brief completed", "show tasks bogus", "show tasks tag missing", "show tasks all extra"} {
+	for _, line := range []string{"task new forbidden", "no task 1", "task 3", "show task 3", "show task brief", "show task b", "show task brief completed", "show task status bogus", "show task status tag missing", "show task status all extra"} {
 		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(before, r.Running()) {
 			t.Errorf("%q changed state or succeeded: %v", line, err)
 		}
@@ -89,11 +89,11 @@ func TestProjectWorkMode(t *testing.T) {
 		want []string
 	}{
 		{"task ", []string{"1", "2"}},
-		{"show task ", []string{"1", "2"}},
-		{"show ", []string{"task", "tasks"}},
-		{"show tasks ", []string{"all", "completed", "in-progress", "pending", "project", "tag"}},
-		{"show tasks project ", []string{"Home Lab", "default", "other"}},
-		{"show tasks tag ", []string{"network"}},
+		{"show task ", []string{"1", "2", "status"}},
+		{"show ", []string{"task"}},
+		{"show task status ", []string{"all", "completed", "in-progress", "pending", "project", "tag"}},
+		{"show task status project ", []string{"Home Lab", "default", "other"}},
+		{"show task status tag ", []string{"network"}},
 	} {
 		if got := s.Complete(tc.line); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("completion %q = %v, want %v", tc.line, got, tc.want)
@@ -143,7 +143,7 @@ func TestDefaultProjectWorkMode(t *testing.T) {
 	if s.Prompt() != "NATT(project-default)# " {
 		t.Fatalf("default prompt: %q", s.Prompt())
 	}
-	result, err := s.Execute("show tasks")
+	result, err := s.Execute("show task status")
 	if err != nil || !strings.Contains(result.Output, "default task") || strings.Contains(result.Output, "other task") || !result.PageOutput {
 		t.Fatalf("default tasks: %q, %v", result.Output, err)
 	}

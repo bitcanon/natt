@@ -17,7 +17,7 @@ func (s *Session) show(args []string) (Result, error) {
 		}
 		return Result{Output: showHelp}, nil
 	}
-	choices := []string{"version", "status", "projects", "project", "tag", "tasks", "task", "running-config", "startup-config"}
+	choices := []string{"version", "status", "project", "task", "tag", "running-config", "startup-config"}
 	if s.mode == execMode && !s.readOnly() {
 		choices = append(choices, "flash:", "logging")
 	}
@@ -30,6 +30,9 @@ func (s *Session) show(args []string) (Result, error) {
 	case "logging":
 		return s.showLogging(args[1:])
 	case "task":
+		if len(args) >= 2 && matchesKeyword(args[1], "status") {
+			return showTasks(cfg, args[2:], "")
+		}
 		if len(args) != 2 {
 			return Result{}, fmt.Errorf(usageShowTask)
 		}
@@ -42,21 +45,29 @@ func (s *Session) show(args []string) (Result, error) {
 			return Result{}, fmt.Errorf("task %d not found", id)
 		}
 		return Result{Output: showTask(*task)}, nil
-	case "tasks":
-		return showTasks(cfg, args[1:], "")
-	case "projects":
-		if len(args) > 2 {
-			return Result{}, fmt.Errorf(usageShowProjects)
-		}
-		filter := ""
-		if len(args) == 2 {
-			filter, err = resolve(args[1], []string{"active", "completed", "archived"})
-			if err != nil {
-				return Result{}, fmt.Errorf("invalid project status %q", args[1])
+	case "project":
+		isProjectName := false
+		if len(args) >= 2 {
+			for _, project := range cfg.Projects {
+				if strings.EqualFold(project.Name, args[1]) {
+					isProjectName = true
+					break
+				}
 			}
 		}
-		return Result{Output: showProjects(cfg.Projects, filter)}, nil
-	case "project":
+		if len(args) >= 2 && (strings.EqualFold(args[1], "status") || !isProjectName && matchesKeyword(args[1], "status")) {
+			if len(args) > 3 {
+				return Result{}, fmt.Errorf(usageShowProject)
+			}
+			filter := ""
+			if len(args) == 3 {
+				filter, err = resolve(args[2], []string{"active", "completed", "archived"})
+				if err != nil {
+					return Result{}, fmt.Errorf("invalid project status %q", args[2])
+				}
+			}
+			return Result{Output: showProjects(cfg.Projects, filter)}, nil
+		}
 		if len(args) != 2 {
 			return Result{}, fmt.Errorf(usageShowProject)
 		}
@@ -70,20 +81,20 @@ func (s *Session) show(args []string) (Result, error) {
 		if len(args) < 2 {
 			return Result{}, fmt.Errorf(usageShowTag)
 		}
-		brief := strings.EqualFold(args[1], "brief")
+		summary := strings.EqualFold(args[1], "summary")
 		for _, tag := range cfg.Tags {
-			if !brief && strings.EqualFold(tag.Name, args[1]) {
+			if !summary && strings.EqualFold(tag.Name, args[1]) {
 				if len(args) != 2 {
 					return Result{}, fmt.Errorf(usageShowTag)
 				}
 				return Result{Output: fmt.Sprintf("Tag: %s\n\nDescription: %s\n", tag.Name, tag.Description)}, nil
 			}
 		}
-		if _, err := resolve(args[1], []string{"brief"}); err == nil {
+		if matchesKeyword(args[1], "summary") {
 			if len(args) != 2 {
-				return Result{}, fmt.Errorf(usageShowTags)
+				return Result{}, fmt.Errorf(usageShowTagSummary)
 			}
-			return Result{Output: showTags(cfg.Tags)}, nil
+			return Result{Output: showTagSummary(cfg.Tags)}, nil
 		}
 		if len(args) != 2 {
 			return Result{}, fmt.Errorf(usageShowTag)
@@ -184,7 +195,7 @@ func showProjects(projects []model.Project, filter string) string {
 	return fmt.Sprintf("%s\nTotal: %d projects\n", formatTable(columns, rows), len(rows))
 }
 
-func showTags(tags []model.Tag) string {
+func showTagSummary(tags []model.Tag) string {
 	var rows [][]string
 	for _, tag := range tags {
 		rows = append(rows, []string{tag.Name, tag.Description})

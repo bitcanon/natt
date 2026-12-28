@@ -41,10 +41,10 @@ func TestProjectsTagsAndModes(t *testing.T) {
 		command string
 		want    string
 	}{
-		{"show projects", "HomeLab"},
-		{"show projects active", "My Home Lab"},
+		{"show project status", "HomeLab"},
+		{"show project status active", "My Home Lab"},
 		{"show project HOMELAB", "Status:      active"},
-		{"show tag brief", "Network infrastructure"},
+		{"show tag summary", "Network infrastructure"},
 		{"show tag network", "Network infrastructure"},
 		{"show version", "NATT Software, Version v1"},
 		{"show status", "unsaved changes"},
@@ -54,7 +54,7 @@ func TestProjectsTagsAndModes(t *testing.T) {
 			t.Errorf("%s: %q, %v", tc.command, result.Output, err)
 		}
 	}
-	if result, err := s.Execute("show projects completed"); err != nil || strings.Contains(result.Output, "HomeLab") {
+	if result, err := s.Execute("show project status completed"); err != nil || strings.Contains(result.Output, "HomeLab") {
 		t.Fatalf("status filter: %q, %v", result.Output, err)
 	}
 	if _, err := s.Execute("show project missing"); err == nil {
@@ -458,7 +458,7 @@ func TestCompletionAndQuoting(t *testing.T) {
 	}
 }
 
-func TestShowProjectsAndTagBrief(t *testing.T) {
+func TestShowProjectStatusAndTagSummary(t *testing.T) {
 	cfg := model.Config{
 		Hostname: "NATT",
 		Projects: []model.Project{
@@ -466,7 +466,7 @@ func TestShowProjectsAndTagBrief(t *testing.T) {
 			{Name: "b", Status: model.ProjectArchived, Description: "short project"},
 		},
 		Tags: []model.Tag{
-			{Name: "brief", Description: "reserved tag"},
+			{Name: "summary", Description: "reserved tag"},
 			{Name: "b", Description: "short tag"},
 		},
 	}
@@ -475,13 +475,13 @@ func TestShowProjectsAndTagBrief(t *testing.T) {
 		command string
 		want    string
 	}{
-		{"show projects", "Total: 2 projects"},
-		{"show PROJECTS arch", "Total: 1 projects"},
-		{"show projects aC", "brief project"},
+		{"show project status", "Total: 2 projects"},
+		{"show PROJECT status arch", "Total: 1 projects"},
+		{"show project status aC", "brief project"},
 		{"show project brief", "Project: brief\n"},
 		{"show project b", "Project: b\n"},
-		{"show tag brief", "Total: 2 tags"},
-		{"show tag bri", "Total: 2 tags"},
+		{"show tag summary", "Total: 2 tags"},
+		{"show tag sum", "Total: 2 tags"},
 		{"show tag b", "Tag: b\n"},
 	} {
 		result, err := s.Execute(tc.command)
@@ -490,9 +490,9 @@ func TestShowProjectsAndTagBrief(t *testing.T) {
 		}
 	}
 	for _, command := range []string{
-		"show proj", "show tags", "show projects invalid",
-		"show projects active extra", "show tag brief extra",
-		"show project brief active",
+		"show proj", "show projects", "show tasks", "show tags", "show project status invalid",
+		"show project status active extra", "show tag summary extra",
+		"show project brief active", "show tag summaryx", "show tag summary active",
 	} {
 		if _, err := s.Execute(command); err == nil {
 			t.Errorf("%q unexpectedly succeeded", command)
@@ -502,12 +502,12 @@ func TestShowProjectsAndTagBrief(t *testing.T) {
 		input string
 		want  []string
 	}{
-		{"show project ", []string{"b", "brief"}},
-		{"show tag ", []string{"b", "brief"}},
-		{"show projects ", []string{"active", "archived", "completed"}},
+		{"show project ", []string{"b", "brief", "status"}},
+		{"show tag ", []string{"b", "summary"}},
+		{"show project status ", []string{"active", "archived", "completed"}},
 		{"show project bri ", nil},
 		{"show project b ", nil},
-		{"show tag brief ", nil},
+		{"show tag summary ", nil},
 	} {
 		if got := s.Complete(tc.input); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("completion for %q = %v, want %v", tc.input, got, tc.want)
@@ -522,7 +522,7 @@ func TestCanExecuteDoesNotModifySessionOrStore(t *testing.T) {
 	s.SetStore(store)
 	execute(t, s, "configure terminal", "project demo", "end")
 	before, startup, prompt := r.Running(), r.Startup(), s.Prompt()
-	for _, line := range []string{"write memory ", "reload ", "configure terminal ", "exit ", "show projects "} {
+	for _, line := range []string{"write memory ", "reload ", "configure terminal ", "exit ", "show project status "} {
 		if !s.CanExecute(line) {
 			t.Errorf("%q should be executable", line)
 		}
@@ -552,18 +552,18 @@ func TestShowProjectsTable(t *testing.T) {
 		"homelab   active   The Home Lab project\n" +
 		"\nTotal: 1 projects\n"
 	single := New(nruntime.New(model.Config{Hostname: "NATT", Projects: cfg.Projects[:1]}), "v1")
-	result, err := single.Execute("show projects")
+	result, err := single.Execute("show project status")
 	if err != nil || result.Output != want {
 		t.Fatalf("projects: %v\n%q\nwant:\n%q", err, result.Output, want)
 	}
 
 	s := New(nruntime.New(cfg), "v1")
-	result, err = s.Execute("show projects active")
+	result, err = s.Execute("show project status active")
 	if err != nil || result.Output != want {
 		t.Fatalf("filtered projects: %v\n%q\nwant:\n%q", err, result.Output, want)
 	}
 
-	result, err = s.Execute("show projects completed")
+	result, err = s.Execute("show project status completed")
 	want = "NAME      STATUS   DESCRIPTION\n" +
 		"--------- -------- --------------------------\n" +
 		"\nTotal: 0 projects\n"
@@ -597,7 +597,7 @@ func TestShowProjectsTable(t *testing.T) {
 func TestShowTagsTable(t *testing.T) {
 	cfg := model.Config{Hostname: "NATT", Tags: []model.Tag{{Name: "network", Description: "Networking Stuff"}}}
 	s := New(nruntime.New(cfg), "v1")
-	result, err := s.Execute("show tag brief")
+	result, err := s.Execute("show tag summary")
 	want := "NAME      DESCRIPTION\n" +
 		"--------- --------------------------\n" +
 		"network   Networking Stuff\n" +
@@ -609,7 +609,7 @@ func TestShowTagsTable(t *testing.T) {
 	want = "NAME      DESCRIPTION\n" +
 		"--------- --------------------------\n" +
 		"\nTotal: 0 tags\n"
-	if got := showTags(nil); got != want {
+	if got := showTagSummary(nil); got != want {
 		t.Fatalf("empty tags:\n%q\nwant:\n%q", got, want)
 	}
 
@@ -622,7 +622,7 @@ func TestShowTagsTable(t *testing.T) {
 		"網路tagging 123456789012345678901234567\n" +
 		"中\n" +
 		"\nTotal: 2 tags\n"
-	if got := showTags(tags); got != want {
+	if got := showTagSummary(tags); got != want {
 		t.Fatalf("wide tag table:\n%q\nwant:\n%q", got, want)
 	}
 }

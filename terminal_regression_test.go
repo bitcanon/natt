@@ -108,11 +108,11 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 			waitFor("initial prompt", func(display string) bool {
 				return activePrompt(display, "NATT# ")
 			})
-			if _, err := io.WriteString(stdin, "show tasks\r"); err != nil {
+			if _, err := io.WriteString(stdin, "show task status\r"); err != nil {
 				t.Fatal(err)
 			}
 			waitFor("tasks pager", func(display string) bool {
-				return strings.Contains(display, "--More--") && strings.Contains(display, "NATT# show tasks")
+				return strings.Contains(display, "--More--") && strings.Contains(display, "NATT# show task status")
 			})
 			if _, err := io.WriteString(stdin, "q"); err != nil {
 				t.Fatal(err)

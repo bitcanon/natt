@@ -38,14 +38,14 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 		present []string
 		absent  []string
 	}{
-		{"show tasks", []string{"Replace core switch", "in-progress", "homelab"}, []string{"Pay invoice"}},
-		{"show tasks pending", []string{"Total: 0 tasks"}, []string{"Replace core switch", "Pay invoice"}},
-		{"show tasks in-progress", []string{"Replace core switch"}, []string{"Pay invoice"}},
-		{"show tasks completed", []string{"Pay invoice", "default"}, []string{"Replace core switch"}},
-		{"show tasks all", []string{"Replace core switch", "Pay invoice", "Total: 2 tasks"}, nil},
-		{"show tasks project homelab", []string{"Replace core switch"}, []string{"Pay invoice"}},
-		{"show tasks tag NETWORKING", []string{"Replace core switch"}, []string{"Pay invoice"}},
-		{"show tasks project default", []string{"Total: 0 tasks"}, []string{"Pay invoice"}},
+		{"show task status", []string{"Replace core switch", "in-progress", "homelab"}, []string{"Pay invoice"}},
+		{"show task status pending", []string{"Total: 0 tasks"}, []string{"Replace core switch", "Pay invoice"}},
+		{"show task status in-progress", []string{"Replace core switch"}, []string{"Pay invoice"}},
+		{"show task status completed", []string{"Pay invoice", "default"}, []string{"Replace core switch"}},
+		{"show task status all", []string{"Replace core switch", "Pay invoice", "Total: 2 tasks"}, nil},
+		{"show task status project homelab", []string{"Replace core switch"}, []string{"Pay invoice"}},
+		{"show task status tag NETWORKING", []string{"Replace core switch"}, []string{"Pay invoice"}},
+		{"show task status project default", []string{"Total: 0 tasks"}, []string{"Pay invoice"}},
 		{"show task 1", []string{"Replace core switch", "Schedule downtime first", "networking", "2027-01-15"}, nil},
 	} {
 		result, err := s.Execute(tc.command)
@@ -64,14 +64,14 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 			}
 		}
 	}
-	for _, command := range []string{"show task 99", "show tasks project missing", "show tasks tag missing", "show tasks all extra"} {
+	for _, command := range []string{"show task 99", "show task status project missing", "show task status tag missing", "show task status all extra"} {
 		if _, err := s.Execute(command); err == nil {
 			t.Errorf("accepted %q", command)
 		}
 	}
 
 	execute(t, s, "configure terminal", "task 2", "status pending", "end")
-	if result, err := s.Execute("show tasks pending"); err != nil || !strings.Contains(result.Output, "Pay invoice") {
+	if result, err := s.Execute("show task status pending"); err != nil || !strings.Contains(result.Output, "Pay invoice") {
 		t.Fatal("reopened task was not shown as pending")
 	}
 	execute(t, s, "configure terminal", "task 2", "status completed", "end")
@@ -325,7 +325,7 @@ func TestLegacyDefaultProjectCanBeRenamedSafely(t *testing.T) {
 func TestShowTasksTable(t *testing.T) {
 	s := New(nruntime.New(model.Default()), "v1")
 	execute(t, s, "configure terminal", "task new example", "end")
-	result, err := s.Execute("show tasks")
+	result, err := s.Execute("show task status")
 	want := "ID  STATUS      PRIORITY PROJECT   DUE        TITLE\n" +
 		"--- ----------- -------- --------- ---------- --------------------------\n" +
 		"1   pending     normal   default   -          example\n" +
@@ -333,7 +333,7 @@ func TestShowTasksTable(t *testing.T) {
 	if err != nil || result.Output != want {
 		t.Fatalf("task table: %v\n%q\nwant:\n%q", err, result.Output, want)
 	}
-	result, err = s.Execute("show tasks project DEFAULT")
+	result, err = s.Execute("show task status project DEFAULT")
 	if err != nil || result.Output != want {
 		t.Fatalf("default project filter: %v\n%q\nwant:\n%q", err, result.Output, want)
 	}

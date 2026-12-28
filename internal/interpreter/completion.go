@@ -117,6 +117,36 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 	return nil
 }
 
+// ContextHelp returns concise syntax help while preserving dynamic Tab completion.
+func (s *Session) ContextHelp(line string) []Completion {
+	if strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
+		words := strings.Fields(line)
+		if len(words) == 2 && matchesKeyword(words[0], "show") {
+			sub, err := resolve(words[1], []string{"project", "tag", "task"})
+			if err == nil && (s.mode == execMode || s.mode == workProjectMode && sub == "task") {
+				switch sub {
+				case "project":
+					return []Completion{
+						{"status", "Show projects by status"},
+						{"<name>", "Show project details"},
+					}
+				case "tag":
+					return []Completion{
+						{"summary", "Show all tags"},
+						{"<name>", "Show tag details"},
+					}
+				case "task":
+					return []Completion{
+						{"status", "Show tasks by status"},
+						{"<id>", "Show task details by ID"},
+					}
+				}
+			}
+		}
+	}
+	return append(s.ArgumentHelp(line), s.CompletionHelp(line)...)
+}
+
 // CanExecute checks a command without modifying the session or its store.
 func (s *Session) CanExecute(line string) bool {
 	if strings.TrimSpace(line) == "" {
@@ -202,7 +232,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			}
 		case len(words) == 2 && command == "show":
 			if s.mode == workProjectMode {
-				choices = []Completion{workShowTaskChoice, workShowTasksChoice}
+				choices = []Completion{workShowTaskChoice}
 			} else if s.mode == execMode {
 				choices = showChoices
 				if !s.readOnly() {
@@ -304,37 +334,44 @@ func (s *Session) CompletionHelp(line string) []Completion {
 					}
 				}
 			}
-		case len(words) == 3 && command == "show" && s.mode == workProjectMode:
-			sub, _ := resolve(words[1], []string{"task", "tasks"})
-			switch sub {
-			case "task":
-				choices = s.taskChoices(taskShowDescription)
-			case "tasks":
-				choices = taskFilterChoices
-			}
-		case len(words) == 3 && command == "show" && s.mode == execMode:
-			sub, _ := resolve(words[1], []string{"projects", "project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
-			switch sub {
-			case "projects":
-				choices = showProjectStatusChoices
-			case "project":
-				choices = s.resourceChoices(sub, showResourceDescriptions[sub])
-			case "tag":
-				choices = append(choices, Completion{"brief", showTagBriefDescription})
-				for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
-					if !strings.EqualFold(choice.Value, "brief") {
-						choices = append(choices, choice)
+		case len(words) == 3 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
+			sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
+			if sub == "task" {
+				choices = append([]Completion{{"status", "Show tasks by status"}}, s.taskChoices(taskShowDescription)...)
+			} else if s.mode == execMode {
+				switch sub {
+				case "project":
+					choices = []Completion{{"status", "Show projects by status"}}
+					for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
+						if !strings.EqualFold(choice.Value, "status") {
+							choices = append(choices, choice)
+						}
+					}
+				case "tag":
+					choices = []Completion{showTagSummaryChoice}
+					for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
+						if !strings.EqualFold(choice.Value, "summary") {
+							choices = append(choices, choice)
+						}
 					}
 				}
-			case "task":
-				choices = s.taskChoices(taskShowDescription)
-			case "tasks":
-				choices = taskFilterChoices
 			}
 		case len(words) == 4 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
-			sub, _ := resolve(words[1], []string{"projects", "project", "tag", "tasks", "task", "version", "status", "running-config", "startup-config"})
-			if sub == "tasks" {
-				filter, _ := resolve(words[2], []string{"all", "pending", "in-progress", "completed", "project", "tag"})
+			sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
+			switch sub {
+			case "project":
+				if s.mode == execMode && matchesKeyword(words[2], "status") {
+					choices = projectStatusFilterChoices
+				}
+			case "task":
+				if matchesKeyword(words[2], "status") {
+					choices = taskStatusFilterChoices
+				}
+			}
+		case len(words) == 5 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
+			sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
+			if sub == "task" && matchesKeyword(words[2], "status") {
+				filter, _ := resolve(words[3], []string{"all", "pending", "in-progress", "completed", "project", "tag"})
 				switch filter {
 				case "project":
 					choices = append([]Completion{{"default", taskFilterProjectDescription}}, s.resourceChoices("project", taskFilterProjectDescription)...)

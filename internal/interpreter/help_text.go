@@ -8,33 +8,32 @@ const (
 	CompletionInfo   = "Supported completions: bash, zsh, fish, powershell; use install for Bash.\n"
 	ExecutableHint   = "<cr>"
 
-	usageConfigure     = "usage: configure terminal"
-	usageExit          = "usage: exit"
-	usageEnd           = "usage: end"
-	usageWrite         = "usage: write memory"
-	usageReload        = "usage: reload"
-	usageName          = "usage: %s <name>"
-	usageValue         = "usage: %s <value>"
-	usageNoSetting     = "usage: no <setting>"
-	usageNoResource    = "usage: no project|tag|user <name>"
-	usageShowProject   = "usage: show project <name>"
-	usageShowTag       = "usage: show tag <name>|brief"
-	usageShowProjects  = "usage: show projects [active|completed|archived]"
-	usageShowTags      = "usage: show tag brief"
-	usageTask          = "usage: task <id> | task new <title>"
-	usageTaskNew       = "usage: task new <title>"
-	usageTaskTags      = "usage: tag <name> [<name>...]"
-	usageNoTask        = "usage: no task <id>"
-	usageNoTaskField   = "usage: no project | tag <name> | priority | due | notes"
-	usageRenameProject = "usage: rename project <old-name> <new-name>"
-	usageShowTasks     = "usage: show tasks [all|pending|in-progress|completed|project <name>|tag <name>]"
-	usageShowTask      = "usage: show task <id>"
-	usageWorkProject   = "usage: work project <name>"
-	usageWorkTask      = "usage: task <id>"
-	usageWorkShowTask  = "usage: show task <id> | tasks [filter]"
-	usageDue           = "usage: due <YYYY-MM-DD>"
+	usageConfigure      = "usage: configure terminal"
+	usageExit           = "usage: exit"
+	usageEnd            = "usage: end"
+	usageWrite          = "usage: write memory"
+	usageReload         = "usage: reload"
+	usageName           = "usage: %s <name>"
+	usageValue          = "usage: %s <value>"
+	usageNoSetting      = "usage: no <setting>"
+	usageNoResource     = "usage: no project|tag|user <name>"
+	usageShowProject    = "usage: show project status [active|completed|archived] | <name>"
+	usageShowTag        = "usage: show tag summary | <name>"
+	usageShowTagSummary = "usage: show tag summary"
+	usageTask           = "usage: task <id> | task new <title>"
+	usageTaskNew        = "usage: task new <title>"
+	usageTaskTags       = "usage: tag <name> [<name>...]"
+	usageNoTask         = "usage: no task <id>"
+	usageNoTaskField    = "usage: no project | tag <name> | priority | due | notes"
+	usageRenameProject  = "usage: rename project <old-name> <new-name>"
+	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|project <name>|tag <name>]"
+	usageShowTask       = "usage: show task status [filter] | <id>"
+	usageWorkProject    = "usage: work project <name>"
+	usageWorkTask       = "usage: task <id>"
+	usageWorkShowTask   = "usage: show task status [filter] | <id>"
+	usageDue            = "usage: due <YYYY-MM-DD>"
 
-	showHelp = "show version | status | projects | project | tag | tasks | task | running-config | startup-config\n"
+	showHelp = "show version | status | project | task | tag | running-config | startup-config\n"
 )
 
 var keywordDescriptions = map[string]string{
@@ -79,11 +78,9 @@ var taskFieldDescriptions = map[string]string{
 var showChoices = []Completion{
 	{"version", "Show the application version"},
 	{"status", "Show configuration status"},
-	{"projects", "Show projects"},
-	{"project", "Show project details"},
-	{"tag", "Show tags or tag details"},
-	{"tasks", "Show tasks"},
-	{"task", "Show a task"},
+	{"project", "Show project status or details"},
+	{"task", "Show task status or details"},
+	{"tag", "Show tag summary or details"},
 	{"running-config", "Show the running configuration"},
 	{"startup-config", "Show the startup configuration"},
 }
@@ -102,7 +99,7 @@ var projectStatusChoices = []Completion{
 var removeResourceChoices = []Completion{{"project", "Delete a project"}, {"tag", "Delete a tag"}, {"task", "Delete a task"}, {"user", "Delete a user"}}
 var removeProjectFieldChoices = []Completion{{"description", "Remove the description"}, {"color", "Remove the color"}}
 var removeTagFieldChoices = []Completion{{"description", "Remove the description"}}
-var showProjectStatusChoices = []Completion{
+var projectStatusFilterChoices = []Completion{
 	{"active", "show active projects"},
 	{"completed", "show completed projects"},
 	{"archived", "show archived projects"},
@@ -110,7 +107,7 @@ var showProjectStatusChoices = []Completion{
 var editResourceDescriptions = map[string]string{"tag": "Edit this tag", "user": "Edit this user"}
 var deleteResourceDescriptions = map[string]string{"project": "Delete this project", "tag": "Delete this tag", "user": "Delete this user"}
 var showResourceDescriptions = map[string]string{"project": "Show project details", "tag": "Show tag details"}
-var showTagBriefDescription = "Show tags"
+var showTagSummaryChoice = Completion{"summary", "Show all tags"}
 var taskStatusChoices = []Completion{
 	{"pending", "Set the task status to pending"},
 	{"in-progress", "Set the task status to in progress"},
@@ -121,7 +118,7 @@ var taskPriorityChoices = []Completion{
 	{"normal", "Set the task priority to normal"},
 	{"high", "Set the task priority to high"},
 }
-var taskFilterChoices = []Completion{
+var taskStatusFilterChoices = []Completion{
 	{"all", "Show all tasks"},
 	{"pending", "Show pending tasks"},
 	{"in-progress", "Show tasks in progress"},
@@ -136,8 +133,7 @@ var workTaskDescription = "Edit a task in this project"
 var workProjectChoice = Completion{"project", "Select a project to work on"}
 var workProjectDescription = "Work on this project"
 var workDefaultDescription = "Work on unassigned tasks"
-var workShowTaskChoice = Completion{"task", "Show a task in this project"}
-var workShowTasksChoice = Completion{"tasks", "Show tasks in this project"}
+var workShowTaskChoice = Completion{"task", "Show task status or details in this project"}
 var taskDeleteDescription = "Delete this task"
 var taskProjectDescription = "Assign this project"
 var taskTagDescription = "Add this tag"
