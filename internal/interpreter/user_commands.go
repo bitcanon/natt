@@ -109,7 +109,11 @@ func (s *Session) SetPassword(password string) error {
 	if err != nil {
 		return err
 	}
-	return s.setPasswordHash(hash)
+	before := s.runtime.Running()
+	if err := s.setPasswordHash(hash); err != nil {
+		return err
+	}
+	return s.changed(before, "")
 }
 
 func (s *Session) setPasswordHash(hash string) error {

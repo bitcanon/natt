@@ -12,6 +12,50 @@ type Runtime struct {
 	mu      sync.RWMutex
 	startup model.Config
 	running model.Config
+	logger  Logger
+}
+
+// Logger persists and reads event messages.
+type Logger interface {
+	Record(model.Logging, int, string, string, string) error
+	Read() ([]string, error)
+	Resize(int) error
+}
+
+func (r *Runtime) ResizeLog(size int) error {
+	r.mu.RLock()
+	logger := r.logger
+	r.mu.RUnlock()
+	if logger == nil {
+		return nil
+	}
+	return logger.Resize(size)
+}
+
+func (r *Runtime) SetLogger(logger Logger) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.logger = logger
+}
+
+func (r *Runtime) Log(severity int, facility, event, message string) error {
+	r.mu.RLock()
+	logger, settings := r.logger, r.running.Logging
+	r.mu.RUnlock()
+	if logger == nil {
+		return nil
+	}
+	return logger.Record(settings, severity, facility, event, message)
+}
+
+func (r *Runtime) Logs() ([]string, error) {
+	r.mu.RLock()
+	logger := r.logger
+	r.mu.RUnlock()
+	if logger == nil {
+		return nil, nil
+	}
+	return logger.Read()
 }
 
 // New initializes running-config from a startup-config snapshot.

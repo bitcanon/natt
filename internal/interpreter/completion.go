@@ -77,6 +77,14 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 		return nil
 	}
 	words := strings.Fields(line)
+	if len(words) >= 3 && s.mode == execMode && !s.readOnly() &&
+		matchesKeyword(words[0], "show") && matchesKeyword(words[1], "logging") && matchesKeyword(words[len(words)-1], "last") {
+		return []Completion{{"<count>", "Number of recent messages"}}
+	}
+	if len(words) == 3 && s.mode == configMode &&
+		matchesKeyword(words[0], "logging") && matchesKeyword(words[1], "buffered") && matchesKeyword(words[2], "size") {
+		return []Completion{{"<bytes>", "Buffer size from 4096 to 16777216 bytes"}}
+	}
 	if len(words) == 2 {
 		command, err := resolve(words[0], s.keywords())
 		if err == nil && command == "copy" {
@@ -198,13 +206,28 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			} else if s.mode == execMode {
 				choices = showChoices
 				if !s.readOnly() {
-					choices = append(append([]Completion(nil), choices...), Completion{"flash:", "List files in flash"})
+					choices = append(append([]Completion(nil), choices...), Completion{"flash:", "List files in flash"}, Completion{"logging", "Show event log"})
 				}
 			}
 		case len(words) == 2 && command == "work":
 			choices = []Completion{workProjectChoice}
 		case len(words) == 2 && command == "configure":
 			choices = configureChoices
+		case len(words) == 2 && command == "logging" && s.mode == configMode:
+			choices = []Completion{{"on", "Enable logging"}, {"buffered", "Configure the log buffer"}}
+		case len(words) == 3 && command == "logging" && s.mode == configMode && matchesKeyword(words[1], "buffered"):
+			choices = []Completion{{"size", "Set buffer size in bytes"}}
+			for _, level := range model.LoggingLevels() {
+				choices = append(choices, Completion{level, "Set logging severity"})
+			}
+		case command == "show" && s.mode == execMode && !s.readOnly() && len(words) >= 3 && matchesKeyword(words[1], "logging"):
+			if len(words) == 3 {
+				choices = []Completion{{"last", "Show the most recent entries"}, {"reverse", "Show newest entries first"}}
+			} else if len(words) == 4 && matchesKeyword(words[2], "reverse") {
+				choices = []Completion{{"last", "Show the most recent entries"}}
+			} else if len(words) == 5 && matchesKeyword(words[2], "last") {
+				choices = []Completion{{"reverse", "Show newest entries first"}}
+			}
 		case len(words) == 2 && command == "write":
 			choices = writeChoices
 		case len(words) == 2 && command == "status":
@@ -230,7 +253,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && command == "no":
 			switch s.mode {
 			case configMode:
-				choices = removeResourceChoices
+				choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"})
 			case projectMode, workProjectMode:
 				choices = removeProjectFieldChoices
 			case tagMode:
@@ -248,9 +271,11 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && s.mode == configMode && (command == "tag" || command == "user"):
 			choices = s.resourceChoices(command, editResourceDescriptions[command])
 		case len(words) == 3 && command == "no" && s.mode == configMode:
-			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user"})
+			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "logging"})
 			if kind == "task" {
 				choices = s.taskChoices(taskDeleteDescription)
+			} else if kind == "logging" {
+				choices = []Completion{{"on", "Disable logging"}}
 			} else {
 				choices = s.resourceChoices(kind, deleteResourceDescriptions[kind])
 			}
@@ -334,6 +359,11 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	return matches
 }
 
+func matchesKeyword(word, keyword string) bool {
+	_, err := resolve(word, []string{keyword})
+	return err == nil
+}
+
 // FlashCompletion returns matching flash filenames without changing storage.
 func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 	if s.readOnly() || strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
@@ -370,6 +400,9 @@ func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 	}
 	var choices []Completion
 	for _, entry := range entries {
+		if entry.Name == "logging" {
+			continue
+		}
 		if entry.Name == StartupFlashName && command != "more" && !(command == "copy" && len(words) == 2) {
 			continue
 		}

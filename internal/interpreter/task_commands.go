@@ -242,7 +242,13 @@ func (s *Session) requestDeleteTask(words []string) (Result, error) {
 }
 
 // ConfirmDeleteTask deletes a task after the caller has confirmed.
-func (s *Session) ConfirmDeleteTask(id int) (Result, error) {
+func (s *Session) ConfirmDeleteTask(id int) (result Result, resultErr error) {
+	before := s.runtime.Running()
+	defer func() {
+		if resultErr == nil {
+			resultErr = s.changed(before, "")
+		}
+	}()
 	if s.readOnly() {
 		return Result{}, fmt.Errorf("permission denied")
 	}

@@ -149,6 +149,9 @@ func (s *Session) writeMemory() (Result, error) {
 		return Result{}, err
 	}
 	s.runtime.Saved(cfg)
+	if err := s.event("SAVE", "Running configuration saved"); err != nil {
+		return Result{}, fmt.Errorf("configuration saved but logging failed: %w", err)
+	}
 	return Result{Output: "Configuration saved.\n"}, nil
 }
 
@@ -298,7 +301,13 @@ func (s *Session) deleteFlash(args []string) (Result, error) {
 }
 
 // ConfirmFlash executes a confirmed flash operation.
-func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (Result, error) {
+func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, resultErr error) {
+	before := s.runtime.Running()
+	defer func() {
+		if resultErr == nil {
+			resultErr = s.changed(before, "")
+		}
+	}()
 	if s.readOnly() || s.mode != execMode {
 		return Result{}, fmt.Errorf("permission denied")
 	}
@@ -340,6 +349,9 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (Result, error) 
 			return Result{}, err
 		}
 		s.runtime.SetStartup(cfg)
+		if err := s.event("RESTORE", fmt.Sprintf("Startup configuration restored from flash:%s", confirmation.name)); err != nil {
+			return Result{}, fmt.Errorf("startup configuration restored but logging failed: %w", err)
+		}
 		return Result{Output: "Startup configuration restored. Use reload to apply it.\n"}, nil
 	default:
 		return Result{}, fmt.Errorf("invalid flash confirmation")

@@ -95,6 +95,33 @@ func TestStartupFlashMigration(t *testing.T) {
 	}
 }
 
+func TestLogSurvivesProcessRestarts(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.Paths{Directory: filepath.Join(dir, "config"), LegacyStartupConfig: filepath.Join(dir, "config", "startup.config")}
+	flash := filepath.Join(dir, "flash")
+	for i := 0; i < 2; i++ {
+		if err := withState(paths, flash, func(_ *nruntime.Runtime, _ interpreter.Store, session *interpreter.Session) error {
+			for _, line := range []string{"configure terminal", "project home", "end"} {
+				if _, err := session.Execute(line); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines, err := (&storage.LogBuffer{Flash: storage.Flash{Directory: flash}}).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(lines, "\n")
+	if strings.Count(text, "NATT started") != 2 || strings.Count(text, "NATT stopped") != 2 ||
+		strings.Count(text, `Project "home" created`) != 2 {
+		t.Fatalf("events missing after restart:\n%s", text)
+	}
+}
+
 func TestStartupFlashMigrationPreservesExistingFiles(t *testing.T) {
 	for _, invalidLegacy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "flash takes precedence", true: "invalid legacy"}[invalidLegacy], func(t *testing.T) {

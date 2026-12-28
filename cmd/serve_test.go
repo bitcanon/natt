@@ -104,6 +104,8 @@ func TestSSHServerSessions(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	serverDone := make(chan error, 1)
 	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	logBuffer := &storage.LogBuffer{Flash: flash}
+	state.SetLogger(logBuffer)
 	go func() { serverDone <- serveSSH(ctx, listener, state, store, flash, hostKey) }()
 	defer func() {
 		cancel()
@@ -155,6 +157,21 @@ func TestSSHServerSessions(t *testing.T) {
 	admin.await("NATT(config)# ")
 	admin.send("project remote\r")
 	admin.await("NATT(config-project)*# ")
+	logs, err := logBuffer.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logText := strings.Join(logs, "\n")
+	for _, expected := range []string{"LOGIN_FAILED", "LOGIN_SUCCESS", `Project "remote" created`, `[user: "admin"]`} {
+		if !strings.Contains(logText, expected) {
+			t.Errorf("SSH log missing %q:\n%s", expected, logText)
+		}
+	}
+	for _, secret := range []string{"administrator password", "wrong", adminHash, key} {
+		if strings.Contains(logText, secret) {
+			t.Errorf("SSH log exposed a credential")
+		}
+	}
 	admin.send("end\r")
 	admin.await("NATT*# ")
 	admin.send("copy run remote\r")
@@ -166,6 +183,9 @@ func TestSSHServerSessions(t *testing.T) {
 	admin.awaitOnly("NATT*#")
 	admin.send("more flash:remote\r")
 	admin.await("version test")
+	admin.await("--More--")
+	admin.send("q")
+	admin.awaitPagerClosed()
 
 	second, err := dial("reader", ssh.PublicKeys(userKey))
 	if err != nil {
@@ -317,7 +337,7 @@ func TestSSHServerSessions(t *testing.T) {
 	screen.send("show run\r")
 	screen.await("--More--")
 	screen.await("hostname NATT")
-	screen.send("\r\r")
+	screen.send("\r\r\r\r\r")
 	screen.await("user admin")
 	if strings.Contains(ansi.Strip(screen.screen.Render()), "privilege admin") {
 		t.Fatal("Enter skipped lines in running configuration")

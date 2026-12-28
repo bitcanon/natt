@@ -328,7 +328,8 @@ func TestConfigurationDisplayAndByteCount(t *testing.T) {
 		},
 		Tags: []model.Tag{{Name: "networking", Description: "Networking Stuff"}},
 	}
-	body := "!\nversion v1\nhostname NATT\n!\n" +
+	cfg.Normalize()
+	body := "!\nversion v1\nhostname NATT\nlogging on\nlogging buffered informational\nlogging buffered size 1048576\n!\n" +
 		"project homelab\n description \"This is a home lab project\"\n status active\n!\n" +
 		"project test\n description \"This is a test project\"\n status active\n color red\n!\n" +
 		"tag networking\n description \"Networking Stuff\"\n!\nend\n"

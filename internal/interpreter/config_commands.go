@@ -62,7 +62,13 @@ func (s *Session) requestDeleteProject(words []string) (Result, error) {
 }
 
 // ConfirmDeleteProject deletes a project and its listed tasks after confirmation.
-func (s *Session) ConfirmDeleteProject(confirmation *ProjectDeleteConfirmation) (Result, error) {
+func (s *Session) ConfirmDeleteProject(confirmation *ProjectDeleteConfirmation) (result Result, resultErr error) {
+	before := s.runtime.Running()
+	defer func() {
+		if resultErr == nil {
+			resultErr = s.changed(before, "")
+		}
+	}()
 	if s.readOnly() {
 		return Result{}, fmt.Errorf("permission denied")
 	}

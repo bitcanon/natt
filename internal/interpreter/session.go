@@ -131,7 +131,14 @@ type Result struct {
 }
 
 // Execute parses and executes one command.
-func (s *Session) Execute(line string) (Result, error) {
+func (s *Session) Execute(line string) (result Result, resultErr error) {
+	before := s.runtime.Running()
+	skipChanges := false
+	defer func() {
+		if resultErr == nil && !s.loading && !skipChanges {
+			resultErr = s.changed(before, line)
+		}
+	}()
 	if s.principal != "" && auth.FindUser(s.runtime.Running(), s.principal) == nil {
 		return Result{}, fmt.Errorf("authenticated user is no longer available")
 	}
@@ -221,6 +228,7 @@ func (s *Session) Execute(line string) (Result, error) {
 		if s.runtime.Dirty() {
 			return Result{ConfirmReload: true}, nil
 		}
+		skipChanges = true
 		return s.ConfirmReload()
 	case "task":
 		if s.mode == configMode || s.mode == workProjectMode {
@@ -228,7 +236,7 @@ func (s *Session) Execute(line string) (Result, error) {
 		}
 	case "no":
 		if s.mode == configMode && len(words) >= 2 {
-			kind, err := resolve(words[1], []string{"project", "tag", "task", "user"})
+			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "logging"})
 			if err != nil {
 				return Result{}, err
 			}
@@ -238,7 +246,18 @@ func (s *Session) Execute(line string) (Result, error) {
 			if kind == "project" {
 				return s.requestDeleteProject(words[2:])
 			}
+			if kind == "logging" {
+				if len(words) != 3 {
+					return Result{}, fmt.Errorf("usage: no logging on")
+				}
+				if _, err := resolve(words[2], []string{"on"}); err != nil {
+					return Result{}, err
+				}
+				return Result{}, s.runtime.Update(func(c *model.Config) error { c.Logging.Disabled = true; return nil })
+			}
 		}
+	case "logging":
+		return Result{}, s.configureLogging(words[1:])
 	case "password":
 		if s.mode == userMode && len(words) == 1 && !s.loading {
 			return Result{RequestPassword: true}, nil
@@ -262,6 +281,12 @@ func (s *Session) ConfirmReload() (Result, error) {
 		return Result{}, err
 	}
 	s.runtime.Reload(cfg)
+	if err := s.runtime.ResizeLog(s.runtime.Running().Logging.Size); err != nil {
+		return Result{}, fmt.Errorf("configuration reloaded but resizing the log failed: %w", err)
+	}
+	if err := s.event("RELOAD", "Startup configuration reloaded"); err != nil {
+		return Result{}, fmt.Errorf("configuration reloaded but logging failed: %w", err)
+	}
 	return Result{Output: "Configuration reloaded.\n"}, nil
 }
 
@@ -294,7 +319,7 @@ func (s *Session) keywords() []string {
 	case execMode:
 		return append(common, "show", "configure", "work", "write", "reload", "quit", "copy", "dir", "delete", "more")
 	case configMode:
-		return append(common, "project", "tag", "task", "user", "rename", "hostname", "no")
+		return append(common, "project", "tag", "task", "user", "rename", "hostname", "logging", "no")
 	case projectMode:
 		if !s.loading {
 			common = append(common, "show")

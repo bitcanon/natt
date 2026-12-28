@@ -179,10 +179,16 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 	clear(secret)
 	attempts := &authAttempts{failures: make(map[string][]time.Time)}
 	denied := errors.New("authentication failed")
+	recordFailure := func(conn ssh.ConnMetadata) {
+		if err := state.Log(4, "SEC_LOGIN", "LOGIN_FAILED", fmt.Sprintf("Login failed [user: %q] [source: %q]", conn.User(), conn.RemoteAddr().String())); err != nil {
+			log.Printf("record SSH login failure: %v", err)
+		}
+	}
 	cfg := &ssh.ServerConfig{
 		MaxAuthTries: 3,
 		PasswordCallback: func(conn ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
 			if !attempts.allowed(conn.RemoteAddr(), false) {
+				recordFailure(conn)
 				return nil, denied
 			}
 			user := auth.FindUser(state.Running(), conn.User())
@@ -196,6 +202,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 			}
 			if err != nil || !ok || user == nil || user.PasswordHash == "" {
 				attempts.allowed(conn.RemoteAddr(), true)
+				recordFailure(conn)
 				return nil, denied
 			}
 			return &ssh.Permissions{Extensions: map[string]string{"method": "password", "credential": hash}}, nil
@@ -214,6 +221,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 					}
 				}
 			}
+			recordFailure(conn)
 			return nil, denied
 		},
 	}
@@ -294,6 +302,9 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 		return
 	}
 	defer conn.Close()
+	if err := state.Log(5, "SEC_LOGIN", "LOGIN_SUCCESS", fmt.Sprintf("Login succeeded [user: %q] [source: %q]", conn.User(), conn.RemoteAddr().String())); err != nil {
+		log.Printf("record SSH login success: %v", err)
+	}
 	if err := netConn.SetDeadline(time.Time{}); err != nil {
 		log.Printf("clear SSH handshake deadline: %v", err)
 		return

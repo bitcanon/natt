@@ -177,6 +177,18 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 		return err
 	}
 	state := nruntime.New(startup)
+	state.SetLogger(&storage.LogBuffer{Flash: flash})
+	if err := state.ResizeLog(state.Running().Logging.Size); err != nil {
+		return fmt.Errorf("resize log buffer: %w", err)
+	}
+	if err := state.Log(5, "SYS", "START", "NATT started"); err != nil {
+		return fmt.Errorf("log startup: %w", err)
+	}
+	defer func() {
+		if err := state.Log(5, "SYS", "STOP", "NATT stopped"); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("log shutdown: %w", err))
+		}
+	}()
 	session := interpreter.New(state, appVersion())
 	session.SetStore(store)
 	session.SetFlashStore(flash)

@@ -101,7 +101,7 @@ func (f Flash) List() (entries []interpreter.FlashEntry, resultErr error) {
 	}
 	for _, file := range files {
 		name := file.Name()
-		if name != interpreter.StartupFlashName {
+		if name != interpreter.StartupFlashName && name != LogFlashName {
 			validated, err := interpreter.FlashName(name)
 			if err != nil || validated != name || !strings.HasSuffix(name, ".config") {
 				continue

@@ -9,6 +9,7 @@ import (
 type Config struct {
 	Version    string
 	Hostname   string
+	Logging    Logging
 	Projects   []Project
 	Tags       []Tag
 	Tasks      []Task
@@ -18,7 +19,9 @@ type Config struct {
 
 // Default returns an empty configuration with the default hostname.
 func Default() Config {
-	return Config{Hostname: "NATT"}
+	c := Config{Hostname: "NATT"}
+	c.Normalize()
+	return c
 }
 
 // Clone returns an independent copy of the configuration.
@@ -39,6 +42,7 @@ func (c Config) Clone() Config {
 
 // Normalize orders resources so equivalent configurations compare equally.
 func (c *Config) Normalize() {
+	c.Logging.Normalize()
 	if c.Hostname == "" {
 		c.Hostname = "NATT"
 	}

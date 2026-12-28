@@ -63,6 +63,7 @@ var keywordDescriptions = map[string]string{
 	"privilege":   "Set the user's privilege",
 	"password":    "Set the user's password",
 	"ssh-key":     "Add an SSH public key",
+	"logging":     "Configure event logging",
 	"title":       "Set the task title",
 	"priority":    "Set the task priority",
 	"due":         "Set the due date",

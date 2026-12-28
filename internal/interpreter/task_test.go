@@ -215,6 +215,7 @@ func TestTaskConfigurationRoundTripAndValidation(t *testing.T) {
 			Status: model.TaskInProgress, Priority: model.PriorityHigh, Due: "2028-02-29", Notes: "First\nsecond",
 		}},
 	}
+	cfg.Normalize()
 	text := Format(cfg)
 	if !strings.Contains(text, "task 7\n title \"Migrate \\\"nät\\\"\"\n status in-progress\n") {
 		t.Fatalf("task title is not in its section:\n%s", text)

@@ -36,6 +36,7 @@ func TestShellCompletionAndError(t *testing.T) {
 	m = updated.(shellModel)
 	want := tea.Println("NATT# show ?\n" +
 		"  flash:          List files in flash\n" +
+		"  logging         Show event log\n" +
 		"  project         Show project details\n" +
 		"  projects        Show projects\n" +
 		"  running-config  Show the running configuration\n" +

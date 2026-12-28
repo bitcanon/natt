@@ -13,13 +13,13 @@ import (
 func (s *Session) show(args []string) (Result, error) {
 	if len(args) == 0 {
 		if s.mode == execMode && !s.readOnly() {
-			return Result{Output: strings.TrimSuffix(showHelp, "\n") + " | flash:\n"}, nil
+			return Result{Output: strings.TrimSuffix(showHelp, "\n") + " | flash: | logging\n"}, nil
 		}
 		return Result{Output: showHelp}, nil
 	}
 	choices := []string{"version", "status", "projects", "project", "tag", "tasks", "task", "running-config", "startup-config"}
 	if s.mode == execMode && !s.readOnly() {
-		choices = append(choices, "flash:")
+		choices = append(choices, "flash:", "logging")
 	}
 	command, err := resolve(args[0], choices)
 	if err != nil {
@@ -27,6 +27,8 @@ func (s *Session) show(args []string) (Result, error) {
 	}
 	cfg := s.runtime.Running()
 	switch command {
+	case "logging":
+		return s.showLogging(args[1:])
 	case "task":
 		if len(args) != 2 {
 			return Result{}, fmt.Errorf(usageShowTask)

@@ -59,6 +59,7 @@ func TestFlashBackupLifecycle(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "flash")
 	flash := Flash{Directory: dir}
 	cfg := model.Config{Version: "v1", Hostname: "LAB"}
+	cfg.Normalize()
 	if entries, err := flash.List(); err != nil || len(entries) != 0 {
 		t.Fatalf("empty flash: %v, %v", entries, err)
 	}

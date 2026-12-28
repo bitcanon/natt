@@ -17,6 +17,7 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Fatalf("missing config: %#v, %v", cfg, err)
 	}
 	cfg := model.Config{Version: "v1", Hostname: "ROUTER", Projects: []model.Project{{Name: "home", Status: model.ProjectActive, Description: "test"}}, Tags: []model.Tag{{Name: "network"}}}
+	cfg.Normalize()
 	if err := store.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +87,7 @@ func TestTaskPersistenceAndFailedSave(t *testing.T) {
 			Status: model.TaskInProgress, Priority: model.PriorityHigh, Due: "2027-01-15", Notes: "Schedule downtime",
 		}},
 	}
+	cfg.Normalize()
 	if err := store.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
