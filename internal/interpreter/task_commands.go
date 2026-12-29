@@ -3,6 +3,7 @@ package interpreter
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -186,6 +187,14 @@ func (s *Session) configureTask(words []string) error {
 				return fmt.Errorf("completion date can only be set on a completed task")
 			}
 			task.CompletedDate = value
+		case "url":
+			parsed, err := url.Parse(value)
+			if err != nil || parsed.Hostname() == "" || !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") || strings.ContainsAny(value, " \t\r\n") {
+				return fmt.Errorf("invalid URL %q; expected an HTTP or HTTPS URL", value)
+			}
+			task.URL = value
+		case "ticket-id":
+			task.TicketID = value
 		case "project":
 			if strings.EqualFold(value, "default") {
 				task.Project = ""
@@ -235,7 +244,7 @@ func (s *Session) removeTaskField(words []string) error {
 	if len(words) == 0 {
 		return fmt.Errorf(usageNoTaskField)
 	}
-	field, err := resolve(words[0], []string{"project", "tag", "priority", "due", "notes"})
+	field, err := resolve(words[0], []string{"project", "tag", "priority", "due", "url", "ticket-id", "notes"})
 	if err != nil {
 		return err
 	}
@@ -254,6 +263,10 @@ func (s *Session) removeTaskField(words []string) error {
 			task.Priority = model.PriorityNormal
 		case "due":
 			task.Due = ""
+		case "url":
+			task.URL = ""
+		case "ticket-id":
+			task.TicketID = ""
 		case "notes":
 			task.Notes = ""
 		case "tag":

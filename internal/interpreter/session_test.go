@@ -207,7 +207,7 @@ func TestShowCurrentItem(t *testing.T) {
 	}
 	check("Project: Home Lab\n\nDescription: Updated project\nStatus:      active\nColor:       \n", "Show the current project")
 	execute(t, s, "exit", "task 1", "title Updated task", "priority high")
-	taskOutput := "Task: 1\n\nTitle:     Updated task\nStatus:    pending\nPriority:  high\nProject:   Home Lab\nDue:       -\nCompleted: -\nTags:      -\nNotes:     -\n"
+	taskOutput := "Task: 1\n\nTitle:     Updated task\nStatus:    pending\nPriority:  high\nProject:   Home Lab\nDue:       -\nCompleted: -\nURL:       -\nTicket ID: -\nTags:      -\nNotes:     -\n"
 	check(taskOutput, "Show the current task")
 	if result, err := s.Execute("sh"); err != nil || result.Output != taskOutput {
 		t.Fatalf("abbreviated show: %+v, %v", result, err)

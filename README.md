@@ -240,6 +240,8 @@ NATT(config-task)*# project homelab
 NATT(config-task)*# tag networking
 NATT(config-task)*# priority high
 NATT(config-task)*# due 2027-01-15
+NATT(config-task)*# url https://example.com/tickets/123
+NATT(config-task)*# ticket-id ABC-123
 NATT(config-task)*# notes "Schedule downtime first"
 NATT(config-task)*# status in-progress
 NATT(config-task)*# end
@@ -257,6 +259,9 @@ Dates use `YYYY-MM-DD`; due dates and notes are optional. Completing a task
 records the local completion date, shown in its details. Reopening it clears
 that date; completing it again records the new date. For a completed task,
 `completed-date YYYY-MM-DD` sets or corrects the recorded date.
+Tasks can also have an optional HTTP(S) `url` and `ticket-id`; `no url` and
+`no ticket-id` clear them. Quote a URL containing `?` when typing it in the
+shell, for example `url "https://example.com/tickets?id=123"`.
 
 ### Project work mode
 

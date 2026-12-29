@@ -502,6 +502,27 @@ func TestTaskContextHelpAndCompletion(t *testing.T) {
 	if print == nil || !reflect.DeepEqual(print(), expected()) {
 		t.Fatal("completion-date contextual help was not shown")
 	}
+	for _, tc := range []struct {
+		input, output string
+	}{
+		{"url ", "NATT(config-task)*# url ?\n% usage: url <value>\n  url  Set the task URL"},
+		{"ticket-id ", "NATT(config-task)*# ticket-id ?\n% usage: ticket-id <value>\n  ticket-id  Set the ticket ID"},
+	} {
+		m.input.SetValue(tc.input)
+		m.input.CursorEnd()
+		updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+		m = updated.(shellModel)
+		if print == nil || !reflect.DeepEqual(print(), tea.Println(tc.output)()) {
+			t.Errorf("context help for %q was not shown", tc.input)
+		}
+	}
+	m.input.SetValue(`url "https://example.com/search`)
+	m.input.CursorEnd()
+	updated, _ = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	if got := m.input.Value(); got != `url "https://example.com/search?` {
+		t.Fatalf("question mark not inserted into quoted URL: %q", got)
+	}
 	if _, err := session.Execute("end"); err != nil {
 		t.Fatal(err)
 	}

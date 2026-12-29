@@ -60,6 +60,9 @@ func (s *Session) CompletionUsage(line string) string {
 		if (s.mode == taskMode || s.mode == workTaskMode) && command == "completed-date" {
 			return usageCompletedDate
 		}
+		if (s.mode == taskMode || s.mode == workTaskMode) && (command == "url" || command == "ticket-id") {
+			return fmt.Sprintf(usageValue, command)
+		}
 	}
 	if len(words) == 2 && s.mode == execMode {
 		if command, err := resolve(words[0], s.keywords()); err == nil && command == "use" {
@@ -120,7 +123,7 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 		if (command == "project" || command == "tag" || command == "task" || command == "user") && s.mode == configMode ||
 			command == "task" && s.mode == workProjectMode ||
 			command == "description" && (s.mode == projectMode || s.mode == tagMode || s.mode == workProjectMode) ||
-			(command == "project" || command == "tag" || command == "title" || command == "notes" || command == "due" || command == "completed-date") && (s.mode == taskMode || s.mode == workTaskMode) {
+			(command == "project" || command == "tag" || command == "title" || command == "notes" || command == "due" || command == "completed-date" || command == "url" || command == "ticket-id") && (s.mode == taskMode || s.mode == workTaskMode) {
 			description := keywordDescriptions[command]
 			if command == "task" && s.mode == workProjectMode {
 				description = workTaskDescription

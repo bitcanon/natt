@@ -17,12 +17,18 @@ func taskProject(task model.Task) string {
 }
 
 func showTask(task model.Task) Result {
-	due, completed, notes, tags := task.Due, task.CompletedDate, task.Notes, strings.Join(task.Tags, ", ")
+	due, completed, url, ticketID, notes, tags := task.Due, task.CompletedDate, task.URL, task.TicketID, task.Notes, strings.Join(task.Tags, ", ")
 	if due == "" {
 		due = "-"
 	}
 	if completed == "" {
 		completed = "-"
+	}
+	if url == "" {
+		url = "-"
+	}
+	if ticketID == "" {
+		ticketID = "-"
 	}
 	if notes == "" {
 		notes = "-"
@@ -39,6 +45,8 @@ func showTask(task model.Task) Result {
 	out.field("Project:   ", taskProject(task), "")
 	out.field("Due:       ", due, dueRole(task, time.Now()))
 	out.field("Completed: ", completed, "")
+	out.field("URL:       ", url, "")
+	out.field("Ticket ID: ", ticketID, "")
 	out.field("Tags:      ", tags, "")
 	out.field("Notes:     ", notes, "")
 	return out.result()

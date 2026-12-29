@@ -28,5 +28,7 @@ type Task struct {
 	Priority      TaskPriority
 	Due           string
 	CompletedDate string
+	URL           string
+	TicketID      string
 	Notes         string
 }

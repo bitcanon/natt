@@ -84,7 +84,8 @@ func TestTaskPersistenceAndFailedSave(t *testing.T) {
 		Tags:     []model.Tag{{Name: "network"}},
 		Tasks: []model.Task{{
 			ID: 7, Title: "Replace switch", Project: "home", Tags: []string{"network"},
-			Status: model.TaskCompleted, Priority: model.PriorityHigh, Due: "2027-01-15", CompletedDate: "2027-01-14", Notes: "Schedule downtime",
+			Status: model.TaskCompleted, Priority: model.PriorityHigh, Due: "2027-01-15", CompletedDate: "2027-01-14",
+			URL: "https://example.com/ticket/42?view=full", TicketID: "OPS-42", Notes: "Schedule downtime",
 		}},
 	}
 	cfg.Normalize()
@@ -108,6 +109,7 @@ func TestTaskPersistenceAndFailedSave(t *testing.T) {
 		func() model.Config { c := cfg.Clone(); c.Tasks[0].Project = "missing"; return c }(),
 		func() model.Config { c := cfg.Clone(); c.Tasks[0].Due = "2027-02-29"; return c }(),
 		func() model.Config { c := cfg.Clone(); c.Tasks[0].CompletedDate = "2027-02-29"; return c }(),
+		func() model.Config { c := cfg.Clone(); c.Tasks[0].URL = "invalid"; return c }(),
 		func() model.Config { c := cfg.Clone(); c.Tasks[0].Status = model.TaskPending; return c }(),
 	} {
 		if err := store.Save(invalid); err == nil {

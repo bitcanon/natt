@@ -125,6 +125,49 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 	}
 }
 
+func TestTaskURLAndTicketID(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "v1")
+	store := &testStore{cfg: model.Default()}
+	s.SetStore(store)
+	execute(t, s, "conf t", "task new example", `url "https://example.com/ticket/123?view=full#details"`, "ticket-id ABC-123")
+	task := r.Running().Tasks[0]
+	if task.URL != "https://example.com/ticket/123?view=full#details" || task.TicketID != "ABC-123" {
+		t.Fatalf("task references: %+v", task)
+	}
+	before := r.Running()
+	for _, line := range []string{"url", "url not-a-url", "url ftp://example.com", "url https://", `url "https://example.com/a b"`, "ticket-id", `ticket-id ""`, "ticket-id ABC 123", "no url extra", "no ticket-id extra"} {
+		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(before, r.Running()) {
+			t.Errorf("%q was accepted or modified the task: %v", line, err)
+		}
+	}
+	if got := s.Complete("ur"); !reflect.DeepEqual(got, []string{"url"}) {
+		t.Fatalf("URL completion: %v", got)
+	}
+	if got := s.Complete("no ticket-"); !reflect.DeepEqual(got, []string{"ticket-id"}) {
+		t.Fatalf("ticket removal completion: %v", got)
+	}
+	if result, err := s.Execute("show"); err != nil ||
+		!strings.Contains(result.Output, "URL:       https://example.com/ticket/123?view=full#details\n") ||
+		!strings.Contains(result.Output, "Ticket ID: ABC-123\n") {
+		t.Fatalf("task reference display: %q, %v", result.Output, err)
+	}
+	execute(t, s, "end", "write memory")
+	formatted := Format(store.cfg)
+	parsed, err := ParseConfig(strings.NewReader(formatted))
+	if err != nil || !reflect.DeepEqual(parsed, store.cfg) {
+		t.Fatalf("task references did not round-trip: %+v, %v", parsed.Tasks, err)
+	}
+	execute(t, s, "use project default", "task 1", "url http://example.com/new", `ticket-id "OPS 42"`)
+	if got := r.Running().Tasks[0]; got.URL != "http://example.com/new" || got.TicketID != "OPS 42" {
+		t.Fatalf("project task references: %+v", got)
+	}
+	execute(t, s, "no url", "no ticket-id")
+	if got := r.Running().Tasks[0]; got.URL != "" || got.TicketID != "" {
+		t.Fatalf("task references not removed: %+v", got)
+	}
+}
+
 func TestTaskCompletionDateLifecycle(t *testing.T) {
 	cfg := model.Default()
 	cfg.Version = "v1"
@@ -280,7 +323,8 @@ func TestTaskConfigurationRoundTripAndValidation(t *testing.T) {
 		Tags:     []model.Tag{{Name: "network"}},
 		Tasks: []model.Task{{
 			ID: 7, Title: `Migrate "nät"`, Project: "home", Tags: []string{"network"},
-			Status: model.TaskInProgress, Priority: model.PriorityHigh, Due: "2028-02-29", Notes: "First\nsecond",
+			Status: model.TaskInProgress, Priority: model.PriorityHigh, Due: "2028-02-29",
+			URL: "https://example.com/issue?query=one#details", TicketID: "OPS 42", Notes: "First\nsecond",
 		}},
 	}
 	cfg.Normalize()

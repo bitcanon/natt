@@ -245,6 +245,12 @@ func Format(cfg model.Config) string {
 		if task.CompletedDate != "" {
 			fmt.Fprintf(&out, " completed-date %s\n", configWord(task.CompletedDate))
 		}
+		if task.URL != "" {
+			fmt.Fprintf(&out, " url %s\n", strconv.Quote(task.URL))
+		}
+		if task.TicketID != "" {
+			fmt.Fprintf(&out, " ticket-id %s\n", strconv.Quote(task.TicketID))
+		}
 		if task.Notes != "" {
 			fmt.Fprintf(&out, " notes %s\n", strconv.Quote(task.Notes))
 		}

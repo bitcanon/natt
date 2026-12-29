@@ -373,7 +373,7 @@ func (s *Session) keywords() []string {
 		if !s.loading {
 			common = append(common, "show")
 		}
-		return append(common, "title", "project", "tag", "status", "priority", "due", "completed-date", "notes", "no")
+		return append(common, "title", "project", "tag", "status", "priority", "due", "completed-date", "url", "ticket-id", "notes", "no")
 	case workProjectMode:
 		if strings.EqualFold(s.name, "default") {
 			return append(common, "show", "task")

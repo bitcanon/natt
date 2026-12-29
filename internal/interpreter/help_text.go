@@ -24,7 +24,7 @@ const (
 	usageTaskNew        = "usage: task new <title>"
 	usageTaskTags       = "usage: tag <name> [<name>...]"
 	usageNoTask         = "usage: no task <id>"
-	usageNoTaskField    = "usage: no project | tag <name> | priority | due | notes"
+	usageNoTaskField    = "usage: no project | tag <name> | priority | due | url | ticket-id | notes"
 	usageRenameProject  = "usage: rename project <old-name> <new-name>"
 	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|project <name>|tag <name>]"
 	usageShowTask       = "usage: show task status [filter] | <id>"
@@ -69,6 +69,8 @@ var keywordDescriptions = map[string]string{
 	"priority":       "Set the task priority",
 	"due":            "Set the due date",
 	"completed-date": "Set the completion date",
+	"url":            "Set the task URL",
+	"ticket-id":      "Set the ticket ID",
 	"notes":          "Set the task notes",
 }
 
@@ -150,6 +152,8 @@ var taskRemoveChoices = []Completion{
 	{"tag", "Remove a tag from the task"},
 	{"priority", "Reset the task priority"},
 	{"due", "Remove the due date"},
+	{"url", "Remove the task URL"},
+	{"ticket-id", "Remove the ticket ID"},
 	{"notes", "Remove the notes"},
 }
 var taskRemoveTagDescription = "Remove this tag"
