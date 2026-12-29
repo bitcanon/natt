@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -54,6 +55,101 @@ func TestColorRendering(t *testing.T) {
 	}
 	if remoteColorProfile("dumb") >= colorprofile.ANSI || remoteColorProfile("xterm-256color") < colorprofile.ANSI256 {
 		t.Fatal("SSH terminal color capability detected incorrectly")
+	}
+}
+
+func TestCustomFlashListingColors(t *testing.T) {
+	flash := testThemeFlash(t)
+	filename := filepath.Join(flash.Directory, "backup.config")
+	if err := os.WriteFile(filename, []byte("example"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(model.Default())
+	session := interpreter.New(state, "v1")
+	session.SetFlashStore(flash)
+	for _, line := range []string{
+		"conf t", "color file-size red", "color file-date magenta", "color file-time yellow",
+		"color file-name green", "color directory-name bright-blue", "end",
+	} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	for _, command := range []string{"dir flash:", "show flash:"} {
+		result, err := session.Execute(command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered := renderSpans(result.Output, result.Spans, session.Colors(), colorprofile.ANSI)
+		for _, want := range []string{
+			fmt.Sprintf("\x1b[31m%10d\x1b[0m", info.Size()),
+			"\x1b[35m" + info.ModTime().Format("Jan 02 2006") + "\x1b[0m",
+			"\x1b[33m" + info.ModTime().Format("15:04:05 -07:00") + "\x1b[0m",
+			"\x1b[32mbackup.config\x1b[0m",
+			"\x1b[94mthemes/\x1b[0m",
+		} {
+			if !strings.Contains(rendered, want) {
+				t.Errorf("%s missing %q in %q", command, want, rendered)
+			}
+		}
+		if ansi.Strip(rendered) != result.Output {
+			t.Errorf("%s changed the plain output", command)
+		}
+	}
+}
+
+func TestFlashListingColorRendering(t *testing.T) {
+	flash := testThemeFlash(t)
+	if err := os.WriteFile(filepath.Join(flash.Directory, "backup.config"), []byte("example"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(model.Default())
+	session := interpreter.New(state, "v1")
+	session.SetFlashStore(flash)
+	state.SetTheme("flash:themes/test.theme", map[string]string{
+		"heading": "cyan", "keyword": "blue", "label": "green",
+	})
+	for _, tt := range []struct {
+		command string
+		want    []string
+	}{
+		{"dir flash:", []string{"\x1b[36mDirectory of flash:/\x1b[0m", "\x1b[34mbackup.config\x1b[0m", "\x1b[36mthemes/\x1b[0m"}},
+		{"show flash:", []string{"\x1b[34mbackup.config\x1b[0m", "\x1b[36mthemes/\x1b[0m"}},
+		{"show flash:themes/", []string{"\x1b[36mDirectory of flash:themes/\x1b[0m", "\x1b[34mnatt.theme\x1b[0m"}},
+	} {
+		result, err := session.Execute(tt.command)
+		if err != nil || !result.PageOutput {
+			t.Fatalf("%s: %v", tt.command, err)
+		}
+		rendered := renderSpans(result.Output, result.Spans, session.Colors(), colorprofile.ANSI)
+		for _, want := range tt.want {
+			if !strings.Contains(rendered, want) {
+				t.Errorf("%s missing %q in %q", tt.command, want, rendered)
+			}
+		}
+		if ansi.Strip(rendered) != result.Output ||
+			renderSpans(result.Output, result.Spans, session.Colors(), colorprofile.NoTTY) != result.Output ||
+			renderSpans(result.Output, result.Spans, model.Colors{}, colorprofile.ANSI) != result.Output {
+			t.Errorf("%s changed the plain output", tt.command)
+		}
+	}
+	result, err := session.Execute("dir flash:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := shellModel{session: session, input: newShellInput(session), colorProfile: colorprofile.ANSI, width: 200, height: 20}
+	m.input.SetValue("dir flash:")
+	_, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	want := session.Prompt() + "dir flash:\n" + strings.TrimSuffix(renderSpans(result.Output, result.Spans, session.Colors(), colorprofile.ANSI), "\n")
+	if command == nil {
+		t.Fatal("shell did not render the themed listing")
+	}
+	if got, expected := command(), tea.Println(want)(); !reflect.DeepEqual(got, expected) {
+		t.Fatalf("shell output = %#v, want %#v", got, expected)
 	}
 }
 

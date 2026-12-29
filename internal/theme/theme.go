@@ -71,7 +71,8 @@ func Format(palette map[string]string) (string, error) {
 }
 
 // Parse reads color commands as data, never as executable CLI commands.
-// Roles omitted from a theme are left uncolored.
+// Most roles omitted from a theme are left uncolored; file-listing roles can
+// fall back to existing interface colors at render time.
 func Parse(input io.Reader) (map[string]string, error) {
 	palette := make(map[string]string)
 	scanner := bufio.NewScanner(input)

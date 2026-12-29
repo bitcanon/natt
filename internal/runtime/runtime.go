@@ -110,7 +110,16 @@ func (r *Runtime) effectiveColors() map[string]string {
 func (r *Runtime) ColorSnapshot() (map[string]string, uint64) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.effectiveColors(), r.colorRevision
+	palette := r.effectiveColors()
+	colors := model.Colors{Palette: palette}
+	for _, role := range model.ColorRoles() {
+		if _, ok := palette[role]; !ok {
+			if color := colors.Color(role); color != "" {
+				palette[role] = color
+			}
+		}
+	}
+	return palette, r.colorRevision
 }
 
 // SetColorOverride sets a temporary shared color.

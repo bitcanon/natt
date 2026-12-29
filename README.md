@@ -57,6 +57,21 @@ theme files are copied to `flash:themes/`; existing files are never overwritten.
 Use `theme ?` for available files, `dir flash:themes/` to list them, and
 `more flash:themes/natt.theme` to read one. `no theme` restores colorless output.
 Running-config contains only the selected `theme flash:themes/...` line.
+Flash directory listings use `file-size`, `file-date`, `file-time`, `file-name`,
+and `directory-name` colors. The time color also applies to the time zone, and
+the size color applies to the total. For compatibility, themes missing these
+roles use `label` for size, date, and time, `keyword` for filenames, and
+`heading` for directory names.
+
+For example, preview independent listing colors in configuration mode:
+
+```text
+color file-size yellow
+color file-date cyan
+color file-time white
+color file-name green
+color directory-name blue
+```
 
 You can edit or add `.theme` files directly in the underlying flash directory
 (`~/.config/natt/flash/themes/` by default on Linux). Theme files contain
@@ -71,11 +86,12 @@ color priority-high bright-red
 
 Values can be `#RRGGBB`, a basic color (`black`, `red`, `green`, `yellow`,
 `blue`, `magenta`, `cyan`, `white`), or a `bright-` variant. Unspecified roles
-remain uncolored. Supported roles are:
+remain uncolored except for the file-listing fallbacks above. Supported roles are:
 
 - Prompt: `prompt`, `prompt-context`, `prompt-separator`,
   `prompt-project-name`, `prompt-parentheses`, `prompt-dirty`, `prompt-symbol`.
 - Interface: `keyword`, `heading`, `label`, `error`, `success`.
+- Flash listings: `file-size`, `file-date`, `file-time`, `file-name`, `directory-name`.
 - Status: `status-active`, `status-archived`, `status-completed`,
   `status-in-progress`, `status-pending`.
 - Tasks: `task-id`, `priority-high`, `priority-normal`, `priority-low`,

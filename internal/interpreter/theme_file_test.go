@@ -433,6 +433,11 @@ func TestColorPreviewHelpAndReadOnly(t *testing.T) {
 		line, want string
 	}{
 		{"color ", "status-active"},
+		{"color file-", "file-size"},
+		{"color file-", "file-date"},
+		{"color file-", "file-time"},
+		{"color file-", "file-name"},
+		{"color dir", "directory-name"},
 		{"color prompt ", "bright-red"},
 		{"no color ", "prompt"},
 	} {
@@ -450,6 +455,46 @@ func TestColorPreviewHelpAndReadOnly(t *testing.T) {
 	for _, line := range []string{"conf t", "color prompt red", "write theme flash:themes/denied.theme"} {
 		if _, err := reader.Execute(line); err == nil || reader.CanExecute(line) {
 			t.Errorf("read-only user could execute %q", line)
+		}
+	}
+}
+
+func TestWriteThemeMaterializesListingFallbacks(t *testing.T) {
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.SaveTheme("flash:themes/legacy.theme", map[string]string{
+		"label": "white", "keyword": "blue", "heading": "cyan",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(model.Default())
+	session := interpreter.New(state, "v1")
+	session.SetFlashStore(flash)
+	for _, line := range []string{"conf t", "theme flash:themes/legacy.theme", "color file-size red", "no color file-size"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	if got := session.Colors().Color("file-size"); got != "white" {
+		t.Fatalf("reset did not restore the fallback: %q", got)
+	}
+	for _, line := range []string{"color file-size red", "end", "write theme flash:themes/saved.theme"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	palette, err := flash.LoadTheme("flash:themes/saved.theme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for role, want := range map[string]string{
+		"file-size": "red", "file-date": "white", "file-time": "white",
+		"file-name": "blue", "directory-name": "cyan",
+	} {
+		if palette[role] != want || session.Colors().Color(role) != want {
+			t.Errorf("%s = %q; active %q; want %q", role, palette[role], session.Colors().Color(role), want)
 		}
 	}
 }

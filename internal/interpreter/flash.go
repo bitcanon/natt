@@ -296,8 +296,9 @@ func (s *Session) dirFlash(args []string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "Directory of %s\n\n", directory)
+	var out outputBuilder
+	out.styled("Directory of "+directory, "heading")
+	out.WriteString("\n\n")
 	var total int64
 	for i, entry := range entries {
 		size, name := strconv.FormatInt(entry.Size, 10), entry.Name
@@ -309,13 +310,29 @@ func (s *Session) dirFlash(args []string) (Result, error) {
 		if strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 			name = strconv.QuoteToGraphic(name)
 		}
-		fmt.Fprintf(&out, "%5d %10s  %s  %s\n", i+1, size, entry.Modified.Format("Jan 02 2006 15:04:05 -07:00"), name)
+		sizeRole, nameRole := "file-size", "file-name"
+		if entry.IsDir {
+			sizeRole, nameRole = "label", "directory-name"
+		}
+		out.styled(fmt.Sprintf("%5d", i+1), "label")
+		out.WriteByte(' ')
+		out.styled(fmt.Sprintf("%10s", size), sizeRole)
+		out.WriteString("  ")
+		out.styled(entry.Modified.Format("Jan 02 2006"), "file-date")
+		out.WriteByte(' ')
+		out.styled(entry.Modified.Format("15:04:05 -07:00"), "file-time")
+		out.WriteString("  ")
+		out.styled(name, nameRole)
+		out.WriteByte('\n')
 	}
 	if len(entries) > 0 {
 		out.WriteByte('\n')
 	}
-	fmt.Fprintf(&out, "%d bytes used by listed files\n", total)
-	return Result{Output: out.String(), PageOutput: true}, nil
+	out.styled(strconv.FormatInt(total, 10), "file-size")
+	out.WriteString(" bytes used by listed files\n")
+	result := out.result()
+	result.PageOutput = true
+	return result, nil
 }
 
 func (s *Session) moreFlash(args []string) (Result, error) {

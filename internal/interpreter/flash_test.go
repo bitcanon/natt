@@ -64,8 +64,52 @@ func TestFlashListingFormat(t *testing.T) {
 				if err != nil || result.Output != tt.want || !result.PageOutput {
 					t.Errorf("%s: output %q, paged %v, error %v", command, result.Output, result.PageOutput, err)
 				}
+				last := 0
+				for _, span := range result.Spans {
+					if span.Start < last || span.End <= span.Start || span.End > len(result.Output) {
+						t.Fatalf("%s: invalid span %+v", command, span)
+					}
+					last = span.End
+				}
+				if len(result.Spans) == 0 || result.Spans[0].Role != "heading" ||
+					result.Output[result.Spans[0].Start:result.Spans[0].End] != "Directory of flash:/" {
+					t.Fatalf("%s: missing directory heading span: %+v", command, result.Spans)
+				}
 			}
 		})
+	}
+}
+
+func TestFlashListingSemanticSpans(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "v1")
+	session.SetFlashStore(flashListing{entries: []interpreter.FlashEntry{
+		{Name: "backup.config", Size: 1072, Modified: time.Date(2023, time.March, 14, 12, 16, 10, 0, time.UTC)},
+		{Name: "themes", IsDir: true},
+		{Name: "unsafe\x1bname", IsDir: true},
+	}})
+	for _, command := range []string{"dir flash:", "show flash:"} {
+		result, err := session.Execute(command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{
+			"backup.config":     "file-name",
+			"themes/":           "directory-name",
+			`"unsafe\x1bname/"`: "directory-name",
+			"1072":              "file-size",
+			"Mar 14 2023":       "file-date",
+			"12:16:10 +00:00":   "file-time",
+			"<DIR>":             "label",
+		}
+		for _, span := range result.Spans {
+			text := strings.TrimSpace(result.Output[span.Start:span.End])
+			if role, ok := want[text]; ok && span.Role == role {
+				delete(want, text)
+			}
+		}
+		if len(want) != 0 {
+			t.Errorf("%s missing styled fields: %v", command, want)
+		}
 	}
 }
 
