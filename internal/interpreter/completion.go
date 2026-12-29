@@ -16,6 +16,26 @@ type Completion struct {
 	Description string
 }
 
+func (s *Session) doShowCompletion(line string) (*Session, string, bool) {
+	line = strings.TrimLeft(line, " \t")
+	firstSpace := strings.IndexAny(line, " \t")
+	if firstSpace < 0 {
+		return nil, "", false
+	}
+	command, err := resolve(line[:firstSpace], s.keywords())
+	if err != nil || command != "do" {
+		return nil, "", false
+	}
+	rest := strings.TrimLeft(line[firstSpace:], " \t")
+	words := strings.Fields(rest)
+	if len(words) == 0 || !matchesKeyword(words[0], "show") {
+		return nil, "", false
+	}
+	privileged := *s
+	privileged.mode = execMode
+	return &privileged, rest, true
+}
+
 // Complete returns command keywords and known resource names for the input.
 func (s *Session) Complete(line string) []string {
 	var matches []string
@@ -27,6 +47,9 @@ func (s *Session) Complete(line string) []string {
 
 // CompletionUsage returns the usage hint for a contextual help request.
 func (s *Session) CompletionUsage(line string) string {
+	if privileged, rest, ok := s.doShowCompletion(line); ok {
+		return privileged.CompletionUsage(rest)
+	}
 	if !strings.HasSuffix(line, " ") && !strings.HasSuffix(line, "\t") {
 		return ""
 	}
@@ -91,6 +114,9 @@ func (s *Session) CompletionUsage(line string) string {
 
 // ArgumentHelp describes a free-form argument without offering it as a completion.
 func (s *Session) ArgumentHelp(line string) []Completion {
+	if privileged, rest, ok := s.doShowCompletion(line); ok {
+		return privileged.ArgumentHelp(rest)
+	}
 	if !strings.HasSuffix(line, " ") && !strings.HasSuffix(line, "\t") {
 		return nil
 	}
@@ -142,6 +168,9 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 
 // ContextHelp returns concise syntax help while preserving dynamic Tab completion.
 func (s *Session) ContextHelp(line string) []Completion {
+	if privileged, rest, ok := s.doShowCompletion(line); ok {
+		return privileged.ContextHelp(rest)
+	}
 	if strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
 		words := strings.Fields(line)
 		if len(words) == 2 && (s.mode == taskMode || s.mode == workTaskMode) &&
@@ -184,6 +213,9 @@ func (s *Session) ContextHelp(line string) []Completion {
 
 // CanExecute checks a command without modifying the session or its store.
 func (s *Session) CanExecute(line string) bool {
+	if privileged, rest, ok := s.doShowCompletion(line); ok {
+		return privileged.CanExecute(rest)
+	}
 	if strings.TrimSpace(line) == "" {
 		return false
 	}
@@ -229,6 +261,9 @@ func (completionStore) Save(model.Config) error       { return nil }
 
 // CompletionHelp returns matching choices and their contextual descriptions.
 func (s *Session) CompletionHelp(line string) []Completion {
+	if privileged, rest, ok := s.doShowCompletion(line); ok {
+		return privileged.CompletionHelp(rest)
+	}
 	words := strings.Fields(line)
 	if len(words) == 0 || strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
 		words = append(words, "")
@@ -258,6 +293,8 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	} else {
 		command, _ := resolve(words[0], s.keywords())
 		switch {
+		case len(words) == 2 && command == "do":
+			choices = []Completion{{"show", keywordDescriptions["show"]}}
 		case len(words) == 2 && command == "copy":
 			choices = copySourceChoices
 		case len(words) == 2 && (command == "dir" || command == "delete" || command == "more"):

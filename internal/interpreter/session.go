@@ -188,6 +188,18 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		return Result{}, err
 	}
 	switch words[0] {
+	case "do":
+		if len(words) < 2 {
+			return Result{}, fmt.Errorf("usage: do show [<arguments>]")
+		}
+		if _, err := resolve(words[1], []string{"show"}); err != nil {
+			return Result{}, fmt.Errorf("usage: do show [<arguments>]")
+		}
+		privileged := *s
+		privileged.mode = execMode
+		result, err := privileged.show(words[2:])
+		result.PageOutput = err == nil && result.Output != ""
+		return result, err
 	case "copy":
 		return s.copyConfig(words[1:])
 	case "dir":
@@ -367,6 +379,9 @@ func (s *Session) keywords() []string {
 		return []string{"show", "exit", "quit"}
 	}
 	common := []string{"exit", "end"}
+	if s.mode != execMode && !s.loading {
+		common = append(common, "do")
+	}
 	switch s.mode {
 	case execMode:
 		return append(common, "show", "configure", "use", "write", "reload", "quit", "copy", "dir", "delete", "more")

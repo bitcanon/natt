@@ -9,6 +9,97 @@ import (
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 )
 
+func TestDoShowInConfigurationAndWorkModes(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}, {Name: "other", Status: model.ProjectActive}}
+	cfg.Tags = []model.Tag{{Name: "network"}}
+	cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin}}
+	cfg.Tasks = []model.Task{
+		{ID: 1, Title: "home task", Project: "home", Status: model.TaskPending, Priority: model.PriorityNormal},
+		{ID: 9, Title: "other task", Project: "other", Status: model.TaskPending, Priority: model.PriorityNormal},
+	}
+	modes := []struct {
+		name     string
+		commands []string
+	}{
+		{"configuration", []string{"conf t"}},
+		{"project configuration", []string{"conf t", "project home"}},
+		{"tag configuration", []string{"conf t", "tag network"}},
+		{"task configuration", []string{"conf t", "task 1"}},
+		{"user configuration", []string{"conf t", "user admin"}},
+		{"project work", []string{"use project home"}},
+		{"task work", []string{"use project home", "task 1"}},
+	}
+	for _, tc := range modes {
+		t.Run(tc.name, func(t *testing.T) {
+			r := nruntime.New(cfg)
+			s := New(r, "v1")
+			privileged := New(r, "v1")
+			execute(t, s, tc.commands...)
+			before, prompt := r.Running(), s.Prompt()
+			for _, line := range []string{"show run task 9", "show task 9", "show run", "show tag summary"} {
+				want, err := privileged.Execute(line)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := s.Execute("do " + line)
+				if err != nil || got.Output != want.Output || !got.PageOutput || s.Prompt() != prompt || !reflect.DeepEqual(before, r.Running()) {
+					t.Errorf("do %s: output %q, error %v, prompt %q", line, got.Output, err, s.Prompt())
+				}
+			}
+			for _, line := range []string{"do", "do write memory", "do configure terminal", "do show run task 999"} {
+				if _, err := s.Execute(line); err == nil || s.Prompt() != prompt || !reflect.DeepEqual(before, r.Running()) {
+					t.Errorf("%q succeeded or changed state: %v", line, err)
+				}
+			}
+			for _, line := range []string{"show ", "show run ", "show run task ", "show task "} {
+				if got, want := s.Complete("do "+line), privileged.Complete(line); !reflect.DeepEqual(got, want) {
+					t.Errorf("completion for do %s = %v, want %v", line, got, want)
+				}
+				if got, want := s.ContextHelp("do "+line), privileged.ContextHelp(line); !reflect.DeepEqual(got, want) {
+					t.Errorf("help for do %s = %v, want %v", line, got, want)
+				}
+			}
+			if got := s.Complete("do "); !reflect.DeepEqual(got, []string{"show"}) {
+				t.Errorf("do completion = %v", got)
+			}
+			if got := s.Complete("  do sh run task "); !reflect.DeepEqual(got, []string{"1", "9"}) {
+				t.Errorf("indented do completion = %v", got)
+			}
+			if !s.CanExecute("do sh run task 9 ") || !s.CanExecute("do show flash: ") || s.CanExecute("do show run task 999 ") || !reflect.DeepEqual(before, r.Running()) || s.Prompt() != prompt {
+				t.Error("do show preview changed state or returned an incorrect result")
+			}
+		})
+	}
+	s := New(nruntime.New(cfg), "v1")
+	if _, err := s.Execute("do show version"); err == nil {
+		t.Fatal("do unexpectedly available at the privileged prompt")
+	}
+	if _, err := ParseConfig(strings.NewReader("version v1\ndo show run\nend\n")); err == nil {
+		t.Fatal("do unexpectedly available while loading configuration")
+	}
+}
+
+func TestDoShowAfterPrivilegeRevocation(t *testing.T) {
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin}}
+	r := nruntime.New(cfg)
+	s := New(r, "v1")
+	if err := s.SetRemoteUser("admin"); err != nil {
+		t.Fatal(err)
+	}
+	execute(t, s, "conf t")
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.Users[0].Privilege = model.PrivilegeReadOnly
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Execute("do show run user"); err == nil || s.CanExecute("do show run user ") || len(s.Complete("do ")) != 0 {
+		t.Fatal("do show remained available after privilege revocation")
+	}
+}
+
 func TestProjectWorkMode(t *testing.T) {
 	cfg := model.Config{
 		Hostname: "NATT", NextTaskID: 5,

@@ -139,6 +139,11 @@ also be shown with `show run <section>`, using `hostname`, `version`, `logging`,
 `color`, or `next-task-id`. Filtered output contains only the matching lines;
 read-only users see user credentials redacted as in the full configuration.
 
+In configuration or project work modes (including their submodes), prefix a
+privileged-mode show command with `do` to run it without leaving the mode:
+`do show run task 9`, for example. Unlike project-scoped `show`, `do show`
+uses the global privileged-mode view.
+
 `show version` displays the NATT version, session uptime and start time, the
 executing process's Go runtime and platform, and running-configuration counts.
 In an SSH session it also shows server uptime, listening and connection

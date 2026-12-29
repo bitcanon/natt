@@ -41,6 +41,7 @@ const (
 
 var keywordDescriptions = map[string]string{
 	"show":           "Show application information",
+	"do":             "Run a privileged show command",
 	"exit":           "Leave the current mode",
 	"end":            "Return to privileged mode",
 	"configure":      "Enter configuration mode",

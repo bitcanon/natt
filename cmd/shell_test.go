@@ -97,6 +97,34 @@ func TestMultilinePaste(t *testing.T) {
 	}
 }
 
+func TestDoShowShellCompletion(t *testing.T) {
+	cfg := model.Default()
+	cfg.Tasks = []model.Task{{ID: 9, Title: "example", Status: model.TaskPending, Priority: model.PriorityNormal}}
+	session := interpreter.New(nruntime.New(cfg), "dev")
+	if _, err := session.Execute("conf t"); err != nil {
+		t.Fatal(err)
+	}
+	m := shellModel{session: session, input: newShellInput(session)}
+	for _, tc := range []struct{ input, want string }{
+		{"do sh", "do show "},
+		{"do show run task ", "do show run task 9 "},
+	} {
+		m.input.SetValue(tc.input)
+		m.input.CursorEnd()
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		m = updated.(shellModel)
+		if m.input.Value() != tc.want {
+			t.Errorf("completion %q = %q, want %q", tc.input, m.input.Value(), tc.want)
+		}
+	}
+	updated, output := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	want := tea.Println("NATT(config)# do show run task 9 \ntask 9\n title \"example\"\n status pending\n priority normal\n!")
+	if m.commandFailed || m.input.Prompt != "NATT(config)# " || output == nil || !reflect.DeepEqual(output(), want()) {
+		t.Fatalf("do show did not display the task in configuration mode: prompt %q", m.input.Prompt)
+	}
+}
+
 func TestMultilinePasteCompletedTask(t *testing.T) {
 	cfg := model.Default()
 	cfg.Projects = []model.Project{{Name: "networking", Status: model.ProjectActive}}
