@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -36,6 +37,7 @@ func TestShellCompletionAndError(t *testing.T) {
 	m = updated.(shellModel)
 	want := tea.Println("NATT# show ?\n" +
 		"  flash:          List files in flash\n" +
+		"  flash:themes/   List theme files\n" +
 		"  logging         Show event log\n" +
 		"  project         Show project status or details\n" +
 		"  running-config  Show the running configuration\n" +
@@ -81,18 +83,17 @@ func TestShellCompletionAndError(t *testing.T) {
 func TestMultilinePaste(t *testing.T) {
 	session := interpreter.New(nruntime.New(model.Default()), "dev")
 	m := shellModel{session: session, input: newShellInput(session)}
-	updated, command := m.Update(tea.PasteMsg{Content: "conf t\r\ncolor prompt #d8b4fe\r\nend"})
+	updated, command := m.Update(tea.PasteMsg{Content: "conf t\r\nhostname ROUTER\r\nend"})
 	m = updated.(shellModel)
-	if command == nil || session.Colors().Color("prompt") != "#d8b4fe" ||
-		m.input.Prompt != "NATT(config)*# " || m.input.Value() != "end" {
+	if command == nil || m.input.Prompt != "ROUTER(config)*# " || m.input.Value() != "end" {
 		t.Fatalf("pasted configuration or final line: prompt %q, input %q", m.input.Prompt, m.input.Value())
 	}
-	if !reflect.DeepEqual(m.history, []string{"conf t", "color prompt #d8b4fe"}) {
+	if !reflect.DeepEqual(m.history, []string{"conf t", "hostname ROUTER"}) {
 		t.Fatalf("paste history: %v", m.history)
 	}
 	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(shellModel)
-	if m.input.Prompt != "NATT*# " {
+	if m.input.Prompt != "ROUTER*# " {
 		t.Fatalf("final pasted command did not run: %q", m.input.Prompt)
 	}
 }
@@ -329,7 +330,7 @@ func TestFailedCommandHistory(t *testing.T) {
 	}
 	enter("show version")
 	output := enter("dir")
-	want := tea.Println("NATT# dir\n% usage: dir flash:")
+	want := tea.Println("NATT# dir\n% usage: dir flash:[<directory>/]")
 	if output == nil || !reflect.DeepEqual(output(), want()) || m.input.Value() != "" || m.input.Prompt != "NATT# " {
 		t.Fatalf("failed command did not clear prompt or report error: %q", m.input.Value())
 	}
@@ -385,8 +386,8 @@ func TestFlashCompletionAndConfirmation(t *testing.T) {
 		{"copy fl", "copy flash:"},
 		{"delete fl", "delete flash:"},
 		{"copy run fl", "copy run flash:"},
-		{"dir fl", "dir flash: "},
-		{"show fl", "show flash: "},
+		{"dir fl", "dir flash:"},
+		{"show fl", "show flash:"},
 		{"more fl", "more flash:"},
 		{"more flash:st", "more flash:startup-config "},
 		{"more flash:ba", "more flash:backup.config "},
@@ -498,6 +499,42 @@ func TestFlashCompletionAndConfirmation(t *testing.T) {
 	enter("y")
 	if exists, err := flash.Exists("backup"); err != nil || exists || m.confirm {
 		t.Fatalf("confirming deletion failed: %v, %v", exists, err)
+	}
+}
+
+func TestThemeDirectoryCompletionForMore(t *testing.T) {
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(flash.Directory, "backups", "archive"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "slash/", Status: model.ProjectActive}}
+	session := interpreter.New(nruntime.New(cfg), "test")
+	session.SetFlashStore(flash)
+	m := shellModel{session: session, input: newShellInput(session)}
+	for _, tt := range []struct{ input, want string }{
+		{"more flash:them", "more flash:themes/"},
+		{"more flash:themes/natt.th", "more flash:themes/natt.theme "},
+		{"dir flash:them", "dir flash:themes/ "},
+		{"show flash:them", "show flash:themes/ "},
+		{"show flash:back", "show flash:backups/ "},
+		{"show flash:backups/ar", "show flash:backups/archive/ "},
+		{"use project slash", "use project slash/ "},
+	} {
+		m.input.SetValue(tt.input)
+		m.input.CursorEnd()
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		m = updated.(shellModel)
+		if got := m.input.Value(); got != tt.want {
+			t.Errorf("Tab after %q = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+	result, err := session.Execute("more flash:themes/natt.theme")
+	if err != nil || !result.PageOutput || !strings.Contains(result.Output, "color prompt ") {
+		t.Fatalf("theme file output: %+v, %v", result, err)
 	}
 }
 

@@ -42,7 +42,7 @@ func terminalColor(value string, profile colorprofile.Profile) color.Color {
 }
 
 func colorText(text, role string, colors model.Colors, profile colorprofile.Profile) string {
-	if profile < colorprofile.ANSI || colors.Disabled || text == "" {
+	if profile < colorprofile.ANSI || text == "" {
 		return text
 	}
 	color := terminalColor(colors.Color(role), profile)
@@ -53,7 +53,7 @@ func colorText(text, role string, colors model.Colors, profile colorprofile.Prof
 }
 
 func renderSpans(text string, spans []interpreter.OutputSpan, colors model.Colors, profile colorprofile.Profile) string {
-	if profile < colorprofile.ANSI || colors.Disabled || len(spans) == 0 {
+	if profile < colorprofile.ANSI || len(spans) == 0 {
 		return text
 	}
 	var out strings.Builder

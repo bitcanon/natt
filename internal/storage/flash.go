@@ -84,7 +84,7 @@ func openFlashFile(root *os.Root, name string) (*os.File, error) {
 	return file, nil
 }
 
-// List returns regular configuration files in flash.
+// List returns flash directories and regular configuration files.
 func (f Flash) List() (entries []interpreter.FlashEntry, resultErr error) {
 	root, err := f.open(false)
 	if err != nil || root == nil {
@@ -101,6 +101,16 @@ func (f Flash) List() (entries []interpreter.FlashEntry, resultErr error) {
 	}
 	for _, file := range files {
 		name := file.Name()
+		if file.IsDir() {
+			info, err := file.Info()
+			if err != nil {
+				return nil, fmt.Errorf("stat flash:%s: %w", name, err)
+			}
+			if info.IsDir() {
+				entries = append(entries, interpreter.FlashEntry{Name: name, Modified: info.ModTime(), IsDir: true})
+			}
+			continue
+		}
 		if name != interpreter.StartupFlashName && name != LogFlashName {
 			validated, err := interpreter.FlashName(name)
 			if err != nil || validated != name || !strings.HasSuffix(name, ".config") {
@@ -116,6 +126,74 @@ func (f Flash) List() (entries []interpreter.FlashEntry, resultErr error) {
 		}
 		if info.Mode().IsRegular() {
 			entries = append(entries, interpreter.FlashEntry{Name: name, Size: info.Size(), Modified: info.ModTime()})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
+	return entries, nil
+}
+
+// ListDirectory returns regular files and directories below flash, without following symlinks.
+func (f Flash) ListDirectory(path string) (entries []interpreter.FlashEntry, resultErr error) {
+	name, err := interpreter.FlashDirectory(path)
+	if err != nil {
+		return nil, err
+	}
+	if name == "" {
+		return f.List()
+	}
+	root, err := f.open(false)
+	if err != nil {
+		return nil, err
+	}
+	if root == nil {
+		return nil, fmt.Errorf("open flash:%s/: %w", name, os.ErrNotExist)
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	parts := strings.Split(name, "/")
+	if parts[0] != "themes" && strings.EqualFold(parts[0], "themes") {
+		if _, err := root.Lstat(parts[0]); errors.Is(err, os.ErrNotExist) {
+			parts[0] = "themes"
+			name = strings.Join(parts, "/")
+		} else if err != nil {
+			return nil, fmt.Errorf("open flash:%s/: %w", name, err)
+		}
+	}
+	current := ""
+	for _, part := range parts {
+		if current != "" {
+			current += "/"
+		}
+		current += part
+		info, err := root.Lstat(current)
+		if err != nil {
+			return nil, fmt.Errorf("open flash:%s/: %w", name, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("flash:%s is not a directory", current)
+		}
+	}
+	dir, err := root.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("open flash:%s/: %w", name, err)
+	}
+	files, readErr := dir.ReadDir(-1)
+	if err := errors.Join(readErr, dir.Close()); err != nil {
+		return nil, fmt.Errorf("read flash:%s/: %w", name, err)
+	}
+	for _, file := range files {
+		if !file.IsDir() && !file.Type().IsRegular() {
+			continue
+		}
+		info, err := file.Info()
+		if err != nil {
+			return nil, fmt.Errorf("stat flash:%s/%s: %w", name, file.Name(), err)
+		}
+		if info.IsDir() || info.Mode().IsRegular() {
+			entry := interpreter.FlashEntry{Name: file.Name(), Modified: info.ModTime(), IsDir: info.IsDir()}
+			if !entry.IsDir {
+				entry.Size = info.Size()
+			}
+			entries = append(entries, entry)
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })

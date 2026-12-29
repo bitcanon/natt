@@ -13,27 +13,13 @@ var colorNames = []string{
 	"bright-black", "bright-red", "bright-green", "bright-yellow", "bright-blue", "bright-magenta", "bright-cyan", "bright-white",
 }
 
-var defaultColors = map[string]string{
-	"prompt": "cyan", "keyword": "cyan", "heading": "cyan", "label": "cyan",
-	"prompt-context": "bright-blue", "prompt-separator": "white", "prompt-project-name": "cyan", "prompt-parentheses": "white", "prompt-dirty": "yellow", "prompt-symbol": "green",
-	"error": "red", "success": "green", "status-active": "cyan", "status-archived": "blue",
-	"status-completed": "green", "status-in-progress": "yellow", "status-pending": "white",
-	"task-id": "cyan", "priority-high": "red", "priority-normal": "yellow", "priority-low": "green",
-	"due-overdue": "red", "due-today": "yellow", "due-future": "green",
-}
-
-// Colors holds shared presentation preferences. Empty overrides use defaults.
+// Colors is a runtime palette; it is not part of the persisted configuration.
 type Colors struct {
-	Disabled  bool
-	Overrides map[string]string
+	Palette map[string]string
 }
 
 func ColorRoles() []string { return slices.Clone(colorRoles) }
 func ColorNames() []string { return slices.Clone(colorNames) }
 
-func (c Colors) Color(role string) string {
-	if color := c.Overrides[role]; color != "" {
-		return color
-	}
-	return defaultColors[role]
-}
+// Color returns the selected color, or an empty string for uncolored output.
+func (c Colors) Color(role string) string { return c.Palette[role] }

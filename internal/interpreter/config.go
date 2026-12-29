@@ -113,13 +113,15 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 			s.taskID, s.mode = id, taskMode
 			continue
 		}
+		if s.mode == configMode && (strings.EqualFold(words[0], "color") || len(words) > 1 && strings.EqualFold(words[0], "no") && strings.EqualFold(words[1], "color")) {
+			return model.Config{}, fmt.Errorf("line %d: legacy color configuration is unsupported; use a flash theme", line)
+		}
 		command, err := resolve(words[0], s.keywords())
 		if err != nil {
 			return model.Config{}, fmt.Errorf("line %d: %w", line, err)
 		}
-		validNo := s.mode == configMode && len(words) == 3 &&
-			(strings.EqualFold(words[1], "logging") && strings.EqualFold(words[2], "on") ||
-				strings.EqualFold(words[1], "color") && strings.EqualFold(words[2], "enable"))
+		validNo := s.mode == configMode && (len(words) == 3 && strings.EqualFold(words[1], "logging") && strings.EqualFold(words[2], "on") ||
+			len(words) == 2 && strings.EqualFold(words[1], "theme"))
 		if command == "exit" || command == "no" && !validNo || command == "rename" || command == "task" {
 			return model.Config{}, fmt.Errorf("line %d: command %q is not valid in a configuration file", line, words[0])
 		}
@@ -181,20 +183,15 @@ func Format(cfg model.Config) string {
 	cfg.Normalize()
 	var out strings.Builder
 	fmt.Fprintf(&out, "!\nversion %s\nhostname %s\n", configWord(cfg.Version), configWord(cfg.Hostname))
+	if cfg.Theme != "" {
+		fmt.Fprintf(&out, "theme %s\n", configWord(cfg.Theme))
+	}
 	if cfg.Logging.Disabled {
 		out.WriteString("no logging on\n")
 	} else {
 		out.WriteString("logging on\n")
 	}
 	fmt.Fprintf(&out, "logging buffered %s\nlogging buffered size %d\n", cfg.Logging.Level, cfg.Logging.Size)
-	if cfg.Colors.Disabled {
-		out.WriteString("no color enable\n")
-	}
-	for _, role := range model.ColorRoles() {
-		if color := cfg.Colors.Overrides[role]; color != "" {
-			fmt.Fprintf(&out, "color %s %s\n", role, color)
-		}
-	}
 	if cfg.NextTaskID != 0 {
 		fmt.Fprintf(&out, "next-task-id %d\n", cfg.NextTaskID)
 	}

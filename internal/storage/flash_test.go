@@ -99,6 +99,70 @@ func TestFlashBackupLifecycle(t *testing.T) {
 	}
 }
 
+func TestFlashListsDirectories(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "flash")
+	flash := Flash{Directory: dir}
+	if err := flash.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"themes", "custom folder"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "backup.config"), []byte("backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ignored.txt"), []byte("ignored"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "themes"), filepath.Join(dir, "link")); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+	entries, err := flash.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 || entries[0].Name != "backup.config" || entries[0].IsDir || entries[0].Size != 6 ||
+		entries[1].Name != "custom folder" || !entries[1].IsDir ||
+		entries[2].Name != "themes" || !entries[2].IsDir {
+		t.Fatalf("flash listing = %+v", entries)
+	}
+}
+
+func TestFlashDirectoryConfinement(t *testing.T) {
+	base := t.TempDir()
+	flash := Flash{Directory: filepath.Join(base, "flash")}
+	if err := flash.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(flash.Directory, "a", "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "outside")
+	if err := os.Mkdir(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(flash.Directory, "a", "link")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+	for _, path := range []string{"flash:../outside/", "flash:a/../../outside/", "flash:a/link/", "flash:a/link/nested/", "flash:/a/"} {
+		if _, err := flash.ListDirectory(path); err == nil {
+			t.Errorf("listed invalid or linked directory %q", path)
+		}
+	}
+	entries, err := flash.ListDirectory("flash:a/")
+	if err != nil || len(entries) != 1 || entries[0].Name != "nested" || !entries[0].IsDir {
+		t.Fatalf("directory contents = %+v, %v", entries, err)
+	}
+}
+
 func TestFlashRejectsExternalPathsAndLinks(t *testing.T) {
 	dir := t.TempDir()
 	flash := Flash{Directory: filepath.Join(dir, "flash")}

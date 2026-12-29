@@ -43,6 +43,19 @@ func TestFlashListingFormat(t *testing.T) {
 				"    2       2048  Mar 14 2023 12:16:01 +05:30  startup-config\n\n" +
 				"3120 bytes used by listed files\n",
 		},
+		{
+			name: "directories and files",
+			entries: []interpreter.FlashEntry{
+				{Name: "backup.config", Size: 1072, Modified: time.Date(2023, time.March, 14, 12, 16, 10, 0, time.UTC)},
+				{Name: "themes", Size: 4096, IsDir: true, Modified: time.Date(2023, time.March, 14, 12, 16, 1, 0, time.UTC)},
+				{Name: "unsafe\x1bname", IsDir: true, Modified: time.Date(2023, time.March, 14, 12, 16, 1, 0, time.UTC)},
+			},
+			want: "Directory of flash:/\n\n" +
+				"    1       1072  Mar 14 2023 12:16:10 +00:00  backup.config\n" +
+				"    2      <DIR>  Mar 14 2023 12:16:01 +00:00  themes/\n" +
+				"    3      <DIR>  Mar 14 2023 12:16:01 +00:00  \"unsafe\\x1bname/\"\n\n" +
+				"1072 bytes used by listed files\n",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			session.SetFlashStore(flashListing{entries: tt.entries})
@@ -53,6 +66,17 @@ func TestFlashListingFormat(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFlashCompletionExcludesDirectories(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "v1")
+	session.SetFlashStore(flashListing{entries: []interpreter.FlashEntry{
+		{Name: "backup.config"}, {Name: "folder.config", IsDir: true}, {Name: "themes", IsDir: true},
+	}})
+	choices, err := session.FlashCompletion("delete flash:")
+	if err != nil || !reflect.DeepEqual(choices, []interpreter.Completion{{Value: "flash:backup.config", Description: "Configuration backup"}}) {
+		t.Fatalf("completion = %v, %v", choices, err)
 	}
 }
 
@@ -504,11 +528,11 @@ func TestFlashCommands(t *testing.T) {
 	if err := reader.SetRemoteUser("reader"); err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"dir flash:", "show flash:", "sh fl", "more flash:old", "copy run other", "delete flash:before.config"} {
+	for _, line := range []string{"dir flash:", "show flash:", "show flash:themes/", "sh fl", "more flash:old", "copy run other", "delete flash:before.config"} {
 		if _, err := reader.Execute(line); err == nil {
 			t.Errorf("read-only user could execute %q", line)
 		}
-		if reader.CanExecute("show flash: ") || reader.CanExecute("more flash:old ") ||
+		if reader.CanExecute("show flash: ") || reader.CanExecute("show flash:themes/ ") || reader.CanExecute("more flash:old ") ||
 			len(reader.Complete("show fl")) != 0 || len(reader.Complete("more ")) != 0 {
 			t.Fatal("read-only context help exposed flash")
 		}

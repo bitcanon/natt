@@ -2,31 +2,60 @@ package interpreter
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/bitcanon/natt/internal/model"
+	"github.com/bitcanon/natt/internal/theme"
 )
 
 // StartupFlashName is the protected startup configuration in flash.
 const StartupFlashName = "startup-config"
 
-// FlashEntry describes a file in flash.
+// FlashEntry describes a file or directory in flash.
 type FlashEntry struct {
 	Name     string
 	Size     int64
 	Modified time.Time
+	IsDir    bool
 }
 
 // FlashStore provides access to confined configuration files.
 type FlashStore interface {
 	List() ([]FlashEntry, error)
+	ListDirectory(string) ([]FlashEntry, error)
+	ListThemes() ([]FlashEntry, error)
+	LoadTheme(string) (map[string]string, error)
+	ReadTheme(string) (string, error)
+	SaveTheme(string, map[string]string) error
 	Exists(string) (bool, error)
 	Read(string) (string, error)
 	Load(string) (model.Config, error)
 	Save(string, model.Config, bool) error
 	Copy(string, string, bool) error
 	Delete(string) error
+}
+
+// FlashDirectory validates a virtual flash directory path.
+func FlashDirectory(path string) (string, error) {
+	if !strings.HasPrefix(strings.ToLower(path), "flash:") {
+		return "", fmt.Errorf("expected a flash: directory")
+	}
+	name := path[len("flash:"):]
+	if name == "" || name == "/" {
+		return "", nil
+	}
+	name = strings.TrimSuffix(name, "/")
+	parts := strings.Split(name, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\:") ||
+			strings.IndexFunc(part, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+			return "", fmt.Errorf("invalid flash directory %q", path)
+		}
+	}
+	return strings.Join(parts, "/"), nil
 }
 
 // FlashReadName validates a readable flash filename, including startup-config.
@@ -143,6 +172,9 @@ func (s *Session) writeMemory() (Result, error) {
 		return Result{}, fmt.Errorf("startup-config storage is unavailable")
 	}
 	cfg := s.runtime.Running()
+	if _, err := s.themePalette(cfg.Theme); err != nil {
+		return Result{}, err
+	}
 	cfg.Version = s.version
 	cfg.NextTaskID = max(cfg.NextTaskID, s.runtime.Startup().NextTaskID)
 	if err := s.store.Save(cfg); err != nil {
@@ -185,7 +217,11 @@ func (s *Session) copyConfig(args []string) (Result, error) {
 		return Result{}, fmt.Errorf("flash storage is unavailable")
 	}
 	if copy.running {
-		if _, err := s.flash.Load(copy.name); err != nil {
+		cfg, err := s.flash.Load(copy.name)
+		if err != nil {
+			return Result{}, err
+		}
+		if _, err := s.themePalette(cfg.Theme); err != nil {
 			return Result{}, err
 		}
 		return Result{ConfirmFlash: &FlashConfirmation{
@@ -197,7 +233,11 @@ func (s *Session) copyConfig(args []string) (Result, error) {
 		if s.store == nil {
 			return Result{}, fmt.Errorf("startup-config storage is unavailable")
 		}
-		if _, err := s.flash.Load(copy.name); err != nil {
+		cfg, err := s.flash.Load(copy.name)
+		if err != nil {
+			return Result{}, err
+		}
+		if _, err := s.themePalette(cfg.Theme); err != nil {
 			return Result{}, err
 		}
 		return Result{ConfirmFlash: &FlashConfirmation{
@@ -235,22 +275,41 @@ func (s *Session) copyConfig(args []string) (Result, error) {
 }
 
 func (s *Session) dirFlash(args []string) (Result, error) {
-	if len(args) != 1 || !strings.EqualFold(args[0], "flash:") {
-		return Result{}, fmt.Errorf("usage: dir flash:")
+	if len(args) != 1 {
+		return Result{}, fmt.Errorf("usage: dir flash:[<directory>/]")
+	}
+	name, err := FlashDirectory(args[0])
+	if err != nil {
+		return Result{}, err
 	}
 	if s.flash == nil {
 		return Result{}, fmt.Errorf("flash storage is unavailable")
 	}
-	entries, err := s.flash.List()
+	var entries []FlashEntry
+	directory := "flash:/"
+	if name != "" {
+		entries, err = s.flash.ListDirectory("flash:" + name)
+		directory = "flash:" + name + "/"
+	} else {
+		entries, err = s.flash.List()
+	}
 	if err != nil {
 		return Result{}, err
 	}
 	var out strings.Builder
-	out.WriteString("Directory of flash:/\n\n")
+	fmt.Fprintf(&out, "Directory of %s\n\n", directory)
 	var total int64
 	for i, entry := range entries {
-		fmt.Fprintf(&out, "%5d %10d  %s  %s\n", i+1, entry.Size, entry.Modified.Format("Jan 02 2006 15:04:05 -07:00"), entry.Name)
-		total += entry.Size
+		size, name := strconv.FormatInt(entry.Size, 10), entry.Name
+		if entry.IsDir {
+			size, name = "<DIR>", name+"/"
+		} else {
+			total += entry.Size
+		}
+		if strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+			name = strconv.QuoteToGraphic(name)
+		}
+		fmt.Fprintf(&out, "%5d %10s  %s  %s\n", i+1, size, entry.Modified.Format("Jan 02 2006 15:04:05 -07:00"), name)
 	}
 	if len(entries) > 0 {
 		out.WriteByte('\n')
@@ -263,14 +322,20 @@ func (s *Session) moreFlash(args []string) (Result, error) {
 	if len(args) != 1 {
 		return Result{}, fmt.Errorf("usage: more flash:<name>")
 	}
-	name, err := flashReadArgument(args[0])
-	if err != nil {
-		return Result{}, err
-	}
 	if s.flash == nil {
 		return Result{}, fmt.Errorf("flash storage is unavailable")
 	}
-	content, err := s.flash.Read(name)
+	var content string
+	var err error
+	if strings.HasPrefix(strings.ToLower(args[0]), theme.Prefix) {
+		content, err = s.flash.ReadTheme(args[0])
+	} else {
+		var name string
+		name, err = flashReadArgument(args[0])
+		if err == nil {
+			content, err = s.flash.Read(name)
+		}
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -324,12 +389,11 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 		if err != nil {
 			return Result{}, err
 		}
-		if err := s.runtime.Update(func(running *model.Config) error {
-			*running = cfg
-			return nil
-		}); err != nil {
+		palette, err := s.themePalette(cfg.Theme)
+		if err != nil {
 			return Result{}, err
 		}
+		s.runtime.ReplaceRunning(cfg, palette)
 		return Result{Output: "Running configuration replaced. Use write memory to save it.\n"}, nil
 	case flashDelete:
 		if err := s.flash.Delete(confirmation.name); err != nil {
@@ -342,6 +406,9 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 		}
 		cfg, err := s.flash.Load(confirmation.name)
 		if err != nil {
+			return Result{}, err
+		}
+		if _, err := s.themePalette(cfg.Theme); err != nil {
 			return Result{}, err
 		}
 		cfg.NextTaskID = max(cfg.NextTaskID, s.runtime.Startup().NextTaskID)

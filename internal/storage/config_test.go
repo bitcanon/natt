@@ -17,6 +17,7 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Fatalf("missing config: %#v, %v", cfg, err)
 	}
 	cfg := model.Config{Version: "v1", Hostname: "ROUTER", Projects: []model.Project{{Name: "home", Status: model.ProjectActive, Description: "test"}}, Tags: []model.Tag{{Name: "network"}}}
+	cfg.Theme = "flash:themes/natt.theme"
 	cfg.Normalize()
 	if err := store.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -28,6 +29,14 @@ func TestSaveAndLoad(t *testing.T) {
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(before), "theme flash:themes/natt.theme\n") || strings.Contains(string(before), "\ncolor ") {
+		t.Fatalf("unexpected theme configuration:\n%s", before)
+	}
+	badTheme := cfg.Clone()
+	badTheme.Theme = "missing"
+	if err := store.Save(badTheme); err == nil {
+		t.Fatal("invalid theme saved")
 	}
 	bad := cfg.Clone()
 	bad.Projects[0].Status = "invalid"

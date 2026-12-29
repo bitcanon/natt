@@ -13,6 +13,49 @@ import (
 	"github.com/bitcanon/natt/internal/storage"
 )
 
+func TestStartupLoadsFlashTheme(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.Paths{Directory: filepath.Join(dir, "config")}
+	paths.LegacyStartupConfig = filepath.Join(paths.Directory, "startup.config")
+	flashDir := filepath.Join(dir, "flash")
+	if err := withState(paths, flashDir, func(state *nruntime.Runtime, _ interpreter.Store, session *interpreter.Session) error {
+		if len(state.Colors().Palette) != 0 {
+			t.Fatal("default startup is not colorless")
+		}
+		for _, command := range []string{"conf t", "theme flash:themes/natt.theme", "end", "write memory"} {
+			if _, err := session.Execute(command); err != nil {
+				t.Fatalf("%s: %v", command, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	themePath := filepath.Join(flashDir, "themes", "natt.theme")
+	if err := os.WriteFile(themePath, []byte("color prompt #010203\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := withState(paths, flashDir, func(state *nruntime.Runtime, _ interpreter.Store, _ *interpreter.Session) error {
+		if got := state.Colors().Color("prompt"); got != "#010203" {
+			t.Fatalf("startup loaded prompt color %q", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(themePath, []byte("color prompt #invalid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	err := withState(paths, flashDir, func(_ *nruntime.Runtime, _ interpreter.Store, _ *interpreter.Session) error {
+		called = true
+		return nil
+	})
+	if err == nil || called {
+		t.Fatalf("startup accepted invalid theme: called=%v, error=%v", called, err)
+	}
+}
+
 func TestStartupFlashMigration(t *testing.T) {
 	dir := t.TempDir()
 	paths := config.Paths{Directory: filepath.Join(dir, "config")}

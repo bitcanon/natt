@@ -41,64 +41,90 @@ Application help and usage texts are maintained in
 
 ## Terminal colors
 
-On terminals that support color, NATT highlights prompts, help keywords,
-table headings, field labels, statuses, task IDs, priorities, due dates, and
-selected messages. Colors are a shared configuration for local and SSH sessions:
+By default, NATT uses no colors. Select a theme to color prompts, help,
+tables, and messages in local and SSH sessions:
 
 ```text
 NATT# configure terminal
-NATT(config)# color status-completed green
-NATT(config)# color priority-high red
-NATT(config)# color due-today yellow
-NATT(config)# color task-id cyan
-NATT(config)# color due-future #40c080
-NATT(config)# color prompt magenta
-NATT(config)# color prompt-context bright-blue
-NATT(config)# color prompt-separator white
-NATT(config)# color prompt-project-name cyan
-NATT(config)# color prompt-parentheses white
-NATT(config)# color prompt-dirty yellow
-NATT(config)# color prompt-symbol green
-NATT(config)# no color enable
-NATT(config)# color enable
-NATT(config)# no color prompt
-NATT(config)# end
+NATT(config)# theme flash:themes/natt.theme
+NATT(config)*# end
 NATT*# write memory
 ```
 
-`no color enable` disables coloring, `color enable` enables it, and
-`no color <role>` restores that role's default. Use `color ?` and
-`color <role> ?` to see the available roles and colors. Supported colors are
-black, red, green, yellow, blue, magenta, cyan, and white, plus their
-`bright-` variants (for example, `bright-blue`). Task and project statuses
-share the corresponding status color. You can also use six-digit RGB codes
-such as `#40c080`; terminals with fewer colors use the closest available color.
-By default, high, normal, and low priorities are red, yellow, and green.
-For unfinished tasks, overdue dates are red, dates due today are yellow, and
-future dates are green. For completed tasks, the due date is green when
-completed on or before it and red when completed afterward. Existing completed
-tasks without a recorded completion date remain uncolored. Dates use the
-server's local calendar day (or the local machine's when running `natt shell`).
+The bundled `natt`, `natt-dark`, `dracula`, `nord`, `gruvbox`, and
+`catppuccin-mocha` themes are embedded in the executable. At startup, missing
+theme files are copied to `flash:themes/`; existing files are never overwritten.
+Use `theme ?` for available files, `dir flash:themes/` to list them, and
+`more flash:themes/natt.theme` to read one. `no theme` restores colorless output.
+Running-config contains only the selected `theme flash:themes/...` line.
 
-The prompt colors are configured separately: `prompt` colors the hostname,
-`prompt-context` colors mode keywords, `prompt-separator` colors dashes between
-prompt segments, and `prompt-project-name` colors the selected project name.
-`prompt-parentheses` colors the surrounding parentheses (white by default),
-`prompt-dirty` colors `*`, and `prompt-symbol` colors `#`. Existing
-`color prompt` settings continue to control the hostname.
+You can edit or add `.theme` files directly in the underlying flash directory
+(`~/.config/natt/flash/themes/` by default on Linux). Theme files contain
+`color <role> <value>` declarations, for example:
 
-Paste-ready themes are available in [themes/](themes/): [Catppuccin Mocha](themes/catppuccin-mocha.txt)
+```text
+color prompt #569cd6
+color prompt-context #4ec9b0
+color status-completed #6a9955
+color priority-high bright-red
+```
+
+Values can be `#RRGGBB`, a basic color (`black`, `red`, `green`, `yellow`,
+`blue`, `magenta`, `cyan`, `white`), or a `bright-` variant. Unspecified roles
+remain uncolored. Supported roles are:
+
+- Prompt: `prompt`, `prompt-context`, `prompt-separator`,
+  `prompt-project-name`, `prompt-parentheses`, `prompt-dirty`, `prompt-symbol`.
+- Interface: `keyword`, `heading`, `label`, `error`, `success`.
+- Status: `status-active`, `status-archived`, `status-completed`,
+  `status-in-progress`, `status-pending`.
+- Tasks: `task-id`, `priority-high`, `priority-normal`, `priority-low`,
+  `due-overdue`, `due-today`, `due-future`.
+
+Due-date roles use the server's local calendar day (or the local machine's in
+`natt shell`). Completed tasks use `due-future` when completed on or before
+their due date and `due-overdue` when completed afterward. Completed tasks
+without a recorded completion date have no due-date color.
+
+Reselect the theme or restart NATT after editing a file. Invalid or missing
+theme files are reported without applying a partial configuration. Legacy
+global `color` commands and named `theme` settings in startup-config are no
+longer supported; remove them and select a theme file instead. Project `color`
+fields remain separate.
+
+To preview changes without editing a file, use global configuration mode:
+
+```text
+NATT# configure terminal
+NATT(config)# theme flash:themes/nord.theme
+NATT(config)# color status-active #8fbcaa
+NATT(config)# end
+NATT# write theme flash:themes/my-theme.theme
+NATT# write memory
+```
+
+Previews are shared by all sessions, are not part of the running or startup
+configuration, and clear when any interactive session disconnects, a theme is
+selected or reselected, or `no color` is used. `no color <role>` clears just
+that role. `write theme` saves the current effective colors as a new theme file
+and selects it, clearing the previews; it never overwrites an existing file.
+Use `write memory` separately to persist the selection. An empty palette cannot
+be saved as a theme.
+
+The embedded palette source files are in [themes/](themes/), including
+[Catppuccin Mocha](themes/catppuccin-mocha.txt)
 ([palette](https://github.com/catppuccin/catppuccin)),
 [Dracula](themes/dracula.txt) ([palette](https://draculatheme.com/contribute)),
 and [Nord](themes/nord.txt) ([palette](https://www.nordtheme.com/docs/colors-and-palettes/)).
-From `NATT#`, paste the contents of one file; press Enter if the last line
-remains at the prompt. Run `write memory` to save the settings. These themes
-set NATT's colors, not the terminal background, and work best on a dark background.
+They set NATT's colors, not the terminal background, and work best on a dark
+background. Add `.theme` files there before building to bundle more themes;
+if a `.theme` and a `.txt` share a name, the `.theme` is used. Their `conf t`,
+`color enable`, and `end` wrappers are accepted as theme-file markers; theme
+files are parsed as data, not executed.
 
 The local shell also respects a nonempty `NO_COLOR` environment variable.
-SSH color support is detected from the client's terminal type; the shared
-configuration can disable it. Configuration displays and stored files remain
-plain text. Project `color` fields are separate from these terminal settings.
+SSH color support is detected from the client's terminal type. Configuration
+displays and stored files remain plain text.
 
 ## Projects and tags
 
@@ -136,7 +162,7 @@ Use `show run task 9`, `show run project networking`, `show run tag automation`,
 or `show run user admin` to display an individual running-configuration section.
 Omit the name or ID to display all sections of that type. Global settings can
 also be shown with `show run <section>`, using `hostname`, `version`, `logging`,
-`color`, or `next-task-id`. Filtered output contains only the matching lines;
+`theme`, or `next-task-id`. Filtered output contains only the matching lines;
 read-only users see user credentials redacted as in the full configuration.
 
 In configuration or project work modes (including their submodes), prefix a
@@ -470,8 +496,10 @@ NATT# copy run backup-1234
 NATT# copy flash:backup-1234.config test-copy
 NATT# dir flash:
 NATT# show flash:
+NATT# show flash:themes/
 NATT# more flash:startup-config
 NATT# more flash:backup-1234.config
+NATT# more flash:themes/natt.theme
 NATT# copy flash:backup-1234.config start
 NATT# copy flash:backup-1234.config running-config
 NATT# delete flash:backup-1234.config
@@ -503,9 +531,12 @@ password hashes and SSH public keys; protect them accordingly. On Unix the flash
 directory must be private to the server or local OS account, and new backup
 files are private. `dir flash:` is paged when necessary. In SSH sessions flash
 is on the server, not the client; read-only users cannot access it.
-`show flash:` is an alias for `dir flash:`.
-The listing shows display positions, sizes, and modification times. Its byte
-total is the sum of listed file sizes, not filesystem capacity or free space.
+`show flash:` and `show flash:<directory>/` are aliases for the corresponding
+`dir` commands. Nested directories can also be listed; quote paths containing
+spaces.
+The listing shows directories as `<DIR>` and files with their sizes and
+modification times. Its byte total is the sum of listed file sizes, not
+filesystem capacity or free space. Symbolic links are not listed.
 `more` displays the contents of a flash configuration file, even if it is not
 a valid configuration. Only administrators can use it.
 Creating a backup or migrating an existing startup configuration requires

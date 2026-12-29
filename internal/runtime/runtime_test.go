@@ -46,7 +46,7 @@ func TestSnapshotsAndDirtyState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r.Reload(initial)
+	r.Reload(initial, nil)
 	if r.Dirty() || r.Running().Projects[0].Name != "changed" || len(r.Running().Tags) != 0 {
 		t.Fatal("reload did not replace both snapshots")
 	}
@@ -60,5 +60,51 @@ func TestTaskTagSnapshotsAreIndependent(t *testing.T) {
 	running.Tasks[0].Tags[0] = "also changed"
 	if got := r.Running().Tasks[0].Tags[0]; got != "network" || r.Dirty() {
 		t.Fatalf("task tags leaked across snapshots: %q", got)
+	}
+}
+
+func TestThemeSnapshotsStayMatched(t *testing.T) {
+	r := New(model.Default())
+	palette := map[string]string{"prompt": "one"}
+	r.SetTheme("one", palette)
+	palette["prompt"] = "modified"
+	copy := r.Colors()
+	copy.Palette["prompt"] = "modified"
+	if got := r.Colors().Color("prompt"); got != "one" {
+		t.Fatalf("palette escaped runtime: %q", got)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 1000; i++ {
+			r.SetTheme("one", map[string]string{"prompt": "one"})
+			r.SetTheme("two", map[string]string{"prompt": "two"})
+		}
+	}()
+	for i := 0; i < 1000; i++ {
+		cfg, colors := r.RunningWithPalette()
+		if cfg.Theme != colors["prompt"] {
+			t.Errorf("configuration and palette differ: %q, %q", cfg.Theme, colors["prompt"])
+			break
+		}
+		<-done
+	}
+}
+
+func TestSavedSnapshotPreservesConcurrentThemeAndPreviews(t *testing.T) {
+	r := New(model.Default())
+	saved := r.Running()
+	saved.Version = "v2"
+	r.SetTheme("flash:themes/new.theme", map[string]string{"prompt": "red"})
+	r.SetColorOverride("prompt", "blue")
+	r.Saved(saved)
+	if r.Startup().Theme != "" || r.Running().Theme != "flash:themes/new.theme" ||
+		r.Running().Version != "v2" || r.Colors().Color("prompt") != "blue" || !r.Dirty() {
+		t.Fatal("saving a snapshot discarded a concurrent change")
+	}
+	r.ClearColorOverrides("")
+	if r.Colors().Color("prompt") != "red" {
+		t.Fatal("save changed the base palette")
 	}
 }

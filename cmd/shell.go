@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/bitcanon/natt/internal/interpreter"
+	"github.com/bitcanon/natt/internal/theme"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
@@ -103,6 +104,7 @@ const (
 )
 
 func runShell(session *interpreter.Session) error {
+	defer session.Close()
 	input := newShellInput(session)
 	output, writer := newShellOutput(os.Stdout)
 	defer close(output.done)
@@ -620,7 +622,7 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 		if strings.IndexFunc(replacement, unicode.IsSpace) >= 0 || strings.ContainsAny(replacement, "'\"\\") {
 			replacement = strconv.Quote(replacement)
 		}
-		if end == len(line) && (replacement != "flash:" || m.session.CanExecute(string(line[:start])+replacement)) {
+		if end == len(line) && (replacement != "flash:" && replacement != theme.Prefix || m.session.CanExecute(string(line[:start])+replacement)) {
 			replacement += " "
 		}
 		m.input.SetValue(string(line[:start]) + replacement + string(line[end:]))
@@ -709,7 +711,7 @@ func (m *shellModel) syncPromptStyle() {
 			m.promptText, m.promptSpans = prompt, spans
 		}
 	}
-	enabled := m.colorProfile >= colorprofile.ANSI && !colors.Disabled
+	enabled := m.colorProfile >= colorprofile.ANSI && len(colors.Palette) > 0
 	if m.promptStyled && m.promptColorOn == enabled {
 		return
 	}

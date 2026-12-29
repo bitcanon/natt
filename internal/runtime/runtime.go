@@ -10,10 +10,13 @@ import (
 
 // Runtime holds independent startup and running configurations in memory.
 type Runtime struct {
-	mu      sync.RWMutex
-	startup model.Config
-	running model.Config
-	logger  Logger
+	mu            sync.RWMutex
+	startup       model.Config
+	running       model.Config
+	palette       map[string]string
+	overrides     map[string]string
+	colorRevision uint64
+	logger        Logger
 }
 
 // Logger persists and reads event messages.
@@ -80,13 +83,96 @@ func (r *Runtime) Running() model.Config {
 	return r.running.Clone()
 }
 
+// RunningWithPalette returns a matching configuration and palette snapshot.
+func (r *Runtime) RunningWithPalette() (model.Config, map[string]string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.running.Clone(), maps.Clone(r.palette)
+}
+
 // Colors returns an independent snapshot of terminal color preferences.
 func (r *Runtime) Colors() model.Colors {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	colors := r.running.Colors
-	colors.Overrides = maps.Clone(colors.Overrides)
-	return colors
+	return model.Colors{Palette: r.effectiveColors()}
+}
+
+func (r *Runtime) effectiveColors() map[string]string {
+	palette := maps.Clone(r.palette)
+	if palette == nil && len(r.overrides) > 0 {
+		palette = make(map[string]string, len(r.overrides))
+	}
+	maps.Copy(palette, r.overrides)
+	return palette
+}
+
+// ColorSnapshot captures the effective palette and its revision.
+func (r *Runtime) ColorSnapshot() (map[string]string, uint64) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.effectiveColors(), r.colorRevision
+}
+
+// SetColorOverride sets a temporary shared color.
+func (r *Runtime) SetColorOverride(role, value string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.overrides == nil {
+		r.overrides = make(map[string]string)
+	}
+	if r.overrides[role] != value {
+		r.overrides[role] = value
+		r.colorRevision++
+	}
+}
+
+// ClearColorOverrides removes a single preview, or all previews when role is empty.
+func (r *Runtime) ClearColorOverrides(role string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if role == "" && len(r.overrides) > 0 {
+		r.overrides = nil
+		r.colorRevision++
+	} else if _, ok := r.overrides[role]; ok {
+		delete(r.overrides, role)
+		r.colorRevision++
+	}
+}
+
+// SetTheme atomically changes the selected theme and its loaded palette.
+func (r *Runtime) SetTheme(path string, palette map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.running.Theme = path
+	r.palette = maps.Clone(palette)
+	r.overrides = nil
+	r.colorRevision++
+}
+
+// SelectWrittenTheme selects a saved palette if its preview has not changed.
+func (r *Runtime) SelectWrittenTheme(path string, palette map[string]string, revision uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.colorRevision != revision {
+		return false
+	}
+	r.running.Theme = path
+	r.palette = maps.Clone(palette)
+	r.overrides = nil
+	r.colorRevision++
+	return true
+}
+
+// ReplaceRunning atomically replaces running-config and its loaded palette.
+func (r *Runtime) ReplaceRunning(cfg model.Config, palette map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cfg = cfg.Clone()
+	cfg.Normalize()
+	r.running = cfg
+	r.palette = maps.Clone(palette)
+	r.overrides = nil
+	r.colorRevision++
 }
 
 // Update applies a successful change to running-config only.
@@ -109,9 +195,15 @@ func (r *Runtime) Dirty() bool {
 	return !reflect.DeepEqual(r.running, r.startup)
 }
 
-// Saved updates both snapshots after a successful disk write.
+// Saved records the saved snapshot without discarding concurrent running changes.
 func (r *Runtime) Saved(saved model.Config) {
-	r.Reload(saved)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	saved = saved.Clone()
+	saved.Normalize()
+	r.startup = saved.Clone()
+	r.running.Version = saved.Version
+	r.running.NextTaskID = max(r.running.NextTaskID, saved.NextTaskID)
 }
 
 // SetStartup updates startup-config without changing running-config.
@@ -123,12 +215,15 @@ func (r *Runtime) SetStartup(startup model.Config) {
 	r.startup = startup
 }
 
-// Reload replaces both snapshots after successfully loading startup-config.
-func (r *Runtime) Reload(startup model.Config) {
+// Reload replaces both configurations and their active palette.
+func (r *Runtime) Reload(startup model.Config, palette map[string]string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	startup = startup.Clone()
 	startup.Normalize()
 	r.startup = startup.Clone()
 	r.running = startup
+	r.palette = maps.Clone(palette)
+	r.overrides = nil
+	r.colorRevision++
 }

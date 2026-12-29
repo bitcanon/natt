@@ -76,6 +76,9 @@ func (s *Session) SetStore(store Store) { s.store = store }
 // SetFlashStore supplies virtual flash storage for configuration backups.
 func (s *Session) SetFlashStore(flash FlashStore) { s.flash = flash }
 
+// Close clears shared temporary color previews when an interactive session ends.
+func (s *Session) Close() { s.runtime.ClearColorOverrides("") }
+
 // SetServerStatus supplies live SSH server information for show version.
 func (s *Session) SetServerStatus(status func() ServerStatus) { s.server = status }
 
@@ -260,11 +263,18 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		s.mode = execMode
 		return Result{}, nil
 	case "write":
-		if len(words) != 2 {
+		if len(words) < 2 {
 			return Result{}, fmt.Errorf(usageWrite)
 		}
-		if _, err := resolve(words[1], []string{"memory"}); err != nil {
+		kind, err := resolve(words[1], []string{"memory", "theme"})
+		if err != nil {
 			return Result{}, err
+		}
+		if kind == "theme" {
+			return s.writeTheme(words[2:])
+		}
+		if len(words) != 2 {
+			return Result{}, fmt.Errorf(usageWrite)
 		}
 		return s.writeMemory()
 	case "reload":
@@ -282,7 +292,7 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		}
 	case "no":
 		if s.mode == configMode && len(words) >= 2 {
-			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "color"})
+			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "theme", "color"})
 			if err != nil {
 				return Result{}, err
 			}
@@ -301,15 +311,26 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 				}
 				return Result{}, s.runtime.Update(func(c *model.Config) error { c.Logging.Disabled = true; return nil })
 			}
-			if kind == "color" {
-				return Result{}, s.configureColor(words[2:], true)
+			if kind == "theme" {
+				if len(words) != 2 {
+					return Result{}, fmt.Errorf("usage: no theme")
+				}
+				s.runtime.SetTheme("", nil)
+				return Result{}, nil
+			}
+			if kind == "color" && !s.loading {
+				return Result{}, s.clearPreviewColor(words[2:])
 			}
 		}
 	case "logging":
 		return Result{}, s.configureLogging(words[1:])
-	case "color":
+	case "theme":
 		if s.mode == configMode {
-			return Result{}, s.configureColor(words[1:], false)
+			return Result{}, s.configureTheme(words[1:])
+		}
+	case "color":
+		if s.mode == configMode && !s.loading {
+			return Result{}, s.previewColor(words[1:])
 		}
 	case "password":
 		if s.mode == userMode && len(words) == 1 && !s.loading {
@@ -344,7 +365,11 @@ func (s *Session) ConfirmReload() (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	s.runtime.Reload(cfg)
+	palette, err := s.themePalette(cfg.Theme)
+	if err != nil {
+		return Result{}, err
+	}
+	s.runtime.Reload(cfg, palette)
 	if err := s.runtime.ResizeLog(s.runtime.Running().Logging.Size); err != nil {
 		return Result{}, fmt.Errorf("configuration reloaded but resizing the log failed: %w", err)
 	}
@@ -386,7 +411,10 @@ func (s *Session) keywords() []string {
 	case execMode:
 		return append(common, "show", "configure", "use", "write", "reload", "quit", "copy", "dir", "delete", "more")
 	case configMode:
-		return append(common, "project", "tag", "task", "user", "rename", "hostname", "logging", "color", "no")
+		if !s.loading {
+			common = append(common, "color")
+		}
+		return append(common, "project", "tag", "task", "user", "rename", "hostname", "logging", "theme", "no")
 	case projectMode:
 		if !s.loading {
 			common = append(common, "show")

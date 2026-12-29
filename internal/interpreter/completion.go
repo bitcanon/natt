@@ -8,6 +8,7 @@ import (
 
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
+	"github.com/bitcanon/natt/internal/theme"
 )
 
 // Completion is a command keyword or resource name and its contextual help.
@@ -65,9 +66,6 @@ func (s *Session) CompletionUsage(line string) string {
 		if s.mode == configMode && command == "task" {
 			return usageTask
 		}
-		if s.mode == configMode && command == "color" {
-			return usageColor
-		}
 		if s.mode == workProjectMode && command == "task" {
 			return usageWorkTask
 		}
@@ -121,6 +119,14 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 		return nil
 	}
 	words := strings.Fields(line)
+	if len(words) == 2 && s.mode == configMode &&
+		matchesKeyword(words[0], "color") {
+		return []Completion{{"<#RRGGBB>", "Preview a custom hexadecimal color"}}
+	}
+	if len(words) == 2 && s.mode == execMode && !s.readOnly() &&
+		matchesKeyword(words[0], "write") && matchesKeyword(words[1], "theme") {
+		return []Completion{{"flash:themes/<name>.theme", "New theme file (existing files are not overwritten)"}}
+	}
 	if len(words) >= 3 && s.mode == execMode && !s.readOnly() &&
 		matchesKeyword(words[0], "show") && matchesKeyword(words[1], "logging") && matchesKeyword(words[len(words)-1], "last") {
 		return []Completion{{"<count>", "Number of recent messages"}}
@@ -131,11 +137,6 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 	}
 	if len(words) == 2 {
 		command, err := resolve(words[0], s.keywords())
-		if err == nil && command == "color" && s.mode == configMode {
-			if _, err := resolve(words[1], model.ColorRoles()); err == nil {
-				return []Completion{{"<#RRGGBB>", "Set a hexadecimal RGB color"}}
-			}
-		}
 		if err == nil && command == "copy" {
 			if _, err := resolve(words[1], []string{"running-config"}); err == nil {
 				return []Completion{{"<name>", "Save to flash with this name"}}
@@ -222,15 +223,29 @@ func (s *Session) CanExecute(line string) bool {
 	words := strings.Fields(line)
 	if command, err := resolve(words[0], s.keywords()); err == nil {
 		switch command {
+		case "write":
+			if len(words) >= 2 && matchesKeyword(words[1], "theme") {
+				if len(words) != 3 {
+					return false
+				}
+				_, err := theme.Path(words[2])
+				return err == nil
+			}
 		case "show":
-			if len(words) >= 2 && words[1] != "" && strings.HasPrefix("flash:", strings.ToLower(words[1])) {
-				return len(words) == 2 && s.mode == execMode && !s.readOnly()
+			if len(words) >= 2 && words[1] != "" && (strings.HasPrefix("flash:", strings.ToLower(words[1])) || strings.HasPrefix(strings.ToLower(words[1]), "flash:")) {
+				_, err := FlashDirectory(words[1])
+				return len(words) == 2 && s.mode == execMode && !s.readOnly() &&
+					(strings.HasPrefix("flash:", strings.ToLower(words[1])) || err == nil)
 			}
 		case "copy":
 			_, err := parseConfigCopy(words[1:])
 			return err == nil
 		case "dir":
-			return len(words) == 2 && strings.EqualFold(words[1], "flash:")
+			if len(words) != 2 {
+				return false
+			}
+			_, err := FlashDirectory(words[1])
+			return err == nil
 		case "delete":
 			if len(words) == 2 {
 				_, err := flashArgument(words[1], true)
@@ -239,6 +254,10 @@ func (s *Session) CanExecute(line string) bool {
 			return false
 		case "more":
 			if len(words) == 2 {
+				if strings.HasPrefix(strings.ToLower(words[1]), theme.Prefix) {
+					_, err := theme.Path(words[1])
+					return err == nil
+				}
 				_, err := flashReadArgument(words[1])
 				return err == nil
 			}
@@ -278,12 +297,12 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				} else if s.mode == taskMode || s.mode == workTaskMode {
 					description = "Show the current task"
 				}
+				if keyword == "color" && s.mode == configMode {
+					description = "Preview a shared temporary color"
+				}
 			}
 			if s.mode == workProjectMode && keyword == "task" {
 				description = workTaskDescription
-			}
-			if s.mode == configMode && keyword == "color" {
-				description = "Configure terminal colors"
 			}
 			if (s.mode == taskMode || s.mode == workTaskMode) && taskFieldDescriptions[keyword] != "" {
 				description = taskFieldDescriptions[keyword]
@@ -297,7 +316,9 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			choices = []Completion{{"show", keywordDescriptions["show"]}}
 		case len(words) == 2 && command == "copy":
 			choices = copySourceChoices
-		case len(words) == 2 && (command == "dir" || command == "delete" || command == "more"):
+		case len(words) == 2 && command == "dir":
+			choices = []Completion{flashChoice, {theme.Prefix, "List theme files"}}
+		case len(words) == 2 && (command == "delete" || command == "more"):
 			choices = []Completion{flashChoice}
 		case len(words) == 3 && command == "copy":
 			if _, err := resolve(words[1], []string{"running-config"}); err == nil {
@@ -311,21 +332,13 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			} else if s.mode == execMode {
 				choices = showChoices
 				if !s.readOnly() {
-					choices = append(append([]Completion(nil), choices...), Completion{"flash:", "List files in flash"}, Completion{"logging", "Show event log"})
+					choices = append(append([]Completion(nil), choices...), Completion{"flash:", "List files in flash"}, Completion{theme.Prefix, "List theme files"}, Completion{"logging", "Show event log"})
 				}
 			}
 		case len(words) == 2 && command == "use":
 			choices = []Completion{useProjectChoice}
 		case len(words) == 2 && command == "configure":
 			choices = configureChoices
-		case len(words) == 2 && command == "color" && s.mode == configMode:
-			choices = colorRoleChoices()
-		case len(words) == 3 && command == "color" && s.mode == configMode:
-			if _, err := resolve(words[1], model.ColorRoles()); err == nil {
-				for _, color := range model.ColorNames() {
-					choices = append(choices, Completion{color, "Set this color"})
-				}
-			}
 		case len(words) == 2 && command == "logging" && s.mode == configMode:
 			choices = []Completion{{"on", "Enable logging"}, {"buffered", "Configure the log buffer"}}
 		case len(words) == 3 && command == "logging" && s.mode == configMode && matchesKeyword(words[1], "buffered"):
@@ -343,6 +356,16 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			}
 		case len(words) == 2 && command == "write":
 			choices = writeChoices
+		case len(words) == 3 && command == "write" && matchesKeyword(words[1], "theme"):
+			choices = []Completion{{theme.Prefix, "New theme in flash"}}
+		case len(words) == 2 && command == "color" && s.mode == configMode:
+			for _, role := range model.ColorRoles() {
+				choices = append(choices, Completion{role, "Color role to preview"})
+			}
+		case len(words) == 3 && command == "color" && s.mode == configMode:
+			for _, color := range model.ColorNames() {
+				choices = append(choices, Completion{color, "Preview this color"})
+			}
 		case len(words) == 2 && command == "status":
 			if s.mode == taskMode || s.mode == workTaskMode {
 				choices = taskStatusChoices
@@ -368,7 +391,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && command == "no":
 			switch s.mode {
 			case configMode:
-				choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"color", "Reset or disable terminal colors"})
+				choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"theme", "Disable the color theme"}, Completion{"color", "Clear temporary color previews"})
 			case projectMode, workProjectMode:
 				choices = removeProjectFieldChoices
 			case tagMode:
@@ -386,13 +409,15 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && s.mode == configMode && (command == "tag" || command == "user"):
 			choices = s.resourceChoices(command, editResourceDescriptions[command])
 		case len(words) == 3 && command == "no" && s.mode == configMode:
-			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "color"})
+			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "theme", "color"})
 			if kind == "task" {
 				choices = s.taskChoices(taskDeleteDescription)
 			} else if kind == "logging" {
 				choices = []Completion{{"on", "Disable logging"}}
 			} else if kind == "color" {
-				choices = colorRoleChoices()
+				for _, role := range model.ColorRoles() {
+					choices = append(choices, Completion{role, "Clear this temporary color preview"})
+				}
 			} else {
 				choices = s.resourceChoices(kind, deleteResourceDescriptions[kind])
 			}
@@ -503,14 +528,6 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	return matches
 }
 
-func colorRoleChoices() []Completion {
-	choices := []Completion{{"enable", "Enable or disable terminal colors"}}
-	for _, role := range model.ColorRoles() {
-		choices = append(choices, Completion{role, "Configure this color role"})
-	}
-	return choices
-}
-
 func matchesKeyword(word, keyword string) bool {
 	_, err := resolve(word, []string{keyword})
 	return err == nil
@@ -518,10 +535,92 @@ func matchesKeyword(word, keyword string) bool {
 
 // FlashCompletion returns matching flash filenames without changing storage.
 func (s *Session) FlashCompletion(line string) ([]Completion, error) {
-	if s.readOnly() || strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
+	if privileged, rest, ok := s.doShowCompletion(line); ok {
+		return privileged.FlashCompletion(rest)
+	}
+	if s.readOnly() {
 		return nil, nil
 	}
 	words := strings.Fields(line)
+	trailing := strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t")
+	command := ""
+	if len(words) > 0 {
+		command, _ = resolve(words[0], s.keywords())
+	}
+	if s.mode == execMode && (command == "show" || command == "dir") &&
+		len(words) == 2 && !trailing && strings.HasPrefix(strings.ToLower(words[1]), "flash:") {
+		prefix := words[1]
+		relative := prefix[len("flash:"):]
+		parent := ""
+		if index := strings.LastIndex(relative, "/"); index >= 0 {
+			parent = relative[:index]
+		}
+		if _, err := FlashDirectory("flash:" + parent); err != nil {
+			return nil, nil
+		}
+		if s.flash == nil {
+			return nil, fmt.Errorf("flash storage is unavailable")
+		}
+		var entries []FlashEntry
+		var err error
+		if parent == "" {
+			entries, err = s.flash.List()
+		} else {
+			entries, err = s.flash.ListDirectory("flash:" + parent)
+		}
+		if err != nil {
+			return nil, err
+		}
+		var choices []Completion
+		for _, entry := range entries {
+			if !entry.IsDir {
+				continue
+			}
+			directory := "flash:"
+			if parent != "" {
+				directory += parent + "/"
+			}
+			directory += entry.Name + "/"
+			if _, err := FlashDirectory(directory); err != nil || directory == theme.Prefix {
+				continue
+			}
+			if strings.HasPrefix(strings.ToLower(directory), strings.ToLower(prefix)) {
+				choices = append(choices, Completion{directory, "Flash directory"})
+			}
+		}
+		return choices, nil
+	}
+	if (s.mode == configMode && command == "theme" || s.mode == execMode && command == "more") &&
+		len(words) >= 1 && len(words) <= 2 && (len(words) == 2 && !trailing || len(words) == 1 && trailing) {
+		prefix := ""
+		if len(words) == 2 {
+			prefix = words[1]
+		}
+		if command == "more" && !strings.HasPrefix(strings.ToLower(prefix), theme.Prefix) {
+			// Other flash files are completed below.
+		} else if !strings.HasPrefix(theme.Prefix, strings.ToLower(prefix)) && !strings.HasPrefix(strings.ToLower(prefix), theme.Prefix) {
+			return nil, nil
+		} else {
+			if s.flash == nil {
+				return nil, fmt.Errorf("flash storage is unavailable")
+			}
+			entries, err := s.flash.ListThemes()
+			if err != nil {
+				return nil, err
+			}
+			var choices []Completion
+			for _, entry := range entries {
+				path := theme.Prefix + entry.Name
+				if strings.HasPrefix(strings.ToLower(path), strings.ToLower(prefix)) {
+					choices = append(choices, Completion{path, "Theme file"})
+				}
+			}
+			return choices, nil
+		}
+	}
+	if trailing {
+		return nil, nil
+	}
 	if len(words) < 2 {
 		return nil, nil
 	}
@@ -552,6 +651,12 @@ func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 	}
 	var choices []Completion
 	for _, entry := range entries {
+		if entry.IsDir {
+			if command == "more" && entry.Name == "themes" && strings.HasPrefix(theme.Prefix, strings.ToLower(prefix)) {
+				choices = append(choices, Completion{theme.Prefix, "Theme directory"})
+			}
+			continue
+		}
 		if entry.Name == "logging" {
 			continue
 		}

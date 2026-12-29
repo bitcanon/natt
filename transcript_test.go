@@ -30,6 +30,7 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	defer cancel()
 	quotedBinary := "'" + strings.ReplaceAll(binary, "'", "'\\''") + "'"
 	cmd := exec.CommandContext(ctx, script, "-q", "-e", "-c", "stty rows 24 cols 80; exec "+quotedBinary+" shell", "/dev/null")
+	cmd.Dir = home
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "USERPROFILE="+home)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -163,12 +164,24 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	}
 
 	await("NATT# ")
-	if _, err := io.WriteString(stdin, "\x1b[200~conf t\ncolor prompt #d8b4fe\nno color prompt\nend\n\x1b[201~"); err != nil {
+	send("conf t")
+	await("NATT# conf t\r\n")
+	send("theme flash:themes/natt.theme")
+	await("NATT(config)# theme flash:themes/natt.theme\r\n")
+	send("do show run theme")
+	await("NATT(config)*# do show run theme\r\n")
+	await("theme flash:themes/natt.theme\r\n")
+	send("no theme")
+	await("NATT(config)*# no theme\r\n")
+	send("end")
+	await("NATT(config)# end\r\n")
+	awaitPrompt("NATT# ")
+	if _, err := io.WriteString(stdin, "\x1b[200~conf t\nhostname ROUTER\nhostname NATT\nend\n\x1b[201~"); err != nil {
 		t.Fatal(err)
 	}
 	await("NATT# conf t\r\n")
-	await("NATT(config)# color prompt #d8b4fe\r\n")
-	await("NATT(config)*# no color prompt\r\n")
+	await("NATT(config)# hostname ROUTER\r\n")
+	await("ROUTER(config)*# hostname NATT\r\n")
 	await("NATT(config)# end\r\n")
 	awaitPrompt("NATT# ")
 	if _, err := io.WriteString(stdin, "\x1b[200~conf t\nnot-a-command\nhostname BAD\nend\n\x1b[201~"); err != nil {

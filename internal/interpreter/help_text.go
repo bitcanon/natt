@@ -11,7 +11,7 @@ const (
 	usageConfigure      = "usage: configure terminal"
 	usageExit           = "usage: exit"
 	usageEnd            = "usage: end"
-	usageWrite          = "usage: write memory"
+	usageWrite          = "usage: write memory | write theme flash:themes/<name>.theme"
 	usageReload         = "usage: reload"
 	usageName           = "usage: %s <name>"
 	usageValue          = "usage: %s <value>"
@@ -60,6 +60,7 @@ var keywordDescriptions = map[string]string{
 	"description":    "Set the description",
 	"status":         "Set the project status",
 	"color":          "Set the project color",
+	"theme":          "Select a theme file from flash",
 	"task":           "Create or edit a task",
 	"rename":         "Rename a project",
 	"user":           "Create or edit a user",
@@ -93,7 +94,7 @@ var showChoices = []Completion{
 }
 
 var configureChoices = []Completion{{"terminal", "Enter configuration mode"}}
-var writeChoices = []Completion{{"memory", "Save the running configuration"}}
+var writeChoices = []Completion{{"memory", "Save the running configuration"}, {"theme", "Save and select a new theme"}}
 var flashChoice = Completion{"flash:", "Configuration storage"}
 var copySourceChoices = []Completion{{"running-config", "Running configuration"}, flashChoice}
 var copyDestinationChoices = []Completion{{"startup-config", "Startup configuration"}, flashChoice}

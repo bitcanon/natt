@@ -18,6 +18,12 @@ func (s *Session) show(args []string) (Result, error) {
 		}
 		return Result{Output: showHelp}, nil
 	}
+	if s.mode == execMode && !s.readOnly() && strings.HasPrefix(strings.ToLower(args[0]), "flash:") {
+		if len(args) != 1 {
+			return Result{}, fmt.Errorf("unexpected arguments to show %s", args[0])
+		}
+		return s.dirFlash(args)
+	}
 	choices := []string{"version", "status", "project", "task", "tag", "running-config", "startup-config"}
 	if s.mode == execMode && !s.readOnly() {
 		choices = append(choices, "flash:", "logging")
@@ -209,13 +215,13 @@ func (s *Session) formatDisplayConfig(cfg model.Config) string {
 }
 
 var runningConfigSections = []Completion{
-	{"color", "Show terminal color configuration"},
 	{"hostname", "Show the hostname"},
 	{"logging", "Show logging configuration"},
 	{"next-task-id", "Show the next task ID"},
 	{"project", "Show project configuration"},
 	{"tag", "Show tag configuration"},
 	{"task", "Show task configuration"},
+	{"theme", "Show the selected theme"},
 	{"user", "Show user configuration"},
 	{"version", "Show the configuration version"},
 }

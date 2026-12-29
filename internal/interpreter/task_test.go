@@ -385,7 +385,7 @@ func TestProjectDeletionWithTasks(t *testing.T) {
 	if _, err := s.ConfirmDeleteProject(result.ConfirmDeleteProject); err == nil || !reflect.DeepEqual(changed, r.Running()) {
 		t.Fatalf("confirmation accepted changed task list: %v", err)
 	}
-	r.Reload(cfg)
+	r.Reload(cfg, nil)
 	result, err = s.Execute(`no project "HOME LAB"`)
 	if err != nil || result.ConfirmDeleteProject == nil {
 		t.Fatalf("repeat deletion: %+v, %v", result, err)

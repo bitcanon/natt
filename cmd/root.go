@@ -181,6 +181,9 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 			resultErr = errors.Join(resultErr, fmt.Errorf("unlock flash storage: %w", err))
 		}
 	}()
+	if err := flash.EnsureThemes(); err != nil {
+		return err
+	}
 	store := storage.FlashStartup{Flash: flash}
 	if err := migrateStartup(paths.LegacyStartupConfig, flashDirectory, store); err != nil {
 		return err
@@ -190,6 +193,13 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 		return err
 	}
 	state := nruntime.New(startup)
+	if startup.Theme != "" {
+		palette, err := flash.LoadTheme(startup.Theme)
+		if err != nil {
+			return err
+		}
+		state.SetTheme(startup.Theme, palette)
+	}
 	state.SetLogger(&storage.LogBuffer{Flash: flash})
 	if err := state.ResizeLog(state.Running().Logging.Size); err != nil {
 		return fmt.Errorf("resize log buffer: %w", err)

@@ -427,7 +427,12 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 				defer close(output.done)
 				defer func() { <-status.sessions }()
 				status := uint32(0)
-				if _, err := program.Run(); err != nil {
+				err := func() error {
+					defer session.Close()
+					_, err := program.Run()
+					return err
+				}()
+				if err != nil {
 					log.Printf("SSH interactive session: %v", err)
 					status = 1
 				}

@@ -373,7 +373,7 @@ func TestShowRunningConfigSections(t *testing.T) {
 	cfg.Version = "v1"
 	cfg.NextTaskID = 3
 	cfg.Logging.Disabled = true
-	cfg.Colors = model.Colors{Disabled: true, Overrides: map[string]string{"prompt": "red"}}
+	cfg.Theme = "flash:themes/natt.theme"
 	cfg.Projects = []model.Project{{Name: "Home Lab", Status: model.ProjectActive}, {Name: "other", Status: model.ProjectArchived}}
 	cfg.Tags = []model.Tag{{Name: "network", Description: "Network"}, {Name: "other"}}
 	cfg.Tasks = []model.Task{
@@ -396,7 +396,7 @@ func TestShowRunningConfigSections(t *testing.T) {
 		{"show run version", "version v1\n"},
 		{"show run next-task-id", "next-task-id 3\n"},
 		{"show run logging", "no logging on\nlogging buffered informational\nlogging buffered size 1048576\n"},
-		{"show run color", "no color enable\ncolor prompt red\n"},
+		{"show run theme", "theme flash:themes/natt.theme\n"},
 	} {
 		result, err := s.Execute(tc.command)
 		if err != nil || result.Output != tc.want || !result.PageOutput {
@@ -416,7 +416,7 @@ func TestShowRunningConfigSections(t *testing.T) {
 		input string
 		want  []string
 	}{
-		{"show run ", []string{"color", "hostname", "logging", "next-task-id", "project", "tag", "task", "user", "version"}},
+		{"show run ", []string{"hostname", "logging", "next-task-id", "project", "tag", "task", "theme", "user", "version"}},
 		{"show run ta", []string{"tag", "task"}},
 		{"show run task ", []string{"1", "2"}},
 		{"show run proj ", []string{"Home Lab", "other"}},

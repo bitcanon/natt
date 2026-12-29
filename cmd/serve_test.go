@@ -105,6 +105,14 @@ func TestSSHServerSessions(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	serverDone := make(chan error, 1)
 	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	palette := "color prompt cyan\ncolor prompt-parentheses white\ncolor prompt-context bright-blue\n" +
+		"color prompt-separator white\ncolor prompt-project-name cyan\ncolor prompt-dirty yellow\ncolor prompt-symbol green\n"
+	if err := os.WriteFile(filepath.Join(flash.Directory, "themes", "test.theme"), []byte(palette), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	logBuffer := &storage.LogBuffer{Flash: flash}
 	state.SetLogger(logBuffer)
 	go func() { serverDone <- serveSSH(ctx, listener, state, store, flash, hostKey) }()
@@ -149,11 +157,10 @@ func TestSSHServerSessions(t *testing.T) {
 
 	admin := openTestSSHScreen(t, client, "xterm-256color")
 	admin.await("NATT# ")
-	admin.awaitColored("NATT#")
 	admin.awaitCursorBlink("NATT# ")
-	admin.send("\x1b[200~conf t\ncolor prompt #d8b4fe\nno color prompt\nend\n\x1b[201~")
-	admin.await("NATT(config)# color prompt #d8b4fe")
-	admin.await("NATT(config)*# no color prompt")
+	admin.send("\x1b[200~conf t\nhostname ROUTER\nhostname NATT\nend\n\x1b[201~")
+	admin.await("NATT(config)# hostname ROUTER")
+	admin.await("ROUTER(config)*# hostname NATT")
 	admin.await("NATT(config)# end")
 	admin.send("ver")
 	admin.await("NATT# ver")
@@ -161,6 +168,21 @@ func TestSSHServerSessions(t *testing.T) {
 	admin.send("\x03")
 	admin.send("configure terminal\r")
 	admin.await("NATT(config)# ")
+	admin.send("color prompt red\r")
+	admin.awaitPromptColors("NATT(config)# ", map[int]ansi.BasicColor{0: ansi.Red})
+	admin.send("theme flash:themes/natt.theme\r")
+	admin.await("NATT(config)# theme flash:themes/natt.theme")
+	wantPalette, err := flash.LoadTheme("flash:themes/natt.theme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := state.Colors(); state.Running().Theme != "flash:themes/natt.theme" || !reflect.DeepEqual(got.Palette, wantPalette) {
+		t.Fatalf("SSH theme change failed: %+v", got)
+	}
+	admin.send("no theme\r")
+	admin.await("NATT(config)*# no theme")
+	admin.send("theme flash:themes/test.theme\r")
+	admin.await("NATT(config)# theme flash:themes/test.theme")
 	admin.send("project remote\r")
 	admin.await("NATT(config-project)*# ")
 	admin.awaitPromptColors("NATT(config-project)*# ", map[int]ansi.BasicColor{
@@ -226,6 +248,7 @@ func TestSSHServerSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	state.SetColorOverride("error", "bright-red")
 	busy, err := second.NewSession()
 	if err != nil {
 		t.Fatal(err)
@@ -237,6 +260,9 @@ func TestSSHServerSessions(t *testing.T) {
 		t.Fatal("second simultaneous interactive session was accepted")
 	}
 	busy.Close()
+	if state.Colors().Color("error") != "bright-red" {
+		t.Fatal("rejected session cleared color preview")
+	}
 	admin.send("show version\r")
 	admin.await("Interactive sessions: 1 / 1")
 	version := ansi.Strip(admin.screen.Render())
@@ -291,6 +317,9 @@ func TestSSHServerSessions(t *testing.T) {
 	admin.send("exit\r")
 	admin.wait(t)
 	client.Close()
+	if state.Colors().Color("error") == "bright-red" {
+		t.Fatal("disconnected session did not clear color preview")
+	}
 
 	staleSession, err := stale.NewSession()
 	if err != nil {
@@ -341,6 +370,9 @@ func TestSSHServerSessions(t *testing.T) {
 			t.Fatal("read-only SSH session exposed credentials")
 		}
 	}
+	screen.await("--More--")
+	screen.send("q")
+	screen.awaitPagerClosed()
 	screen.screen.Resize(30, 8)
 	if err := screen.session.WindowChange(8, 30); err != nil {
 		t.Fatal(err)
@@ -372,7 +404,7 @@ func TestSSHServerSessions(t *testing.T) {
 	screen.send("show run\r")
 	screen.await("--More--")
 	screen.await("hostname NATT")
-	screen.send("\r\r\r\r\r")
+	screen.send("\r\r\r\r\r\r")
 	screen.await("user admin")
 	if strings.Contains(ansi.Strip(screen.screen.Render()), "privilege admin") {
 		t.Fatal("Enter skipped lines in running configuration")

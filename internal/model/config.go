@@ -1,7 +1,6 @@
 package model
 
 import (
-	"maps"
 	"sort"
 	"strings"
 )
@@ -11,7 +10,7 @@ type Config struct {
 	Version    string
 	Hostname   string
 	Logging    Logging
-	Colors     Colors
+	Theme      string
 	Projects   []Project
 	Tags       []Tag
 	Tasks      []Task
@@ -29,7 +28,6 @@ func Default() Config {
 // Clone returns an independent copy of the configuration.
 func (c Config) Clone() Config {
 	copy := c
-	copy.Colors.Overrides = maps.Clone(c.Colors.Overrides)
 	copy.Projects = append([]Project(nil), c.Projects...)
 	copy.Tags = append([]Tag(nil), c.Tags...)
 	copy.Tasks = append([]Task(nil), c.Tasks...)
@@ -47,9 +45,6 @@ func (c Config) Clone() Config {
 // Normalize orders resources so equivalent configurations compare equally.
 func (c *Config) Normalize() {
 	c.Logging.Normalize()
-	if len(c.Colors.Overrides) == 0 {
-		c.Colors.Overrides = nil
-	}
 	if c.Hostname == "" {
 		c.Hostname = "NATT"
 	}
