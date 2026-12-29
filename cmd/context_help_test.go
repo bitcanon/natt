@@ -494,6 +494,14 @@ func TestTaskContextHelpAndCompletion(t *testing.T) {
 	if print == nil || !reflect.DeepEqual(print(), expected()) {
 		t.Fatal("due-date contextual help was not shown")
 	}
+	m.input.SetValue("completed-date ")
+	m.input.CursorEnd()
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected = tea.Println("NATT(config-task)*# completed-date ?\n% usage: completed-date <YYYY-MM-DD>\n  completed-date  Set the completion date")
+	if print == nil || !reflect.DeepEqual(print(), expected()) {
+		t.Fatal("completion-date contextual help was not shown")
+	}
 	if _, err := session.Execute("end"); err != nil {
 		t.Fatal(err)
 	}

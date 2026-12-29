@@ -17,9 +17,12 @@ func taskProject(task model.Task) string {
 }
 
 func showTask(task model.Task) Result {
-	due, notes, tags := task.Due, task.Notes, strings.Join(task.Tags, ", ")
+	due, completed, notes, tags := task.Due, task.CompletedDate, task.Notes, strings.Join(task.Tags, ", ")
 	if due == "" {
 		due = "-"
+	}
+	if completed == "" {
+		completed = "-"
 	}
 	if notes == "" {
 		notes = "-"
@@ -30,13 +33,14 @@ func showTask(task model.Task) Result {
 	var out outputBuilder
 	out.field("Task: ", strconv.Itoa(task.ID), "task-id")
 	out.WriteByte('\n')
-	out.field("Title:    ", task.Title, "")
-	out.field("Status:   ", string(task.Status), statusRole(string(task.Status)))
-	out.field("Priority: ", string(task.Priority), priorityRole(string(task.Priority)))
-	out.field("Project:  ", taskProject(task), "")
-	out.field("Due:      ", due, dueRole(task.Due, task.Status, time.Now()))
-	out.field("Tags:     ", tags, "")
-	out.field("Notes:    ", notes, "")
+	out.field("Title:     ", task.Title, "")
+	out.field("Status:    ", string(task.Status), statusRole(string(task.Status)))
+	out.field("Priority:  ", string(task.Priority), priorityRole(string(task.Priority)))
+	out.field("Project:   ", taskProject(task), "")
+	out.field("Due:       ", due, dueRole(task, time.Now()))
+	out.field("Completed: ", completed, "")
+	out.field("Tags:      ", tags, "")
+	out.field("Notes:     ", notes, "")
 	return out.result()
 }
 
@@ -72,6 +76,8 @@ func showTasks(cfg model.Config, args []string, projectScope string) (Result, er
 	}
 
 	var rows [][]string
+	dueRoles := make(map[string]string)
+	now := time.Now()
 	for _, task := range cfg.Tasks {
 		if projectScope != "" && !strings.EqualFold(taskProject(task), projectScope) {
 			continue
@@ -101,10 +107,11 @@ func showTasks(cfg model.Config, args []string, projectScope string) (Result, er
 		if due == "" {
 			due = "-"
 		}
-		rows = append(rows, []string{strconv.Itoa(task.ID), string(task.Status), string(task.Priority), taskProject(task), due, task.Title})
+		id := strconv.Itoa(task.ID)
+		rows = append(rows, []string{id, string(task.Status), string(task.Priority), taskProject(task), due, task.Title})
+		dueRoles[id] = dueRole(task, now)
 	}
 	columns := []tableColumn{{"ID", 3}, {"STATUS", 11}, {"PRIORITY", 8}, {"PROJECT", 9}, {"DUE", 10}, {"TITLE", 26}}
-	now := time.Now()
 	result := formatTable(columns, rows, func(column int, row []string) string {
 		switch column {
 		case 0:
@@ -114,7 +121,7 @@ func showTasks(cfg model.Config, args []string, projectScope string) (Result, er
 		case 2:
 			return priorityRole(row[column])
 		case 4:
-			return dueRole(row[column], model.TaskStatus(row[1]), now)
+			return dueRoles[row[0]]
 		default:
 			return ""
 		}

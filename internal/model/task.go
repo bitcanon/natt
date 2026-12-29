@@ -20,12 +20,13 @@ const (
 
 // Task is an item of work. An empty Project denotes the implicit default.
 type Task struct {
-	ID       int
-	Title    string
-	Project  string
-	Tags     []string
-	Status   TaskStatus
-	Priority TaskPriority
-	Due      string
-	Notes    string
+	ID            int
+	Title         string
+	Project       string
+	Tags          []string
+	Status        TaskStatus
+	Priority      TaskPriority
+	Due           string
+	CompletedDate string
+	Notes         string
 }

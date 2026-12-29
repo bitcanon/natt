@@ -158,6 +158,9 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 		if strings.TrimSpace(task.Title) == "" {
 			return model.Config{}, fmt.Errorf("task %d requires a title", task.ID)
 		}
+		if task.CompletedDate != "" && task.Status != model.TaskCompleted {
+			return model.Config{}, fmt.Errorf("task %d has a completion date but is not completed", task.ID)
+		}
 		if !seenNextID || cfg.NextTaskID <= task.ID {
 			return model.Config{}, fmt.Errorf("next task ID must be greater than every task ID")
 		}
@@ -238,6 +241,9 @@ func Format(cfg model.Config) string {
 		}
 		if task.Due != "" {
 			fmt.Fprintf(&out, " due %s\n", configWord(task.Due))
+		}
+		if task.CompletedDate != "" {
+			fmt.Fprintf(&out, " completed-date %s\n", configWord(task.CompletedDate))
 		}
 		if task.Notes != "" {
 			fmt.Fprintf(&out, " notes %s\n", strconv.Quote(task.Notes))

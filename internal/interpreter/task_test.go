@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
@@ -121,6 +122,73 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 	result, err = restarted.Execute("task new third")
 	if err != nil || result.Output != "Created task 3.\n" {
 		t.Fatalf("saved ID was reused: %#v, %v", result, err)
+	}
+}
+
+func TestTaskCompletionDateLifecycle(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "v1"
+	cfg.NextTaskID = 4
+	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}
+	cfg.Tasks = []model.Task{
+		{ID: 1, Title: "new", Project: "home", Status: model.TaskPending, Priority: model.PriorityNormal},
+		{ID: 2, Title: "legacy", Status: model.TaskCompleted, Priority: model.PriorityNormal},
+		{ID: 3, Title: "previous", Status: model.TaskCompleted, Priority: model.PriorityNormal, CompletedDate: "2020-01-02"},
+	}
+	r := nruntime.New(cfg)
+	s := New(r, "v1")
+	before := time.Now().Format("2006-01-02")
+	execute(t, s, "conf t", "task 1")
+	initial := r.Running()
+	if _, err := s.Execute("completed-date 2000-01-01"); err == nil || !reflect.DeepEqual(r.Running(), initial) {
+		t.Fatal("completion date accepted on an unfinished task")
+	}
+	execute(t, s, "status completed")
+	after := time.Now().Format("2006-01-02")
+	date := r.Running().Tasks[0].CompletedDate
+	if date != before && date != after {
+		t.Fatalf("completion date = %q, want %q or %q", date, before, after)
+	}
+	execute(t, s, "status completed")
+	if got := r.Running().Tasks[0].CompletedDate; got != date {
+		t.Fatalf("repeated completion changed date: %q", got)
+	}
+	initial = r.Running()
+	for _, line := range []string{"completed-date", "completed-date 2027-02-29", "completed-date 2027-1-01", "completed-date 2027-01-01 extra"} {
+		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(r.Running(), initial) {
+			t.Errorf("%q was accepted or modified the task: %v", line, err)
+		}
+	}
+	execute(t, s, "completed-date 2000-01-01", "status completed")
+	date = "2000-01-01"
+	if got := r.Running().Tasks[0].CompletedDate; got != date {
+		t.Fatalf("completion date was not updated or was overwritten: %q", got)
+	}
+	execute(t, s, "exit", "task 2", "status completed", "exit", "task 3", "status completed", "end")
+	if got := r.Running().Tasks; got[1].CompletedDate != "" || got[2].CompletedDate != "2020-01-02" {
+		t.Fatalf("existing completion dates changed: %+v", got)
+	}
+	text := Format(r.Running())
+	loaded, err := ParseConfig(strings.NewReader(text))
+	if err != nil || !reflect.DeepEqual(loaded, r.Running()) {
+		t.Fatalf("completion dates did not round-trip: %+v, %v", loaded.Tasks, err)
+	}
+	if !strings.Contains(text, "completed-date "+date+"\n") {
+		t.Fatalf("completion date missing from configuration: %s", text)
+	}
+	execute(t, s, "use project home", "task 1", "status in-progress")
+	if got := r.Running().Tasks[0].CompletedDate; got != "" {
+		t.Fatalf("reopening did not clear completion date: %q", got)
+	}
+	before = time.Now().Format("2006-01-02")
+	execute(t, s, "status completed")
+	after = time.Now().Format("2006-01-02")
+	if got := r.Running().Tasks[0].CompletedDate; got != before && got != after {
+		t.Fatalf("recompletion date = %q, want %q or %q", got, before, after)
+	}
+	execute(t, s, "completed-date 2024-02-29")
+	if got := r.Running().Tasks[0].CompletedDate; got != "2024-02-29" {
+		t.Fatalf("completion date not editable in project work mode: %q", got)
 	}
 }
 
@@ -241,6 +309,8 @@ func TestTaskConfigurationRoundTripAndValidation(t *testing.T) {
 		"version v1\n!\ntask 1 title\n!\nend\n",
 		"version v1\nnext-task-id 3\n!\ntask 1 one\n!\ntask 1 two\n!\nend\n",
 		"version v1\nnext-task-id 2\n!\ntask 1 title\n due 2027-02-29\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\ntask 1 title\n status completed\n completed-date 2027-02-29\n!\nend\n",
+		"version v1\nnext-task-id 2\n!\ntask 1 title\n completed-date 2027-01-01\n!\nend\n",
 		"version v1\nnext-task-id 2\n!\ntask 1 title\n project missing\n!\nend\n",
 		"version v1\nnext-task-id 2\n!\ntask 1 title\n tag missing\n!\nend\n",
 		"version v1\nnext-task-id 2\n!\ntask 0 title\n!\nend\n",

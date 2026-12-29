@@ -130,22 +130,68 @@ func TestPromptSpansHandleProjectNames(t *testing.T) {
 func TestDueRolesUseLocalCalendarDates(t *testing.T) {
 	now := time.Date(2027, time.January, 1, 0, 1, 0, 0, time.FixedZone("test", 14*60*60))
 	for _, tc := range []struct {
-		date   string
-		status model.TaskStatus
-		want   string
+		due, completed string
+		status         model.TaskStatus
+		want           string
 	}{
-		{"2026-12-31", model.TaskPending, "due-overdue"},
-		{"2027-01-01", model.TaskInProgress, "due-today"},
-		{"2027-01-02", model.TaskPending, "due-future"},
-		{"2026-12-31", model.TaskCompleted, ""},
-		{"2027-01-01", model.TaskCompleted, ""},
-		{"2027-01-02", model.TaskCompleted, ""},
-		{"", model.TaskPending, ""},
-		{"2027-02-29", model.TaskPending, ""},
+		{"2026-12-31", "", model.TaskPending, "due-overdue"},
+		{"2027-01-01", "", model.TaskInProgress, "due-today"},
+		{"2027-01-02", "", model.TaskPending, "due-future"},
+		{"2026-12-31", "2026-12-30", model.TaskCompleted, "due-future"},
+		{"2026-12-31", "2026-12-31", model.TaskCompleted, "due-future"},
+		{"2026-12-31", "2027-01-01", model.TaskCompleted, "due-overdue"},
+		{"2027-01-01", "", model.TaskCompleted, ""},
+		{"2027-01-01", "invalid", model.TaskCompleted, ""},
+		{"", "2027-01-01", model.TaskCompleted, ""},
+		{"", "", model.TaskPending, ""},
+		{"2027-02-29", "", model.TaskPending, ""},
 	} {
-		if got := dueRole(tc.date, tc.status, now); got != tc.want {
-			t.Errorf("dueRole(%q, %q) = %q, want %q", tc.date, tc.status, got, tc.want)
+		task := model.Task{Due: tc.due, CompletedDate: tc.completed, Status: tc.status}
+		if got := dueRole(task, now); got != tc.want {
+			t.Errorf("dueRole(%+v) = %q, want %q", task, got, tc.want)
 		}
+	}
+}
+
+func TestCompletedTaskDueColorsInDetailsAndTables(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}
+	cfg.Tasks = []model.Task{
+		{ID: 1, Title: "early", Project: "home", Status: model.TaskCompleted, Priority: model.PriorityNormal, Due: "2027-01-02", CompletedDate: "2027-01-01"},
+		{ID: 2, Title: "on time", Project: "home", Status: model.TaskCompleted, Priority: model.PriorityNormal, Due: "2027-01-02", CompletedDate: "2027-01-02"},
+		{ID: 3, Title: "late", Project: "home", Status: model.TaskCompleted, Priority: model.PriorityNormal, Due: "2027-01-02", CompletedDate: "2027-01-03"},
+		{ID: 4, Title: "legacy", Project: "home", Status: model.TaskCompleted, Priority: model.PriorityNormal, Due: "2027-01-02"},
+		{ID: 5, Title: "no due", Project: "home", Status: model.TaskCompleted, Priority: model.PriorityNormal, CompletedDate: "2027-01-01"},
+	}
+	s := New(nruntime.New(cfg), "v1")
+	check := func(command string, want []string) {
+		t.Helper()
+		result, err := s.Execute(command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, span := range result.Spans {
+			if span.Role == "due-future" || span.Role == "due-overdue" || span.Role == "due-today" {
+				got = append(got, span.Role+":"+result.Output[span.Start:span.End])
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %v, want %v", command, got, want)
+		}
+	}
+	check("show task 1", []string{"due-future:2027-01-02"})
+	check("show task 2", []string{"due-future:2027-01-02"})
+	check("show task 3", []string{"due-overdue:2027-01-02"})
+	check("show task 4", nil)
+	check("show task 5", nil)
+	want := []string{"due-future:2027-01-02", "due-future:2027-01-02", "due-overdue:2027-01-02"}
+	check("show task status completed", want)
+	execute(t, s, "use project home")
+	check("show task status all", want)
+	result, err := s.Execute("show task 2")
+	if err != nil || !strings.Contains(result.Output, "Completed: 2027-01-02\n") {
+		t.Fatalf("completion date missing from task details: %q, %v", result.Output, err)
 	}
 }
 

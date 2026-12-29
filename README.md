@@ -75,9 +75,10 @@ share the corresponding status color. You can also use six-digit RGB codes
 such as `#40c080`; terminals with fewer colors use the closest available color.
 By default, high, normal, and low priorities are red, yellow, and green.
 For unfinished tasks, overdue dates are red, dates due today are yellow, and
-future dates are green. Dates use the server's local calendar day (or the
-local machine's when running `natt shell`); completed tasks' dates remain
-uncolored.
+future dates are green. For completed tasks, the due date is green when
+completed on or before it and red when completed afterward. Existing completed
+tasks without a recorded completion date remain uncolored. Dates use the
+server's local calendar day (or the local machine's when running `natt shell`).
 
 The prompt colors are configured separately: `prompt` colors the hostname,
 `prompt-context` colors mode keywords, `prompt-separator` colors dashes between
@@ -252,7 +253,10 @@ title. In task configuration or task work mode, `show` displays its current
 running values without leaving the mode. Statuses are `pending`, `in-progress`,
 and `completed`. Priorities are
 `low`, `normal`, and `high`. New tasks are pending with normal priority.
-Dates use `YYYY-MM-DD`; due dates and notes are optional.
+Dates use `YYYY-MM-DD`; due dates and notes are optional. Completing a task
+records the local completion date, shown in its details. Reopening it clears
+that date; completing it again records the new date. For a completed task,
+`completed-date YYYY-MM-DD` sets or corrects the recorded date.
 
 ### Project work mode
 

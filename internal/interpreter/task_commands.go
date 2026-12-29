@@ -21,6 +21,11 @@ func parseTaskID(value string) (int, error) {
 	return id, nil
 }
 
+func validTaskDate(value string) bool {
+	date, err := time.Parse("2006-01-02", value)
+	return err == nil && date.Format("2006-01-02") == value
+}
+
 func findTask(cfg *model.Config, id int) *model.Task {
 	for i := range cfg.Tasks {
 		if cfg.Tasks[i].ID == id {
@@ -127,9 +132,15 @@ func (s *Session) configureTask(words []string) error {
 		if words[0] == "tag" {
 			return fmt.Errorf(usageTaskTags)
 		}
+		if words[0] == "completed-date" {
+			return fmt.Errorf(usageCompletedDate)
+		}
 		return fmt.Errorf(usageValue, words[0])
 	}
 	if words[0] != "title" && words[0] != "notes" && words[0] != "tag" && len(words) != 2 {
+		if words[0] == "completed-date" {
+			return fmt.Errorf(usageCompletedDate)
+		}
 		return fmt.Errorf(usageValue, words[0])
 	}
 	value := strings.Join(words[1:], " ")
@@ -148,6 +159,13 @@ func (s *Session) configureTask(words []string) error {
 			if err != nil {
 				return fmt.Errorf("invalid task status %q; expected pending, in-progress, or completed", value)
 			}
+			if !s.loading && task.Status != model.TaskStatus(status) {
+				if model.TaskStatus(status) == model.TaskCompleted {
+					task.CompletedDate = time.Now().Format("2006-01-02")
+				} else {
+					task.CompletedDate = ""
+				}
+			}
 			task.Status = model.TaskStatus(status)
 		case "priority":
 			priority, err := resolve(value, []string{"low", "normal", "high"})
@@ -156,11 +174,18 @@ func (s *Session) configureTask(words []string) error {
 			}
 			task.Priority = model.TaskPriority(priority)
 		case "due":
-			date, err := time.Parse("2006-01-02", value)
-			if err != nil || date.Format("2006-01-02") != value {
+			if !validTaskDate(value) {
 				return fmt.Errorf("invalid due date %q; expected YYYY-MM-DD", value)
 			}
 			task.Due = value
+		case "completed-date":
+			if !validTaskDate(value) {
+				return fmt.Errorf("invalid completion date %q; expected YYYY-MM-DD", value)
+			}
+			if !s.loading && task.Status != model.TaskCompleted {
+				return fmt.Errorf("completion date can only be set on a completed task")
+			}
+			task.CompletedDate = value
 		case "project":
 			if strings.EqualFold(value, "default") {
 				task.Project = ""

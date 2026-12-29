@@ -97,6 +97,26 @@ func TestMultilinePaste(t *testing.T) {
 	}
 }
 
+func TestMultilinePasteCompletedTask(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "networking", Status: model.ProjectActive}}
+	cfg.Tags = []model.Tag{{Name: "automation"}, {Name: "networking"}}
+	cfg.Tasks = []model.Task{{ID: 9, Title: "original", Status: model.TaskPending, Priority: model.PriorityNormal}}
+	r := nruntime.New(cfg)
+	session := interpreter.New(r, "dev")
+	m := shellModel{session: session, input: newShellInput(session)}
+	paste := "conf t\ntask 9\n title \"Configure CloudNS DDNS\"\n status completed\n priority normal\n project networking\n tag automation networking\n due 2026-12-20\n completed-date 2026-12-29\nend\n"
+	updated, _ := m.Update(tea.PasteMsg{Content: paste})
+	m = updated.(shellModel)
+	task := r.Running().Tasks[0]
+	if m.commandFailed || m.input.Prompt != "NATT*# " || task.Status != model.TaskCompleted ||
+		task.Title != "Configure CloudNS DDNS" || task.Project != "networking" ||
+		!reflect.DeepEqual(task.Tags, []string{"automation", "networking"}) ||
+		task.Due != "2026-12-20" || task.CompletedDate != "2026-12-29" {
+		t.Fatalf("pasted task configuration failed: %+v, prompt %q", task, m.input.Prompt)
+	}
+}
+
 func TestMultilinePastePreservesInputAroundCursor(t *testing.T) {
 	session := interpreter.New(nruntime.New(model.Default()), "dev")
 	if _, err := session.Execute("configure terminal"); err != nil {

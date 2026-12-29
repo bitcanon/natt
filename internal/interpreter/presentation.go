@@ -62,18 +62,24 @@ func priorityRole(priority string) string {
 	}
 }
 
-func dueRole(due string, status model.TaskStatus, now time.Time) string {
-	if status == model.TaskCompleted || due == "" {
+func dueRole(task model.Task, now time.Time) string {
+	if !validTaskDate(task.Due) {
 		return ""
 	}
-	if _, err := time.Parse("2006-01-02", due); err != nil {
-		return ""
+	if task.Status == model.TaskCompleted {
+		if !validTaskDate(task.CompletedDate) {
+			return ""
+		}
+		if task.CompletedDate <= task.Due {
+			return "due-future"
+		}
+		return "due-overdue"
 	}
 	today := now.Format("2006-01-02")
 	switch {
-	case due < today:
+	case task.Due < today:
 		return "due-overdue"
-	case due == today:
+	case task.Due == today:
 		return "due-today"
 	default:
 		return "due-future"
