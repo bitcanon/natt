@@ -161,6 +161,7 @@ type Result struct {
 	ConfirmDeleteProject *ProjectDeleteConfirmation
 	ConfirmFlash         *FlashConfirmation
 	RequestPassword      bool
+	RequestNotes         bool
 }
 
 // Execute parses and executes one command.
@@ -302,6 +303,15 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		if s.mode == userMode && len(words) == 1 && !s.loading {
 			return Result{RequestPassword: true}, nil
 		}
+	case "edit-notes":
+		if len(words) != 1 {
+			return Result{}, fmt.Errorf("usage: edit-notes")
+		}
+		cfg := s.runtime.Running()
+		if findTask(&cfg, s.taskID) == nil {
+			return Result{}, fmt.Errorf("task %d not found", s.taskID)
+		}
+		return Result{RequestNotes: true}, nil
 	case "rename":
 		return Result{}, s.renameProject(words[1:])
 	}
@@ -371,7 +381,7 @@ func (s *Session) keywords() []string {
 		return append(common, "privilege", "password", "ssh-key", "no")
 	case taskMode, workTaskMode:
 		if !s.loading {
-			common = append(common, "show")
+			common = append(common, "show", "edit-notes")
 		}
 		return append(common, "title", "project", "tag", "status", "priority", "due", "completed-date", "url", "ticket-id", "notes", "no")
 	case workProjectMode:

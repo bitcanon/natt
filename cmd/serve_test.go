@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -189,6 +190,23 @@ func TestSSHServerSessions(t *testing.T) {
 	admin.awaitPromptColors("NATT(project-remote)*# ", map[int]ansi.BasicColor{
 		len("NATT("): ansi.BrightBlue, len("NATT(project"): ansi.White, len("NATT(project-"): ansi.Cyan,
 	})
+	admin.send("task add SSH notes test\r")
+	admin.await("NATT(project-remote-task-1)*# ")
+	admin.send("edit-notes\r")
+	admin.await("Enter notes.")
+	admin.send("\x1b[200~SSH note\nend\n.\nstatus completed\n\x1b[201~")
+	admin.await("Paste stopped; remaining lines were not run.")
+	tasks := state.Running().Tasks
+	if len(tasks) != 1 || !reflect.DeepEqual(tasks[0].Notes, []string{"SSH note", "end"}) || tasks[0].Status != model.TaskPending {
+		t.Fatalf("SSH notes paste executed commands or lost content: %+v", tasks)
+	}
+	if err := state.Update(func(cfg *model.Config) error {
+		cfg.Tasks = nil
+		cfg.NextTaskID = 0
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	admin.send("end\r")
 	admin.await("NATT*# ")
 	admin.send("copy run remote\r")

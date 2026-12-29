@@ -263,6 +263,42 @@ Tasks can also have an optional HTTP(S) `url` and `ticket-id`; `no url` and
 `no ticket-id` clear them. Quote a URL containing `?` when typing it in the
 shell, for example `url "https://example.com/tickets?id=123"`.
 
+### Task notes
+
+In either task editing mode, use numbered lines to edit notes:
+
+```text
+notes 1 "Check the DNS records."
+notes 2 "Update the router."
+notes 3 "Test from outside the network."
+no notes 2
+```
+
+`notes N "text"` replaces line N or appends at the next number; gaps are not
+allowed. `notes N ""` adds or replaces a blank line. `no notes N` deletes a
+line and renumbers the rest; `no notes` clears all notes. `show running-config`
+shows notes as numbered commands that can be pasted into task mode. The older
+`notes "text"` form still replaces all notes; quote text beginning with a
+number to distinguish it from a numbered command.
+
+For multiline entry, `edit-notes` replaces all existing notes:
+
+```text
+NATT(config-task)# edit-notes
+Enter notes. Finish with a single "." on its own line. (Ctrl+C to cancel.)
+> Check the DNS records.
+> Update the router.
+> .
+NATT(config-task)*#
+```
+
+Enter `.` alone to save, or press Ctrl+C, Ctrl+D, or Escape to cancel without
+changing the notes. Enter `\.` for a literal `.` line; add one extra
+backslash to enter a line consisting of backslashes followed by a dot.
+When pasting, any text after the terminating `.` is discarded rather than
+executed as commands. Like other task changes, notes require `write memory`
+to persist.
+
 ### Project work mode
 
 Enter this mode with `use project <name>` to update a project and its

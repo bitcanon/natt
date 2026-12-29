@@ -85,7 +85,8 @@ func TestTaskPersistenceAndFailedSave(t *testing.T) {
 		Tasks: []model.Task{{
 			ID: 7, Title: "Replace switch", Project: "home", Tags: []string{"network"},
 			Status: model.TaskCompleted, Priority: model.PriorityHigh, Due: "2027-01-15", CompletedDate: "2027-01-14",
-			URL: "https://example.com/ticket/42?view=full", TicketID: "OPS-42", Notes: "Schedule downtime",
+			URL: "https://example.com/ticket/42?view=full", TicketID: "OPS-42",
+			Notes: []string{"Schedule downtime", "", `Check "backup" \ first`, ""},
 		}},
 	}
 	cfg.Normalize()

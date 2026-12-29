@@ -30,5 +30,5 @@ type Task struct {
 	CompletedDate string
 	URL           string
 	TicketID      string
-	Notes         string
+	Notes         []string
 }

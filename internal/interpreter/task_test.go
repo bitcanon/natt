@@ -24,7 +24,7 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 	execute(t, s, "project HOMELAB", "tag NETWORKING", "tag networking", "priority high", "due 2027-01-15", `notes "Schedule downtime first"`, "status in-progress")
 	task := r.Running().Tasks[0]
 	if task.ID != 1 || task.Project != "homelab" || !reflect.DeepEqual(task.Tags, []string{"networking"}) ||
-		task.Status != model.TaskInProgress || task.Priority != model.PriorityHigh || task.Due != "2027-01-15" || task.Notes != "Schedule downtime first" {
+		task.Status != model.TaskInProgress || task.Priority != model.PriorityHigh || task.Due != "2027-01-15" || !reflect.DeepEqual(task.Notes, []string{"Schedule downtime first"}) {
 		t.Fatalf("task fields: %#v", task)
 	}
 	before := r.Running()
@@ -104,7 +104,7 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 	}
 	execute(t, s, "task 1", "no project", "no tag networking", "no due", "no notes", "no priority", `title "Replace router"`, "status completed")
 	task = r.Running().Tasks[0]
-	if task.Title != "Replace router" || task.Project != "" || len(task.Tags) != 0 || task.Due != "" || task.Notes != "" || task.Priority != model.PriorityNormal || task.Status != model.TaskCompleted {
+	if task.Title != "Replace router" || task.Project != "" || len(task.Tags) != 0 || task.Due != "" || len(task.Notes) != 0 || task.Priority != model.PriorityNormal || task.Status != model.TaskCompleted {
 		t.Fatalf("task changes: %#v", task)
 	}
 	execute(t, s, "exit", "no project lab", "no tag networking")
@@ -122,6 +122,71 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 	result, err = restarted.Execute("task new third")
 	if err != nil || result.Output != "Created task 3.\n" {
 		t.Fatalf("saved ID was reused: %#v, %v", result, err)
+	}
+}
+
+func TestNumberedTaskNotes(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "v1"
+	r := nruntime.New(cfg)
+	s := New(r, "v1")
+	execute(t, s, "conf t", "task new example", `notes "first\n\nthird\n"`)
+	want := []string{"first", "", "third", ""}
+	if got := r.Running().Tasks[0].Notes; !reflect.DeepEqual(got, want) {
+		t.Fatalf("legacy multiline notes: %q", got)
+	}
+	execute(t, s, `notes 2 "  second  "`, `notes 3 "a \"quote\" and \\\\ slash"`, `notes 5 ""`)
+	want = []string{"first", "  second  ", `a "quote" and \\ slash`, "", ""}
+	if got := r.Running().Tasks[0].Notes; !reflect.DeepEqual(got, want) {
+		t.Fatalf("updated notes: %q, want %q", got, want)
+	}
+	before := r.Running()
+	for _, line := range []string{
+		`notes 0 "bad"`, `notes -1 "bad"`, `notes 7 "gap"`, `notes 2 "two\nlines"`,
+		"no notes 0", "no notes 6", "no notes invalid", "no notes 1 extra",
+	} {
+		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(before, r.Running()) {
+			t.Errorf("%q was accepted or changed notes: %v", line, err)
+		}
+	}
+	execute(t, s, "no notes 2")
+	want = []string{"first", `a "quote" and \\ slash`, "", ""}
+	if got := r.Running().Tasks[0].Notes; !reflect.DeepEqual(got, want) {
+		t.Fatalf("note deletion did not renumber: %q", got)
+	}
+	if got := s.Complete("no notes "); !reflect.DeepEqual(got, []string{"1", "2", "3", "4"}) {
+		t.Fatalf("note line completion: %v", got)
+	}
+	result, err := s.Execute("show")
+	if err != nil || !strings.Contains(result.Output, "Notes:     1  first\n           2  a \"quote\" and \\\\ slash\n           3  \n           4  \n") {
+		t.Fatalf("numbered notes display: %q, %v", result.Output, err)
+	}
+	text := Format(r.Running())
+	for _, line := range []string{` notes 1 "first"`, ` notes 2 "a \"quote\" and \\\\ slash"`, ` notes 3 ""`, ` notes 4 ""`} {
+		if !strings.Contains(text, line+"\n") {
+			t.Errorf("missing numbered note %q in %s", line, text)
+		}
+	}
+	loaded, err := ParseConfig(strings.NewReader(text))
+	if err != nil || !reflect.DeepEqual(loaded, r.Running()) {
+		t.Fatalf("numbered notes did not round-trip: %+v, %v", loaded.Tasks, err)
+	}
+	snapshot := r.Running()
+	snapshot.Tasks[0].Notes[0] = "changed"
+	if got := r.Running().Tasks[0].Notes[0]; got != "first" {
+		t.Fatalf("note slice shared with snapshot: %q", got)
+	}
+	execute(t, s, "no notes", `notes 1 ""`)
+	if got := r.Running().Tasks[0].Notes; !reflect.DeepEqual(got, []string{""}) {
+		t.Fatalf("single empty note: %q", got)
+	}
+	loaded, err = ParseConfig(strings.NewReader(Format(r.Running())))
+	if err != nil || !reflect.DeepEqual(loaded.Tasks[0].Notes, []string{""}) {
+		t.Fatalf("empty note did not round-trip: %+v, %v", loaded.Tasks, err)
+	}
+	execute(t, s, `notes "1 text"`)
+	if got := r.Running().Tasks[0].Notes; !reflect.DeepEqual(got, []string{"1 text"}) {
+		t.Fatalf("legacy numeric note: %q", got)
 	}
 }
 
@@ -324,7 +389,7 @@ func TestTaskConfigurationRoundTripAndValidation(t *testing.T) {
 		Tasks: []model.Task{{
 			ID: 7, Title: `Migrate "nät"`, Project: "home", Tags: []string{"network"},
 			Status: model.TaskInProgress, Priority: model.PriorityHigh, Due: "2028-02-29",
-			URL: "https://example.com/issue?query=one#details", TicketID: "OPS 42", Notes: "First\nsecond",
+			URL: "https://example.com/issue?query=one#details", TicketID: "OPS 42", Notes: []string{"First", "second"},
 		}},
 	}
 	cfg.Normalize()
@@ -341,6 +406,7 @@ func TestTaskConfigurationRoundTripAndValidation(t *testing.T) {
 		t.Fatal("task tag slices were shared")
 	}
 	legacy := strings.Replace(text, "task 7\n title \"Migrate \\\"nät\\\"\"\n", "task 7 \"Migrate \\\"nät\\\"\"\n", 1)
+	legacy = strings.Replace(legacy, " notes 1 \"First\"\n notes 2 \"second\"\n", " notes \"First\\nsecond\"\n", 1)
 	if loaded, err := ParseConfig(strings.NewReader(legacy)); err != nil || !reflect.DeepEqual(loaded, cfg) || Format(loaded) != text {
 		t.Fatalf("legacy task title did not load and normalize: %#v, %v", loaded, err)
 	}

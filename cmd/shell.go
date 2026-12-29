@@ -78,6 +78,8 @@ type shellModel struct {
 	pageQuit      bool
 	passwordStage int
 	passwordFirst string
+	notesEditing  bool
+	notesLines    []string
 	clearing      bool
 	clearInput    []tea.Msg
 	output        *shellOutput
@@ -210,6 +212,40 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, tea.Println(m.colorText("% "+err.Error(), "error"))
 				}
 				return m, tea.Println(m.colorText("Password updated.", "success"))
+			}
+			var command tea.Cmd
+			m.input, command = m.input.Update(msg)
+			return m, command
+		}
+		if m.notesEditing {
+			switch key.String() {
+			case "ctrl+c", "ctrl+d", "esc":
+				m.notesEditing = false
+				m.notesLines = nil
+				m.input.SetValue("")
+				m.setSessionPrompt()
+				return m, tea.Println("Notes editing cancelled.")
+			case "enter":
+				line := m.input.Value()
+				display := line
+				m.input.SetValue("")
+				if line == "." {
+					err := m.session.SetTaskNotes(m.notesLines)
+					m.notesEditing = false
+					m.notesLines = nil
+					m.setSessionPrompt()
+					if err != nil {
+						m.commandFailed = true
+						return m, tea.Println("> .\n" + m.colorText("% "+err.Error(), "error"))
+					}
+					m.commandFailed = false
+					return m, tea.Println("> .")
+				}
+				if strings.HasSuffix(line, ".") && strings.Trim(strings.TrimSuffix(line, "."), "\\") == "" && len(line) > 1 {
+					line = line[1:]
+				}
+				m.notesLines = append(m.notesLines, line)
+				return m, tea.Println("> " + display)
 			}
 			var command tea.Cmd
 			m.input, command = m.input.Update(msg)
@@ -358,6 +394,12 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.input.Prompt = "Password: "
 				return m, tea.Println(m.render(transcript, promptSpans))
 			}
+			if result.RequestNotes {
+				m.notesEditing = true
+				m.notesLines = nil
+				m.input.Prompt = "> "
+				return m, tea.Println(m.render(transcript, promptSpans) + "\nEnter notes. Finish with a single \".\" on its own line. (Ctrl+C to cancel.)")
+			}
 			if result.ConfirmReload {
 				m.confirm = true
 				m.input.Prompt = "Discard unsaved changes? [y/N] "
@@ -425,10 +467,11 @@ func (m shellModel) pasteLines(content string) (tea.Model, tea.Cmd) {
 		}
 		m.input.SetValue(line)
 		m.input.CursorEnd()
+		wasEditingNotes := m.notesEditing
 		updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = updated.(shellModel)
 		commands = append(commands, command)
-		if m.commandFailed || m.confirm || m.passwordStage != 0 || m.paging || m.quit {
+		if m.commandFailed || m.confirm || m.passwordStage != 0 || m.paging || m.quit || wasEditingNotes && !m.notesEditing {
 			if !m.quit && (strings.Join(parts[i+1:], "\n") != "" || suffix != "") {
 				commands = append(commands, tea.Println("% Paste stopped; remaining lines were not run."))
 			}
@@ -660,7 +703,7 @@ func (m shellModel) currentPromptSpans() []interpreter.OutputSpan {
 
 func (m *shellModel) syncPromptStyle() {
 	colors := m.session.Colors()
-	if !m.confirm && m.passwordStage == 0 && m.promptText != m.input.Prompt {
+	if !m.confirm && m.passwordStage == 0 && !m.notesEditing && m.promptText != m.input.Prompt {
 		prompt, spans := m.session.PromptWithSpans()
 		if prompt == m.input.Prompt {
 			m.promptText, m.promptSpans = prompt, spans

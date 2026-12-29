@@ -117,6 +117,82 @@ func TestMultilinePasteCompletedTask(t *testing.T) {
 	}
 }
 
+func TestEditNotesAndSafePaste(t *testing.T) {
+	cfg := model.Default()
+	cfg.Tasks = []model.Task{{ID: 1, Title: "example", Status: model.TaskPending, Priority: model.PriorityNormal, Notes: []string{"original"}}}
+	r := nruntime.New(cfg)
+	session := interpreter.New(r, "dev")
+	for _, line := range []string{"conf t", "task 1"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := shellModel{session: session, input: newShellInput(session)}
+	enter := func(line string) {
+		t.Helper()
+		m.input.SetValue(line)
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+	}
+	enter("edit-notes")
+	if !m.notesEditing || m.input.Prompt != "> " {
+		t.Fatalf("notes mode did not start: %+v", m)
+	}
+	updated, _ := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	if m.input.Value() != "?" {
+		t.Fatalf("question mark was not entered literally: %q", m.input.Value())
+	}
+	enter("replacement")
+	if got := r.Running().Tasks[0].Notes; !reflect.DeepEqual(got, []string{"original"}) {
+		t.Fatalf("notes changed before save: %q", got)
+	}
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	m = updated.(shellModel)
+	if m.notesEditing || !reflect.DeepEqual(r.Running().Tasks[0].Notes, []string{"original"}) {
+		t.Fatal("cancelling notes changed the task")
+	}
+	enter("edit-notes")
+	paste := "first\n\n\\.\n\\\\.\nend\n.\nstatus completed\n"
+	updated, _ = m.Update(tea.PasteMsg{Content: paste})
+	m = updated.(shellModel)
+	want := []string{"first", "", ".", `\.`, "end"}
+	task := r.Running().Tasks[0]
+	if m.notesEditing || m.input.Prompt != "NATT(config-task)*# " ||
+		!reflect.DeepEqual(task.Notes, want) || task.Status != model.TaskPending {
+		t.Fatalf("unsafe or incorrect pasted notes: %+v, prompt %q", task, m.input.Prompt)
+	}
+	if strings.Contains(strings.Join(m.history, "\n"), "first") {
+		t.Fatal("note content was added to command history")
+	}
+}
+
+func TestEditNotesReportsDeletedTask(t *testing.T) {
+	cfg := model.Default()
+	cfg.Tasks = []model.Task{{ID: 1, Title: "example", Status: model.TaskPending, Priority: model.PriorityNormal}}
+	r := nruntime.New(cfg)
+	session := interpreter.New(r, "dev")
+	for _, line := range []string{"conf t", "task 1"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := shellModel{session: session, input: newShellInput(session)}
+	m.input.SetValue("edit-notes")
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	if err := r.Update(func(cfg *model.Config) error { cfg.Tasks = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	m.input.SetValue(".")
+	updated, print := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	want := tea.Println("> .\n% task 1 not found")
+	if !m.commandFailed || m.notesEditing || print == nil || !reflect.DeepEqual(print(), want()) {
+		t.Fatal("deleted task error was not surfaced")
+	}
+}
+
 func TestMultilinePastePreservesInputAroundCursor(t *testing.T) {
 	session := interpreter.New(nruntime.New(model.Default()), "dev")
 	if _, err := session.Execute("configure terminal"); err != nil {

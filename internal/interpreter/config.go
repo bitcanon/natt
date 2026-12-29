@@ -251,8 +251,8 @@ func Format(cfg model.Config) string {
 		if task.TicketID != "" {
 			fmt.Fprintf(&out, " ticket-id %s\n", strconv.Quote(task.TicketID))
 		}
-		if task.Notes != "" {
-			fmt.Fprintf(&out, " notes %s\n", strconv.Quote(task.Notes))
+		for i, note := range task.Notes {
+			fmt.Fprintf(&out, " notes %d %s\n", i+1, strconv.Quote(note))
 		}
 		out.WriteString("!\n")
 	}

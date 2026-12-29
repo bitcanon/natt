@@ -36,6 +36,7 @@ func (c Config) Clone() Config {
 	copy.Users = append([]User(nil), c.Users...)
 	for i := range copy.Tasks {
 		copy.Tasks[i].Tags = append([]string(nil), c.Tasks[i].Tags...)
+		copy.Tasks[i].Notes = append([]string(nil), c.Tasks[i].Notes...)
 	}
 	for i := range copy.Users {
 		copy.Users[i].SSHKeys = append([]string(nil), c.Users[i].SSHKeys...)
@@ -73,6 +74,9 @@ func (c *Config) Normalize() {
 	for i := range c.Tasks {
 		if len(c.Tasks[i].Tags) == 0 {
 			c.Tasks[i].Tags = nil
+		}
+		if len(c.Tasks[i].Notes) == 0 {
+			c.Tasks[i].Notes = nil
 		}
 		sort.Slice(c.Tasks[i].Tags, func(a, b int) bool {
 			return strings.ToLower(c.Tasks[i].Tags[a]) < strings.ToLower(c.Tasks[i].Tags[b])

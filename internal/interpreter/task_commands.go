@@ -27,6 +27,22 @@ func validTaskDate(value string) bool {
 	return err == nil && date.Format("2006-01-02") == value
 }
 
+func noteNumber(value string) (int, error) {
+	if value == "" || strings.Trim(value, "0123456789") != "" {
+		return 0, fmt.Errorf("invalid note line %q", value)
+	}
+	number, err := strconv.Atoi(value)
+	if err != nil || number < 1 {
+		return 0, fmt.Errorf("invalid note line %q", value)
+	}
+	return number, nil
+}
+
+func isNoteNumber(value string) bool {
+	digits := strings.TrimPrefix(strings.TrimPrefix(value, "-"), "+")
+	return digits != "" && strings.Trim(digits, "0123456789") == ""
+}
+
 func findTask(cfg *model.Config, id int) *model.Task {
 	for i := range cfg.Tasks {
 		if cfg.Tasks[i].ID == id {
@@ -129,9 +145,13 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 }
 
 func (s *Session) configureTask(words []string) error {
-	if len(words) < 2 || strings.TrimSpace(strings.Join(words[1:], " ")) == "" {
+	numberedNote := words[0] == "notes" && len(words) >= 3 && isNoteNumber(words[1])
+	if len(words) < 2 || !numberedNote && strings.TrimSpace(strings.Join(words[1:], " ")) == "" {
 		if words[0] == "tag" {
 			return fmt.Errorf(usageTaskTags)
+		}
+		if words[0] == "notes" {
+			return fmt.Errorf(usageNotes)
 		}
 		if words[0] == "completed-date" {
 			return fmt.Errorf(usageCompletedDate)
@@ -154,7 +174,26 @@ func (s *Session) configureTask(words []string) error {
 		case "title":
 			task.Title = value
 		case "notes":
-			task.Notes = value
+			if !numberedNote {
+				task.Notes = strings.Split(value, "\n")
+				return nil
+			}
+			number, err := noteNumber(words[1])
+			if err != nil {
+				return err
+			}
+			line := strings.Join(words[2:], " ")
+			if strings.Contains(line, "\n") {
+				return fmt.Errorf("a numbered note must be a single line")
+			}
+			if number > len(task.Notes)+1 {
+				return fmt.Errorf("note line %d is out of range; append at %d", number, len(task.Notes)+1)
+			}
+			if number == len(task.Notes)+1 {
+				task.Notes = append(task.Notes, line)
+			} else {
+				task.Notes[number-1] = line
+			}
 		case "status":
 			status, err := resolve(value, []string{"pending", "in-progress", "completed"})
 			if err != nil {
@@ -248,7 +287,7 @@ func (s *Session) removeTaskField(words []string) error {
 	if err != nil {
 		return err
 	}
-	if (field == "tag" && len(words) != 2) || (field != "tag" && len(words) != 1) {
+	if (field == "tag" && len(words) != 2) || (field == "notes" && len(words) > 2) || (field != "tag" && field != "notes" && len(words) != 1) {
 		return fmt.Errorf(usageNoTaskField)
 	}
 	return s.runtime.Update(func(cfg *model.Config) error {
@@ -268,7 +307,18 @@ func (s *Session) removeTaskField(words []string) error {
 		case "ticket-id":
 			task.TicketID = ""
 		case "notes":
-			task.Notes = ""
+			if len(words) == 1 {
+				task.Notes = nil
+				return nil
+			}
+			number, err := noteNumber(words[1])
+			if err != nil {
+				return err
+			}
+			if number > len(task.Notes) {
+				return fmt.Errorf("note line %d not found", number)
+			}
+			task.Notes = append(task.Notes[:number-1], task.Notes[number:]...)
 		case "tag":
 			for i, tag := range task.Tags {
 				if strings.EqualFold(tag, words[1]) {
@@ -280,6 +330,30 @@ func (s *Session) removeTaskField(words []string) error {
 		}
 		return nil
 	})
+}
+
+// SetTaskNotes replaces the current task's notes after multiline input.
+func (s *Session) SetTaskNotes(lines []string) error {
+	if s.mode != taskMode && s.mode != workTaskMode || s.readOnly() {
+		return fmt.Errorf("permission denied")
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "\n") {
+			return fmt.Errorf("a note line cannot contain a newline")
+		}
+	}
+	before := s.runtime.Running()
+	if err := s.runtime.Update(func(cfg *model.Config) error {
+		task := findTask(cfg, s.taskID)
+		if task == nil {
+			return fmt.Errorf("task %d not found", s.taskID)
+		}
+		task.Notes = append([]string(nil), lines...)
+		return nil
+	}); err != nil {
+		return err
+	}
+	return s.changed(before, "")
 }
 
 func (s *Session) requestDeleteTask(words []string) (Result, error) {

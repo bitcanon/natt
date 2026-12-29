@@ -63,6 +63,9 @@ func (s *Session) CompletionUsage(line string) string {
 		if (s.mode == taskMode || s.mode == workTaskMode) && (command == "url" || command == "ticket-id") {
 			return fmt.Sprintf(usageValue, command)
 		}
+		if (s.mode == taskMode || s.mode == workTaskMode) && command == "notes" {
+			return usageNotes
+		}
 	}
 	if len(words) == 2 && s.mode == execMode {
 		if command, err := resolve(words[0], s.keywords()); err == nil && command == "use" {
@@ -141,6 +144,10 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 func (s *Session) ContextHelp(line string) []Completion {
 	if strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
 		words := strings.Fields(line)
+		if len(words) == 2 && (s.mode == taskMode || s.mode == workTaskMode) &&
+			matchesKeyword(words[0], "no") && matchesKeyword(words[1], "notes") {
+			return []Completion{{"<line>", "Remove a note line"}}
+		}
 		if len(words) == 2 && s.mode == execMode && matchesKeyword(words[0], "use") &&
 			matchesKeyword(words[1], "project") {
 			choices := make([]Completion, 0, 2)
@@ -351,12 +358,20 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				choices = s.resourceChoices(kind, deleteResourceDescriptions[kind])
 			}
 		case len(words) == 3 && command == "no" && (s.mode == taskMode || s.mode == workTaskMode):
-			kind, _ := resolve(words[1], []string{"project", "tag", "priority", "due", "notes"})
+			kind, _ := resolve(words[1], []string{"project", "tag", "priority", "due", "url", "ticket-id", "notes"})
 			if kind == "tag" {
 				cfg := s.runtime.Running()
 				if task := findTask(&cfg, s.taskID); task != nil {
 					for _, tag := range task.Tags {
 						choices = append(choices, Completion{tag, taskRemoveTagDescription})
+					}
+				}
+			}
+			if kind == "notes" {
+				cfg := s.runtime.Running()
+				if task := findTask(&cfg, s.taskID); task != nil {
+					for i := range task.Notes {
+						choices = append(choices, Completion{strconv.Itoa(i + 1), "Remove this note line"})
 					}
 				}
 			}

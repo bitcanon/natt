@@ -35,9 +35,13 @@ func TestLoggingEventsAndShow(t *testing.T) {
 	if lines, err := buffer.Read(); err != nil || len(lines) != 0 {
 		t.Fatalf("completion preview wrote events: %v, %v", lines, err)
 	}
-	for _, line := range []string{"project home", "description private", "exit", "tag indoor", "exit", "task new secret-title", "project home", "tag indoor", "notes secret-notes", "no tag indoor"} {
+	for _, line := range []string{"project home", "description private", "exit", "tag indoor", "exit", "task new secret-title", "project home", "tag indoor", "notes secret-notes"} {
 		run(line)
 	}
+	if err := s.SetTaskNotes([]string{"secret-editor-notes"}); err != nil {
+		t.Fatal(err)
+	}
+	run("no tag indoor")
 	before, err := buffer.Read()
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +57,7 @@ func TestLoggingEventsAndShow(t *testing.T) {
 			t.Errorf("missing %q in log:\n%s", want, output)
 		}
 	}
-	for _, secret := range []string{"secret-title", "secret-notes", "private"} {
+	for _, secret := range []string{"secret-title", "secret-notes", "secret-editor-notes", "private"} {
 		if strings.Contains(output, secret) {
 			t.Errorf("log exposed %q", secret)
 		}
