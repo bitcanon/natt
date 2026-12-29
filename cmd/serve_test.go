@@ -192,7 +192,7 @@ func TestSSHServerSessions(t *testing.T) {
 	})
 	admin.send("task add SSH notes test\r")
 	admin.await("NATT(project-remote-task-1)*# ")
-	admin.send("edit-notes\r")
+	admin.send("notes edit\r")
 	admin.await("Enter notes.")
 	admin.send("\x1b[200~SSH note\nend\n.\nstatus completed\n\x1b[201~")
 	admin.await("Paste stopped; remaining lines were not run.")

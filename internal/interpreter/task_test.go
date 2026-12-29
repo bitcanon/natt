@@ -125,6 +125,37 @@ func TestTaskLifecycleAndFilters(t *testing.T) {
 	}
 }
 
+func TestNotesEditCommand(t *testing.T) {
+	for _, commands := range [][]string{
+		{"conf t", "task 1"},
+		{"use project home", "task 1"},
+	} {
+		cfg := model.Default()
+		cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}
+		cfg.Tasks = []model.Task{{ID: 1, Title: "example", Project: "home", Status: model.TaskPending, Priority: model.PriorityNormal, Notes: []string{"original"}}}
+		r := nruntime.New(cfg)
+		s := New(r, "v1")
+		execute(t, s, commands...)
+		before := r.Running()
+		result, err := s.Execute("notes EDIT")
+		if err != nil || !result.RequestNotes || !reflect.DeepEqual(before, r.Running()) {
+			t.Fatalf("%v: notes edit = %+v, %v", commands, result, err)
+		}
+		if got := s.Complete("notes e"); !reflect.DeepEqual(got, []string{"edit"}) || !s.CanExecute("notes edit ") {
+			t.Fatalf("%v: notes edit completion = %v", commands, got)
+		}
+		for _, line := range []string{"edit-notes", "notes edit extra"} {
+			if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(before, r.Running()) {
+				t.Errorf("%v: %q accepted or changed notes: %v", commands, line, err)
+			}
+		}
+		execute(t, s, `notes 1 "edit"`)
+		if got := r.Running().Tasks[0].Notes; !reflect.DeepEqual(got, []string{"edit"}) {
+			t.Fatalf("%v: numbered edit text = %q", commands, got)
+		}
+	}
+}
+
 func TestNumberedTaskNotes(t *testing.T) {
 	cfg := model.Default()
 	cfg.Version = "v1"

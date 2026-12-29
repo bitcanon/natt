@@ -279,12 +279,13 @@ allowed. `notes N ""` adds or replaces a blank line. `no notes N` deletes a
 line and renumbers the rest; `no notes` clears all notes. `show running-config`
 shows notes as numbered commands that can be pasted into task mode. The older
 `notes "text"` form still replaces all notes; quote text beginning with a
-number to distinguish it from a numbered command.
+number to distinguish it from a numbered command. `edit` is reserved as a
+subcommand; use a numbered line to enter text beginning with `edit`.
 
-For multiline entry, `edit-notes` replaces all existing notes:
+For multiline entry, `notes edit` replaces all existing notes:
 
 ```text
-NATT(config-task)# edit-notes
+NATT(config-task)# notes edit
 Enter notes. Finish with a single "." on its own line. (Ctrl+C to cancel.)
 > Check the DNS records.
 > Update the router.

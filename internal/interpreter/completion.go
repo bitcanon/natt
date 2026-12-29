@@ -314,6 +314,8 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			}
 		case len(words) == 2 && command == "priority" && (s.mode == taskMode || s.mode == workTaskMode):
 			choices = taskPriorityChoices
+		case len(words) == 2 && command == "notes" && !s.loading && (s.mode == taskMode || s.mode == workTaskMode):
+			choices = []Completion{{"edit", "Replace notes using multiline input"}}
 		case len(words) == 2 && command == "privilege" && s.mode == userMode:
 			choices = []Completion{{"admin", "Full access"}, {"read-only", "Read-only access"}}
 		case len(words) == 2 && command == "project" && (s.mode == taskMode || s.mode == workTaskMode):

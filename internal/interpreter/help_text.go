@@ -25,7 +25,7 @@ const (
 	usageTaskTags       = "usage: tag <name> [<name>...]"
 	usageNoTask         = "usage: no task <id>"
 	usageNoTaskField    = "usage: no project | tag <name> | priority | due | url | ticket-id | notes [<line>]"
-	usageNotes          = "usage: notes <text> | notes <line> <text>"
+	usageNotes          = "usage: notes edit | notes <text> | notes <line> <text>"
 	usageRenameProject  = "usage: rename project <old-name> <new-name>"
 	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|project <name>|tag <name>]"
 	usageShowTask       = "usage: show task status [filter] | <id>"
@@ -73,7 +73,6 @@ var keywordDescriptions = map[string]string{
 	"url":            "Set the task URL",
 	"ticket-id":      "Set the ticket ID",
 	"notes":          "Set the task notes",
-	"edit-notes":     "Replace notes using multiline input",
 }
 
 var taskFieldDescriptions = map[string]string{

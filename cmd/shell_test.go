@@ -134,7 +134,7 @@ func TestEditNotesAndSafePaste(t *testing.T) {
 		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = updated.(shellModel)
 	}
-	enter("edit-notes")
+	enter("notes edit")
 	if !m.notesEditing || m.input.Prompt != "> " {
 		t.Fatalf("notes mode did not start: %+v", m)
 	}
@@ -152,7 +152,7 @@ func TestEditNotesAndSafePaste(t *testing.T) {
 	if m.notesEditing || !reflect.DeepEqual(r.Running().Tasks[0].Notes, []string{"original"}) {
 		t.Fatal("cancelling notes changed the task")
 	}
-	enter("edit-notes")
+	enter("notes edit")
 	paste := "first\n\n\\.\n\\\\.\nend\n.\nstatus completed\n"
 	updated, _ = m.Update(tea.PasteMsg{Content: paste})
 	m = updated.(shellModel)
@@ -178,7 +178,7 @@ func TestEditNotesReportsDeletedTask(t *testing.T) {
 		}
 	}
 	m := shellModel{session: session, input: newShellInput(session)}
-	m.input.SetValue("edit-notes")
+	m.input.SetValue("notes edit")
 	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(shellModel)
 	if err := r.Update(func(cfg *model.Config) error { cfg.Tasks = nil; return nil }); err != nil {
