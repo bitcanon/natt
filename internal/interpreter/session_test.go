@@ -368,6 +368,76 @@ func TestConfigurationDisplayAndByteCount(t *testing.T) {
 	}
 }
 
+func TestShowRunningConfigSections(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "v1"
+	cfg.NextTaskID = 3
+	cfg.Logging.Disabled = true
+	cfg.Colors = model.Colors{Disabled: true, Overrides: map[string]string{"prompt": "red"}}
+	cfg.Projects = []model.Project{{Name: "Home Lab", Status: model.ProjectActive}, {Name: "other", Status: model.ProjectArchived}}
+	cfg.Tags = []model.Tag{{Name: "network", Description: "Network"}, {Name: "other"}}
+	cfg.Tasks = []model.Task{
+		{ID: 1, Title: "first", Status: model.TaskPending, Priority: model.PriorityNormal, Project: "Home Lab", Notes: []string{"note", ""}},
+		{ID: 2, Title: "second", Status: model.TaskCompleted, Priority: model.PriorityHigh},
+	}
+	cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin}, {Name: "reader", Privilege: model.PrivilegeReadOnly}}
+	r := nruntime.New(cfg)
+	s := New(r, "v2")
+	for _, tc := range []struct {
+		command string
+		want    string
+	}{
+		{"show run task 01", "task 1\n title \"first\"\n status pending\n priority normal\n project \"Home Lab\"\n notes 1 \"note\"\n notes 2 \"\"\n!\n"},
+		{"show run task", "task 1\n title \"first\"\n status pending\n priority normal\n project \"Home Lab\"\n notes 1 \"note\"\n notes 2 \"\"\n!\ntask 2\n title \"second\"\n status completed\n priority high\n!\n"},
+		{`show run pro "home lab"`, "project \"Home Lab\"\n status active\n!\n"},
+		{"show run tag NETWORK", "tag network\n description \"Network\"\n!\n"},
+		{"show run user admin", "user admin\n privilege admin\n!\n"},
+		{"show run hostname", "hostname NATT\n"},
+		{"show run version", "version v1\n"},
+		{"show run next-task-id", "next-task-id 3\n"},
+		{"show run logging", "no logging on\nlogging buffered informational\nlogging buffered size 1048576\n"},
+		{"show run color", "no color enable\ncolor prompt red\n"},
+	} {
+		result, err := s.Execute(tc.command)
+		if err != nil || result.Output != tc.want || !result.PageOutput {
+			t.Errorf("%s: %q, %v; want %q", tc.command, result.Output, err, tc.want)
+		}
+	}
+	for _, line := range []string{
+		"show run task 0", "show run task nope", "show run task 3",
+		"show run project missing", `show run tag ""`, "show run user missing",
+		"show run t", "show run unknown", "show run hostname extra", "show run task 1 extra",
+	} {
+		if _, err := s.Execute(line); err == nil {
+			t.Errorf("%q unexpectedly succeeded", line)
+		}
+	}
+	for _, tc := range []struct {
+		input string
+		want  []string
+	}{
+		{"show run ", []string{"color", "hostname", "logging", "next-task-id", "project", "tag", "task", "user", "version"}},
+		{"show run ta", []string{"tag", "task"}},
+		{"show run task ", []string{"1", "2"}},
+		{"show run proj ", []string{"Home Lab", "other"}},
+		{"show run tag ", []string{"network", "other"}},
+		{"show run user ", []string{"admin", "reader"}},
+	} {
+		if got := s.Complete(tc.input); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("completion for %q = %v, want %v", tc.input, got, tc.want)
+		}
+	}
+	before := r.Running()
+	if !s.CanExecute("show run task 1 ") || s.CanExecute("show run task 3 ") || !reflect.DeepEqual(before, r.Running()) {
+		t.Fatal("section command preview was incorrect or changed configuration")
+	}
+	execute(t, s, "conf t", "task 1", "title changed", "end")
+	result, err := s.Execute("show run task 1")
+	if err != nil || !strings.Contains(result.Output, " title \"changed\"\n") {
+		t.Fatalf("section did not show unsaved changes: %q, %v", result.Output, err)
+	}
+}
+
 func TestConfigurationVersionTracksLastSuccessfulSave(t *testing.T) {
 	cfg := model.Default()
 	cfg.Version = "v1"

@@ -132,6 +132,13 @@ Other show commands include `show`, `show version`, `show status`,
 `show task status [filter]`, `show task <id>`, `show tag summary`,
 `show tag <name>`, `show running-config`, and `show startup-config`.
 
+Use `show run task 9`, `show run project networking`, `show run tag automation`,
+or `show run user admin` to display an individual running-configuration section.
+Omit the name or ID to display all sections of that type. Global settings can
+also be shown with `show run <section>`, using `hostname`, `version`, `logging`,
+`color`, or `next-task-id`. Filtered output contains only the matching lines;
+read-only users see user credentials redacted as in the full configuration.
+
 `show version` displays the NATT version, session uptime and start time, the
 executing process's Go runtime and platform, and running-configuration counts.
 In an SSH session it also shows server uptime, listening and connection

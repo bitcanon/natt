@@ -398,6 +398,8 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				choices = append([]Completion{{"status", "Show tasks by status"}}, s.taskChoices(taskShowDescription)...)
 			} else if s.mode == execMode {
 				switch sub {
+				case "running-config":
+					choices = runningConfigSections
 				case "project":
 					choices = []Completion{{"status", "Show projects by status"}}
 					for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
@@ -417,6 +419,16 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 4 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
 			sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
 			switch sub {
+			case "running-config":
+				if s.mode == execMode {
+					section, _ := resolveRunningConfigSection(words[2])
+					switch section {
+					case "task":
+						choices = s.taskChoices(taskShowDescription)
+					case "project", "tag", "user":
+						choices = s.resourceChoices(section, "Show this configuration")
+					}
+				}
 			case "project":
 				if s.mode == execMode && matchesKeyword(words[2], "status") {
 					choices = projectStatusFilterChoices

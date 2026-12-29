@@ -3,6 +3,7 @@ package interpreter
 import (
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,11 @@ func (s *Session) show(args []string) (Result, error) {
 	switch command {
 	case "logging":
 		return s.showLogging(args[1:])
+	case "running-config":
+		if len(args) > 1 {
+			return s.showRunningSection(cfg, args[1:])
+		}
+		return Result{Output: s.displayConfig(cfg)}, nil
 	case "task":
 		if len(args) >= 2 && matchesKeyword(args[1], "status") {
 			return showTasks(cfg, args[2:], "")
@@ -118,8 +124,6 @@ func (s *Session) show(args []string) (Result, error) {
 	switch command {
 	case "flash:":
 		return s.dirFlash([]string{"flash:"})
-	case "running-config":
-		return Result{Output: s.displayConfig(cfg)}, nil
 	case "startup-config":
 		return Result{Output: s.displayConfig(s.runtime.Startup())}, nil
 	case "version":
@@ -183,6 +187,11 @@ func formatUptime(elapsed time.Duration) string {
 }
 
 func (s *Session) displayConfig(cfg model.Config) string {
+	body := s.formatDisplayConfig(cfg)
+	return fmt.Sprintf("Building configuration...\nCurrent configuration : %d bytes\n%s", len(body), body)
+}
+
+func (s *Session) formatDisplayConfig(cfg model.Config) string {
 	if cfg.Version == "" {
 		cfg.Version = s.version
 	}
@@ -196,8 +205,88 @@ func (s *Session) displayConfig(cfg model.Config) string {
 			}
 		}
 	}
-	body := Format(cfg)
-	return fmt.Sprintf("Building configuration...\nCurrent configuration : %d bytes\n%s", len(body), body)
+	return Format(cfg)
+}
+
+var runningConfigSections = []Completion{
+	{"color", "Show terminal color configuration"},
+	{"hostname", "Show the hostname"},
+	{"logging", "Show logging configuration"},
+	{"next-task-id", "Show the next task ID"},
+	{"project", "Show project configuration"},
+	{"tag", "Show tag configuration"},
+	{"task", "Show task configuration"},
+	{"user", "Show user configuration"},
+	{"version", "Show the configuration version"},
+}
+
+func resolveRunningConfigSection(word string) (string, error) {
+	var sections []string
+	for _, section := range runningConfigSections {
+		sections = append(sections, section.Value)
+	}
+	return resolve(word, sections)
+}
+
+func (s *Session) showRunningSection(cfg model.Config, args []string) (Result, error) {
+	section, err := resolveRunningConfigSection(args[0])
+	if err != nil {
+		return Result{}, err
+	}
+	resource := section == "project" || section == "tag" || section == "task" || section == "user"
+	if len(args) > 2 || !resource && len(args) != 1 {
+		return Result{}, fmt.Errorf("usage: show running-config <section> [<name>|<id>]")
+	}
+	name := ""
+	if len(args) == 2 {
+		name = args[1]
+		if section == "task" {
+			id, err := parseTaskID(name)
+			if err != nil {
+				return Result{}, err
+			}
+			name = strconv.Itoa(id)
+		}
+	}
+	var out strings.Builder
+	inSection, found := false, false
+	for _, line := range strings.SplitAfter(s.formatDisplayConfig(cfg), "\n") {
+		if strings.HasPrefix(line, " ") {
+			if inSection {
+				out.WriteString(line)
+			}
+			continue
+		}
+		if line == "!\n" {
+			if inSection {
+				out.WriteString(line)
+			}
+			inSection = false
+			continue
+		}
+		inSection = false
+		words, err := tokenize(line)
+		if err != nil {
+			return Result{}, fmt.Errorf("parse formatted configuration: %w", err)
+		}
+		if len(words) == 0 {
+			continue
+		}
+		if resource && words[0] == section && len(words) == 2 &&
+			(len(args) == 1 || strings.EqualFold(name, words[1])) {
+			inSection, found = true, true
+			out.WriteString(line)
+		} else if !resource && (words[0] == section || len(words) > 1 && words[0] == "no" && words[1] == section) {
+			out.WriteString(line)
+		}
+	}
+	if resource && len(args) == 2 && !found {
+		if section == "task" {
+			return Result{}, fmt.Errorf("task %s not found", name)
+		}
+		return Result{}, fmt.Errorf("%s %q not found", section, name)
+	}
+	return Result{Output: out.String()}, nil
 }
 
 func showProjects(projects []model.Project, filter string) Result {

@@ -61,6 +61,13 @@ func TestUsersRoundTripAndAuthorization(t *testing.T) {
 		!strings.Contains(result.Output, "password encrypted <redacted>") {
 		t.Fatalf("read-only configuration not redacted: %v\n%s", err, result.Output)
 	}
+	for _, command := range []string{"show run user", "show run user ADMIN"} {
+		filtered, err := readOnly.Execute(command)
+		if err != nil || strings.Contains(filtered.Output, admin.PasswordHash) || strings.Contains(filtered.Output, keyText) ||
+			!strings.Contains(filtered.Output, "password encrypted <redacted>") || !strings.Contains(filtered.Output, `ssh-key "<redacted>"`) {
+			t.Errorf("%s exposed credentials or lost redaction: %v\n%s", command, err, filtered.Output)
+		}
+	}
 	if _, err := ParseConfig(strings.NewReader(result.Output)); err == nil {
 		t.Fatal("redacted configuration must not be importable")
 	}
