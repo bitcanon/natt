@@ -127,7 +127,7 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 		} else {
 			s.mode = taskMode
 		}
-		return messageResult(fmt.Sprintf("Created task %d.\n", id), "success"), nil
+		return messageResult(fmt.Sprintf("Created task %d.\n", id), model.RoleMessageSuccess), nil
 	}
 	if len(words) != 1 {
 		if s.mode == workProjectMode {
@@ -464,5 +464,5 @@ func (s *Session) ConfirmDeleteTask(id int) (result Result, resultErr error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Output: fmt.Sprintf("Task %d deleted.\n", id)}, nil
+	return messageResult(fmt.Sprintf("Task %d deleted.\n", id), model.RoleMessageSuccess), nil
 }

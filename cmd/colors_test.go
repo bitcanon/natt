@@ -40,12 +40,12 @@ func TestColorRendering(t *testing.T) {
 	if got := renderSpans(text, spans, colors, colorprofile.NoTTY); got != text {
 		t.Fatalf("unsupported terminal: %q", got)
 	}
-	marker := []interpreter.OutputSpan{{Start: 0, End: 1, Role: "prompt-shared"}}
-	markerColors := model.Colors{Palette: map[string]string{"prompt-dirty": "yellow"}}
-	if got := renderSpans("@", marker, markerColors, colorprofile.TrueColor); got != "\x1b[33m@\x1b[0m" {
-		t.Fatalf("shared marker fallback: %q", got)
+	marker := []interpreter.OutputSpan{{Start: 0, End: 1, Role: "infobar-collaborator-name"}}
+	markerColors := model.Colors{Palette: map[string]string{"prompt-unsaved-marker": "yellow"}}
+	if got := renderSpans("@", marker, markerColors, colorprofile.TrueColor); got != "@" {
+		t.Fatalf("unthemed role must stay uncolored: %q", got)
 	}
-	markerColors.Palette["prompt-shared"] = "red"
+	markerColors.Palette["infobar-collaborator-name"] = "red"
 	if got := renderSpans("@", marker, markerColors, colorprofile.TrueColor); got != "\x1b[31m@\x1b[0m" {
 		t.Fatalf("shared marker custom color: %q", got)
 	}
@@ -121,7 +121,7 @@ func TestFlashListingColorRendering(t *testing.T) {
 	session := interpreter.New(state, "v1")
 	session.SetFlashStore(flash)
 	state.SetTheme("flash:themes/test.theme", map[string]string{
-		"heading": "cyan", "keyword": "blue", "label": "green",
+		"file-listing-title": "cyan", "file-name": "blue", "directory-name": "cyan",
 	})
 	for _, tt := range []struct {
 		command string
@@ -167,6 +167,7 @@ func TestChatMuteNoticeColors(t *testing.T) {
 	cfg := model.Default()
 	cfg.Users = []model.User{{Name: "alice", Privilege: model.PrivilegeAdmin}}
 	state := nruntime.New(cfg)
+	state.SetTheme("", map[string]string{"chat-muted-notice": "red"})
 	sender, recipient := interpreter.New(state, "v1"), interpreter.New(state, "v1")
 	if err := recipient.SetRemoteUser("alice"); err != nil {
 		t.Fatal(err)
@@ -213,7 +214,7 @@ func TestChatMessageColors(t *testing.T) {
 		profile colorprofile.Profile
 		want    string
 	}{
-		{colorprofile.ANSI, "\x1b[90m[16:42]\x1b[0m \x1b[36manna (SSH-02)\x1b[0m\x1b[37m#\x1b[0m Hello"},
+		{colorprofile.ANSI, "\x1b[90m[16:42]\x1b[0m \x1b[36manna\x1b[0m (SSH-02)\x1b[37m#\x1b[0m Hello"},
 		{colorprofile.NoTTY, "[16:42] anna (SSH-02)# Hello"},
 	} {
 		m := shellModel{session: session, input: newShellInput(session), colorProfile: tt.profile}
@@ -237,7 +238,7 @@ func TestFlashCompletionPathColors(t *testing.T) {
 	flash := testThemeFlash(t)
 	state := nruntime.New(model.Default())
 	state.SetTheme("", map[string]string{
-		"keyword": "blue", "directory-name": "cyan", "prompt-separator": "red", "file-name": "green",
+		"completion-flash-prefix": "blue", "completion-flash-directory": "cyan", "completion-flash-separator": "red", "completion-flash-file": "green",
 	})
 	session := interpreter.New(state, "v1")
 	session.SetFlashStore(flash)
@@ -314,8 +315,8 @@ func TestThemeUpdatesShellColorsImmediately(t *testing.T) {
 	m.input.SetValue("theme flash:themes/natt.theme")
 	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(shellModel)
-	if got := m.View().Content; !strings.Contains(got, colorText("NATT", "prompt", s.Colors(), colorprofile.TrueColor)) ||
-		!strings.Contains(got, colorText("config", "prompt-context", s.Colors(), colorprofile.TrueColor)) || s.Colors().Color("prompt") == "" {
+	if got := m.View().Content; !strings.Contains(got, colorText("NATT", "prompt-hostname", s.Colors(), colorprofile.TrueColor)) ||
+		!strings.Contains(got, colorText("config", "prompt-mode", s.Colors(), colorprofile.TrueColor)) || s.Colors().Color("prompt-hostname") == "" {
 		t.Fatalf("NATT theme was not applied to the prompt: %q", got)
 	}
 	if got := colorText("done", "status-completed", s.Colors(), colorprofile.TrueColor); got == "done" || ansi.Strip(got) != "done" {
@@ -337,9 +338,9 @@ func TestThemeUpdatesShellColorsImmediately(t *testing.T) {
 
 func TestCustomThemeColorsPromptAndOutput(t *testing.T) {
 	flash := testThemeFlash(t)
-	content := "color prompt magenta\ncolor prompt-context bright-blue\ncolor prompt-separator red\n" +
-		"color prompt-project-name bright-magenta\ncolor prompt-parentheses white\ncolor prompt-dirty yellow\ncolor prompt-symbol green\n" +
-		"color heading cyan\ncolor status-completed red\ncolor task-id cyan\ncolor priority-normal yellow\n"
+	content := "color prompt-hostname magenta\ncolor prompt-mode bright-blue\ncolor prompt-separator red\n" +
+		"color prompt-project-name bright-magenta\ncolor prompt-parentheses white\ncolor prompt-unsaved-marker yellow\ncolor prompt-symbol green\n" +
+		"color show-title cyan\ncolor status-completed red\ncolor task-id cyan\ncolor priority-normal yellow\n"
 	if err := os.WriteFile(filepath.Join(flash.Directory, "themes", "custom.theme"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +364,7 @@ func TestCustomThemeColorsPromptAndOutput(t *testing.T) {
 	if got := colorText("completed", "status-completed", session.Colors(), colorprofile.ANSI); got != "\x1b[31mcompleted\x1b[0m" {
 		t.Fatalf("custom output color: %q", got)
 	}
-	if got := colorText("missing", "label", session.Colors(), colorprofile.ANSI); got != "missing" {
+	if got := colorText("missing", "no-such-role", session.Colors(), colorprofile.ANSI); got != "missing" {
 		t.Fatalf("missing role should be uncolored: %q", got)
 	}
 	result, err := session.Execute("show task status all")

@@ -7,14 +7,14 @@ import (
 )
 
 func TestParseTheme(t *testing.T) {
-	input := "conf t\ncolor enable\ncolor prompt #Aa11Ff\ncolor error bright-red\nend\n"
+	input := "conf t\ncolor enable\ncolor prompt-hostname #Aa11Ff\ncolor message-error bright-red\nend\n"
 	got, err := Parse(strings.NewReader(input))
-	if err != nil || !reflect.DeepEqual(got, map[string]string{"prompt": "#aa11ff", "error": "bright-red"}) {
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"prompt-hostname": "#aa11ff", "message-error": "bright-red"}) {
 		t.Fatalf("palette = %v, %v", got, err)
 	}
 	for _, invalid := range []string{
-		"", "color unknown red", "color prompt #123", "color prompt #zz0000",
-		"color prompt orange", "color prompt red\ncolor prompt blue", "hostname EVIL", "no color prompt",
+		"", "color unknown red", "color prompt-hostname #123", "color prompt-hostname #zz0000",
+		"color prompt-hostname orange", "color prompt-hostname red\ncolor prompt-hostname blue", "hostname EVIL", "no color prompt-hostname",
 	} {
 		if _, err := Parse(strings.NewReader(invalid)); err == nil {
 			t.Errorf("accepted invalid theme %q", invalid)

@@ -493,7 +493,7 @@ func (themeFlash) LoadTheme(path string) (map[string]string, error) {
 	if path != "flash:themes/mine.theme" {
 		return nil, fmt.Errorf("no such theme")
 	}
-	return map[string]string{"prompt": "#123456"}, nil
+	return map[string]string{"prompt-hostname": "#123456"}, nil
 }
 
 func TestUserThemeOverridesAndIsLimitedToSelf(t *testing.T) {
@@ -508,10 +508,10 @@ func TestUserThemeOverridesAndIsLimitedToSelf(t *testing.T) {
 	alice.SetStore(store)
 	before := alice.Colors()
 	execute(t, alice, "configure terminal", "user alice", "theme flash:themes/mine.theme")
-	if got := alice.Colors().Palette["prompt"]; got != "#123456" || got == before.Palette["prompt"] {
-		t.Fatalf("prompt color = %q (before %q)", got, before.Palette["prompt"])
+	if got := alice.Colors().Palette["prompt-hostname"]; got != "#123456" || got == before.Palette["prompt-hostname"] {
+		t.Fatalf("prompt color = %q (before %q)", got, before.Palette["prompt-hostname"])
 	}
-	if got := remoteSession(t, r, "bob").Colors().Palette["prompt"]; got != before.Palette["prompt"] {
+	if got := remoteSession(t, r, "bob").Colors().Palette["prompt-hostname"]; got != before.Palette["prompt-hostname"] {
 		t.Fatalf("bob's prompt color changed to %q", got)
 	}
 	if got := auth.FindUser(store.last(), "alice").Theme; got != "flash:themes/mine.theme" {
@@ -522,7 +522,7 @@ func TestUserThemeOverridesAndIsLimitedToSelf(t *testing.T) {
 		t.Fatalf("editing another user: %v", err)
 	}
 	execute(t, alice, "user alice", "no theme")
-	if got := alice.Colors().Palette["prompt"]; got != before.Palette["prompt"] {
+	if got := alice.Colors().Palette["prompt-hostname"]; got != before.Palette["prompt-hostname"] {
 		t.Fatalf("prompt after no theme = %q", got)
 	}
 }

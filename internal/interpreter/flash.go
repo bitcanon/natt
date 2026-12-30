@@ -190,7 +190,7 @@ func (s *Session) writeMemory() (Result, error) {
 	if err := s.event("SAVE", "Running configuration saved"); err != nil {
 		return Result{}, fmt.Errorf("configuration saved but logging failed: %w", err)
 	}
-	return messageResult("Configuration saved.\n", "success"), nil
+	return messageResult("Configuration saved.\n", model.RoleMessageSuccess), nil
 }
 
 func (s *Session) saveFlash(name string, overwrite bool) (Result, error) {
@@ -201,14 +201,14 @@ func (s *Session) saveFlash(name string, overwrite bool) (Result, error) {
 	if err := s.flash.Save(name, cfg, overwrite); err != nil {
 		return Result{}, err
 	}
-	return Result{Output: fmt.Sprintf("Configuration saved to flash:%s.\n", name)}, nil
+	return messageResult(fmt.Sprintf("Configuration saved to flash:%s.\n", name), model.RoleMessageSuccess), nil
 }
 
 func (s *Session) copyFlashFile(source, name string, overwrite bool) (Result, error) {
 	if err := s.flash.Copy(source, name, overwrite); err != nil {
 		return Result{}, err
 	}
-	return Result{Output: fmt.Sprintf("Copied flash:%s to flash:%s.\n", source, name)}, nil
+	return messageResult(fmt.Sprintf("Copied flash:%s to flash:%s.\n", source, name), model.RoleMessageSuccess), nil
 }
 
 func (s *Session) copyConfig(args []string) (Result, error) {
@@ -306,7 +306,7 @@ func (s *Session) dirFlash(args []string) (Result, error) {
 		return Result{}, err
 	}
 	var out outputBuilder
-	out.styled("Directory of "+directory, "heading")
+	out.styled("Directory of "+directory, model.RoleFileListingTitle)
 	out.WriteString("\n\n")
 	var total int64
 	for i, entry := range entries {
@@ -319,17 +319,18 @@ func (s *Session) dirFlash(args []string) (Result, error) {
 		if strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 			name = strconv.QuoteToGraphic(name)
 		}
-		sizeRole, nameRole := "file-size", "file-name"
+		sizeRole, nameRole := model.RoleFileSize, model.RoleFileName
 		if entry.IsDir {
-			sizeRole, nameRole = "label", "directory-name"
+			sizeRole, nameRole = model.RoleDirectorySize, model.RoleDirectoryName
 		}
-		out.styled(fmt.Sprintf("%5d", i+1), "label")
+		size = fmt.Sprintf("%10s", size)
+		out.styled(fmt.Sprintf("%5d", i+1), model.RoleFileIndex)
 		out.WriteByte(' ')
-		out.styled(fmt.Sprintf("%10s", size), sizeRole)
+		out.styled(size, sizeRole)
 		out.WriteString("  ")
-		out.styled(entry.Modified.Format("Jan 02 2006"), "file-date")
+		out.styled(entry.Modified.Format("Jan 02 2006"), model.RoleFileDate)
 		out.WriteByte(' ')
-		out.styled(entry.Modified.Format("15:04:05 -07:00"), "file-time")
+		out.styled(entry.Modified.Format("15:04:05 -07:00"), model.RoleFileTime)
 		out.WriteString("  ")
 		out.styled(name, nameRole)
 		out.WriteByte('\n')
@@ -337,8 +338,10 @@ func (s *Session) dirFlash(args []string) (Result, error) {
 	if len(entries) > 0 {
 		out.WriteByte('\n')
 	}
-	out.styled(strconv.FormatInt(total, 10), "file-size")
-	out.WriteString(" bytes used by listed files\n")
+	out.styled(strconv.FormatInt(total, 10), model.RoleFileTotalSize)
+	out.WriteByte(' ')
+	out.styled("bytes used by listed files", model.RoleFileTotalLabel)
+	out.WriteByte('\n')
 	result := out.result()
 	result.PageOutput = true
 	return result, nil
@@ -365,7 +368,9 @@ func (s *Session) moreFlash(args []string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Output: content, PageOutput: true}, nil
+	result := configResult(content)
+	result.PageOutput = true
+	return result, nil
 }
 
 func (s *Session) deleteFlash(args []string) (Result, error) {
@@ -424,12 +429,12 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 			return Result{}, err
 		}
 		s.runtime.ReplaceRunning(cfg, palette)
-		return Result{Output: "Running configuration replaced. Use write memory to save it.\n"}, nil
+		return messageResult("Running configuration replaced. Use write memory to save it.\n", model.RoleMessageSuccess), nil
 	case flashDelete:
 		if err := s.flash.Delete(confirmation.name); err != nil {
 			return Result{}, err
 		}
-		return Result{Output: fmt.Sprintf("Deleted flash:%s.\n", confirmation.name)}, nil
+		return messageResult(fmt.Sprintf("Deleted flash:%s.\n", confirmation.name), model.RoleMessageSuccess), nil
 	case flashRestore:
 		if s.store == nil {
 			return Result{}, fmt.Errorf("startup-config storage is unavailable")
@@ -455,7 +460,7 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 		if err := s.event("RESTORE", fmt.Sprintf("Startup configuration restored from flash:%s", confirmation.name)); err != nil {
 			return Result{}, fmt.Errorf("startup configuration restored but logging failed: %w", err)
 		}
-		return Result{Output: "Startup configuration restored. Use reload to apply it.\n"}, nil
+		return messageResult("Startup configuration restored. Use reload to apply it.\n", model.RoleMessageSuccess), nil
 	default:
 		return Result{}, fmt.Errorf("invalid flash confirmation")
 	}

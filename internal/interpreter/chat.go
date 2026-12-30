@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bitcanon/natt/internal/auth"
+	"github.com/bitcanon/natt/internal/model"
 )
 
 const maxChatMessageBytes = 2048
@@ -86,35 +87,42 @@ func (s *Session) chat(args []string, quotedRecipient bool) (Result, error) {
 			return Result{}, err
 		}
 		if mute && changed {
-			return messageResult(fmt.Sprintf("Muted %s.\n", target), "success"), nil
+			return messageResult(fmt.Sprintf("Muted %s.\n", target), model.RoleMessageSuccess), nil
 		}
 		if mute {
-			return Result{Output: fmt.Sprintf("%s is already muted.\n", target)}, nil
+			return messageResult(fmt.Sprintf("%s is already muted.\n", target), model.RoleMessageInfo), nil
 		}
 		if changed {
-			return messageResult(fmt.Sprintf("Unmuted %s.\n", target), "success"), nil
+			return messageResult(fmt.Sprintf("Unmuted %s.\n", target), model.RoleMessageSuccess), nil
 		}
-		return Result{Output: fmt.Sprintf("%s is not muted.\n", target)}, nil
+		return messageResult(fmt.Sprintf("%s is not muted.\n", target), model.RoleMessageInfo), nil
 	}
 	recipient, message, list, err := parseChat(args, quotedRecipient)
 	if err != nil {
 		return Result{}, err
 	}
 	if list {
-		var out strings.Builder
+		var out outputBuilder
 		users := s.runtime.ChatUsers()
 		if len(users) == 0 {
-			return Result{Output: "No users online.\n"}, nil
+			return messageResult("No users online.\n", model.RoleMessageInfo), nil
 		}
-		out.WriteString("Online sessions:\n")
+		out.styled("Online sessions:", model.RoleChatListTitle)
+		out.WriteByte('\n')
 		for _, user := range users {
 			label := user.Label
 			if label == "" {
 				label = "local"
 			}
-			fmt.Fprintf(&out, "  %s (%s)\n", user.Name, label)
+			out.WriteString("  ")
+			out.styled(user.Name, model.RoleChatListUser)
+			out.WriteString(" (")
+			out.styled(label, model.RoleChatListOrigin)
+			out.WriteString(")\n")
 		}
-		return Result{Output: out.String(), PageOutput: true}, nil
+		result := out.result()
+		result.PageOutput = true
+		return result, nil
 	}
 	if len(args) == 1 {
 		name, err := s.runtime.ChatRecipient(s.id, recipient)
@@ -122,12 +130,12 @@ func (s *Session) chat(args []string, quotedRecipient bool) (Result, error) {
 			return Result{}, err
 		}
 		s.chatRecipient = name
-		return Result{Output: fmt.Sprintf("Chatting with %s. Type exit to leave.\n", name)}, nil
+		return messageResult(fmt.Sprintf("Chatting with %s. Type exit to leave.\n", name), model.RoleMessageInfo), nil
 	}
 	if err := s.runtime.SendChat(s.id, recipient, message); err != nil {
 		return Result{}, err
 	}
-	return messageResult(fmt.Sprintf("Message sent to %s.\n", recipient), "success"), nil
+	return messageResult(fmt.Sprintf("Message sent to %s.\n", recipient), model.RoleMessageSuccess), nil
 }
 
 func (s *Session) chatLine(line string) (Result, error) {
@@ -135,7 +143,7 @@ func (s *Session) chatLine(line string) (Result, error) {
 	if strings.EqualFold(line, "exit") {
 		name := s.chatRecipient
 		s.chatRecipient = ""
-		return Result{Output: fmt.Sprintf("Left chat with %s.\n", name)}, nil
+		return messageResult(fmt.Sprintf("Left chat with %s.\n", name), model.RoleMessageInfo), nil
 	}
 	if line == "" {
 		return Result{}, nil

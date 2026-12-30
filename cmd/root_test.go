@@ -32,18 +32,18 @@ func TestStartupLoadsFlashTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	themePath := filepath.Join(flashDir, "themes", "natt.theme")
-	if err := os.WriteFile(themePath, []byte("color prompt #010203\n"), 0o600); err != nil {
+	if err := os.WriteFile(themePath, []byte("color prompt-hostname #010203\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := withState(paths, flashDir, func(state *nruntime.Runtime, _ interpreter.Store, _ *interpreter.Session) error {
-		if got := state.Colors().Color("prompt"); got != "#010203" {
+		if got := state.Colors().Color("prompt-hostname"); got != "#010203" {
 			t.Fatalf("startup loaded prompt color %q", got)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(themePath, []byte("color prompt #invalid\n"), 0o600); err != nil {
+	if err := os.WriteFile(themePath, []byte("color prompt-hostname #invalid\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	called := false

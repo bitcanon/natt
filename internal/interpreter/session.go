@@ -207,7 +207,7 @@ func (s *Session) Prompt() string {
 func (s *Session) PromptWithSpans() (string, []OutputSpan) {
 	label := ""
 	suffix := ""
-	suffixRole := "prompt-context"
+	suffixRole := model.RolePromptSubmode
 	hasSuffix := false
 	switch s.mode {
 	case configMode:
@@ -220,37 +220,37 @@ func (s *Session) PromptWithSpans() (string, []OutputSpan) {
 		label, suffix, hasSuffix = "config", "task", true
 	case workProjectMode, workTaskMode:
 		label, suffix, hasSuffix = "project", s.name, true
-		suffixRole = "prompt-project-name"
+		suffixRole = model.RolePromptProjectName
 	case userMode:
 		label, suffix, hasSuffix = "config", "user", true
 	}
 	if s.InChat() {
 		label, suffix, hasSuffix = "chat", s.chatRecipient, true
-		suffixRole = "prompt-context"
+		suffixRole = model.RolePromptChatRecipient
 	}
 	dirty := ""
 	if s.runtime.Dirty() {
 		dirty = "*"
 	}
 	var out outputBuilder
-	out.styled(s.runtime.Running().Hostname, "prompt")
+	out.styled(s.runtime.Running().Hostname, model.RolePromptHostname)
 	if label != "" {
-		out.styled("(", "prompt-parentheses")
-		out.styled(label, "prompt-context")
+		out.styled("(", model.RolePromptParentheses)
+		out.styled(label, model.RolePromptMode)
 		if hasSuffix {
-			out.styled("-", "prompt-separator")
+			out.styled("-", model.RolePromptSeparator)
 			out.styled(suffix, suffixRole)
 		}
 		if s.mode == workTaskMode && !s.InChat() {
-			out.styled("-", "prompt-separator")
-			out.styled("task", "prompt-context")
-			out.styled("-", "prompt-separator")
-			out.styled(fmt.Sprint(s.taskID), "prompt-context")
+			out.styled("-", model.RolePromptSeparator)
+			out.styled("task", model.RolePromptTaskLabel)
+			out.styled("-", model.RolePromptSeparator)
+			out.styled(fmt.Sprint(s.taskID), model.RolePromptTaskID)
 		}
-		out.styled(")", "prompt-parentheses")
+		out.styled(")", model.RolePromptParentheses)
 	}
-	out.styled(dirty, "prompt-dirty")
-	out.styled("#", "prompt-symbol")
+	out.styled(dirty, model.RolePromptUnsaved)
+	out.styled("#", model.RolePromptSymbol)
 	out.WriteByte(' ')
 	return out.String(), out.spans
 }
@@ -277,7 +277,11 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 	previousMode := s.mode
 	defer func() {
 		if resultErr == nil && !s.loading && !s.preview {
-			result.Output += s.syncResources(previousMode)
+			notice := s.syncResources(previousMode)
+			for _, span := range notice.spans {
+				result.Spans = append(result.Spans, OutputSpan{Start: len(result.Output) + span.Start, End: len(result.Output) + span.End, Role: span.Role})
+			}
+			result.Output += notice.String()
 		}
 		if resultErr == nil && !s.loading && !skipChanges {
 			resultErr = s.changed(before, line)
@@ -533,7 +537,7 @@ func (s *Session) confirmReload() (Result, error) {
 	if err := s.event("RELOAD", "Startup configuration reloaded"); err != nil {
 		return Result{}, fmt.Errorf("configuration reloaded but logging failed: %w", err)
 	}
-	return Result{Output: "Configuration reloaded.\n"}, nil
+	return messageResult("Configuration reloaded.\n", model.RoleMessageSuccess), nil
 }
 
 func resolve(word string, choices []string) (string, error) {

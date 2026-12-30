@@ -32,16 +32,16 @@ func TestPromptSpansHandleProjectNames(t *testing.T) {
 		}
 	}
 	check("NATT(project-Å(home)-lab)*# ", []struct{ text, role string }{
-		{"NATT", "prompt"}, {"(", "prompt-parentheses"}, {"project", "prompt-context"},
+		{"NATT", "prompt-hostname"}, {"(", "prompt-parentheses"}, {"project", "prompt-mode"},
 		{"-", "prompt-separator"}, {"Å(home)-lab", "prompt-project-name"},
-		{")", "prompt-parentheses"}, {"*", "prompt-dirty"}, {"#", "prompt-symbol"},
+		{")", "prompt-parentheses"}, {"*", "prompt-unsaved-marker"}, {"#", "prompt-symbol"},
 	})
 	execute(t, session, "task 42")
 	check("NATT(project-Å(home)-lab-task-42)*# ", []struct{ text, role string }{
-		{"NATT", "prompt"}, {"(", "prompt-parentheses"}, {"project", "prompt-context"},
+		{"NATT", "prompt-hostname"}, {"(", "prompt-parentheses"}, {"project", "prompt-mode"},
 		{"-", "prompt-separator"}, {"Å(home)-lab", "prompt-project-name"}, {"-", "prompt-separator"},
-		{"task", "prompt-context"}, {"-", "prompt-separator"}, {"42", "prompt-context"},
-		{")", "prompt-parentheses"}, {"*", "prompt-dirty"}, {"#", "prompt-symbol"},
+		{"task", "prompt-task-label"}, {"-", "prompt-separator"}, {"42", "prompt-task-id"},
+		{")", "prompt-parentheses"}, {"*", "prompt-unsaved-marker"}, {"#", "prompt-symbol"},
 	})
 }
 
@@ -51,7 +51,7 @@ func TestSharedResourceStatusAndColor(t *testing.T) {
 	cfg.Tasks = []model.Task{{ID: 42, Title: "example", Project: "Å(home)-lab", Status: model.TaskPending}}
 	cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin}, {Name: "anna", Privilege: model.PrivilegeAdmin}}
 	r := nruntime.New(cfg)
-	r.SetTheme("", map[string]string{"prompt-dirty": "yellow"})
+	r.SetTheme("", map[string]string{"infobar-collaborator-name": "yellow"})
 	first, second := remoteSession(t, r, "admin"), remoteSession(t, r, "anna")
 	first.SetSessionLabel("SSH-01")
 	second.SetSessionLabel("SSH-02")
@@ -72,7 +72,7 @@ func TestSharedResourceStatusAndColor(t *testing.T) {
 	}
 	found := false
 	for _, span := range spans {
-		if span.Role == "prompt-shared" && status[span.Start:span.End] == "anna" {
+		if span.Role == "infobar-collaborator-name" && status[span.Start:span.End] == "anna" {
 			found = true
 		}
 	}
@@ -91,7 +91,7 @@ func TestSharedResourceStatusAndColor(t *testing.T) {
 		t.Fatalf("project lock and other visitors: %q", got)
 	}
 	third.Close()
-	if got := first.Colors().Color("prompt-shared"); got != "yellow" {
+	if got := first.Colors().Color("infobar-collaborator-name"); got != "yellow" {
 		t.Fatalf("fallback color = %q", got)
 	}
 	execute(t, first, "task 42")
@@ -109,12 +109,12 @@ func TestSharedResourceStatusAndColor(t *testing.T) {
 		t.Fatalf("task prompt contains status: %q", got)
 	}
 	control := New(r, "v1")
-	execute(t, control, "conf t", "color prompt-shared bright-red")
-	if got := first.Colors().Color("prompt-shared"); got != "bright-red" {
+	execute(t, control, "conf t", "color infobar-collaborator-name bright-red")
+	if got := first.Colors().Color("infobar-collaborator-name"); got != "bright-red" {
 		t.Fatalf("custom color = %q", got)
 	}
-	execute(t, control, "no color prompt-shared")
-	if got := first.Colors().Color("prompt-shared"); got != "yellow" {
+	execute(t, control, "no color infobar-collaborator-name")
+	if got := first.Colors().Color("infobar-collaborator-name"); got != "yellow" {
 		t.Fatalf("reset color = %q", got)
 	}
 	execute(t, first, "exit")
@@ -281,13 +281,13 @@ func TestShowOutputColorSpans(t *testing.T) {
 			if span.Start < 0 || span.End > len(result.Output) || span.Start >= span.End {
 				t.Fatalf("%s has invalid span %+v", command, span)
 			}
-			if titleStart >= 0 && span.Start < titleStart+len(title) && span.End > titleStart {
+			if titleStart >= 0 && span.Start < titleStart+len(title) && span.End > titleStart && !strings.HasPrefix(span.Role, "config-") && span.Role != "task-title" {
 				t.Errorf("%s colored task title as status", command)
 			}
 		}
 	}
 	result, err := s.Execute("show running-config")
-	if err != nil || len(result.Spans) != 0 || strings.Contains(result.Output, "\x1b") {
-		t.Fatalf("configuration display should be plain: %+v, %v", result, err)
+	if err != nil || len(result.Spans) == 0 || strings.Contains(result.Output, "\x1b") {
+		t.Fatalf("configuration display should be styled without ANSI: %+v, %v", result, err)
 	}
 }

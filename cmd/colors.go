@@ -56,18 +56,18 @@ func colorFlashCompletion(path string, colors model.Colors, profile colorprofile
 	const prefix = "flash:"
 	rest, ok := strings.CutPrefix(path, prefix)
 	if !ok {
-		return colorText(path, "keyword", colors, profile)
+		return colorText(path, model.RoleCompletionChoice, colors, profile)
 	}
 	var out strings.Builder
-	out.WriteString(colorText(prefix, "keyword", colors, profile))
+	out.WriteString(colorText(prefix, model.RoleCompletionFlash, colors, profile))
 	parts := strings.Split(rest, "/")
 	for i, part := range parts {
 		if i > 0 {
-			out.WriteString(colorText("/", "prompt-separator", colors, profile))
+			out.WriteString(colorText("/", model.RoleCompletionSlash, colors, profile))
 		}
-		role := "directory-name"
+		role := model.RoleCompletionDir
 		if i == len(parts)-1 && part != "" {
-			role = "file-name"
+			role = model.RoleCompletionFile
 		}
 		out.WriteString(colorText(part, role, colors, profile))
 	}
