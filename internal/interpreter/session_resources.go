@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 )
 
@@ -31,22 +32,22 @@ func (s *Session) Status() SessionStatus {
 	} else if s.localUser != "" {
 		name = s.localUser
 	}
-	out.styled(name, "prompt")
-	out.WriteString(" (")
-	out.styled(connection, "label")
-	out.WriteByte(')')
+	out.styled(name, model.RoleInfobarUser)
+	out.styled(" (", model.RoleInfobarPunctuation)
+	out.styled(connection, model.RoleInfobarConnection)
+	out.styled(")", model.RoleInfobarPunctuation)
 	appendVisitor := func(visitor nruntime.ResourceVisitor) {
-		out.styled(visitor.Name, "prompt-shared")
+		out.styled(visitor.Name, model.RoleInfobarVisitor)
 		if visitor.Label != "" {
-			out.WriteString(" (")
-			out.styled(visitor.Label, "prompt-shared")
-			out.WriteByte(')')
+			out.styled(" (", model.RoleInfobarPunctuation)
+			out.styled(visitor.Label, model.RoleInfobarVisitorTag)
+			out.styled(")", model.RoleInfobarPunctuation)
 		}
 	}
 	appendVisitors := func(visitors []nruntime.ResourceVisitor) {
 		for i, visitor := range visitors {
 			if i > 0 {
-				out.WriteString(", ")
+				out.styled(", ", model.RoleInfobarPunctuation)
 			}
 			appendVisitor(visitor)
 		}
@@ -56,7 +57,8 @@ func (s *Session) Status() SessionStatus {
 	case projectMode, workProjectMode:
 		details := s.runtime.DescribeResource(s.id, projectResource(s.name))
 		if details.Editor.Name != "" {
-			out.WriteString(" - locked by ")
+			out.styled(" - ", model.RoleInfobarPunctuation)
+			out.styled("locked by ", model.RoleInfobarLockNotice)
 			appendVisitor(details.Editor)
 			lockHolder = visitorLabel(details.Editor)
 		}
@@ -67,7 +69,8 @@ func (s *Session) Status() SessionStatus {
 			}
 		}
 		if len(others) > 0 {
-			out.WriteString(" - with ")
+			out.styled(" - ", model.RoleInfobarPunctuation)
+			out.styled("with ", model.RoleInfobarViewNotice)
 			appendVisitors(others)
 		}
 	case taskMode, workTaskMode:
@@ -76,21 +79,25 @@ func (s *Session) Status() SessionStatus {
 		task := findTask(&cfg, s.taskID)
 		canEdit := task != nil && s.canWorkOnTasks() && s.authorizeTask(&cfg, task, false) == nil
 		if details.Editor.Name != "" {
-			out.WriteString(" - locked by ")
+			out.styled(" - ", model.RoleInfobarPunctuation)
+			out.styled("locked by ", model.RoleInfobarLockNotice)
 			appendVisitor(details.Editor)
 			lockHolder = visitorLabel(details.Editor)
 		} else if task == nil {
-			out.WriteString(" - no longer available")
+			out.styled(" - ", model.RoleInfobarPunctuation)
+			out.styled("no longer available", model.RoleInfobarTaskState)
 		} else {
+			out.styled(" - ", model.RoleInfobarPunctuation)
 			if !canEdit {
-				out.WriteString(" - read-only")
+				out.styled("read-only", model.RoleInfobarTaskState)
 			} else if !details.OwnsEdit {
-				out.WriteString(" - reopen to edit")
+				out.styled("reopen to edit", model.RoleInfobarTaskState)
 			} else {
-				fmt.Fprintf(&out, " - editing task %d", s.taskID)
+				out.styled(fmt.Sprintf("editing task %d", s.taskID), model.RoleInfobarTaskState)
 			}
 			if len(details.Visitors) > 0 {
-				out.WriteString(" - viewed by ")
+				out.styled(" - ", model.RoleInfobarPunctuation)
+				out.styled("viewed by ", model.RoleInfobarViewNotice)
 				appendVisitors(details.Visitors)
 			}
 		}
@@ -105,7 +112,7 @@ func visitorLabel(visitor nruntime.ResourceVisitor) string {
 	return visitor.Name
 }
 
-func (s *Session) syncResources(previousMode mode) string {
+func (s *Session) syncResources(previousMode mode) outputBuilder {
 	project, task := "", 0
 	switch s.mode {
 	case projectMode, workProjectMode, workTaskMode:
@@ -117,7 +124,8 @@ func (s *Session) syncResources(previousMode mode) string {
 	if previousMode == workProjectMode && s.mode == workTaskMode && s.presentProject != "" {
 		s.runtime.ReleaseEdit(s.id, projectResource(s.presentProject))
 	}
-	var messages []string
+	var out outputBuilder
+	notify := func(role, text string) { out.styled(text+"\n", role) }
 	if !strings.EqualFold(project, s.presentProject) {
 		if s.presentProject != "" {
 			s.runtime.LeaveResource(s.id, projectResource(s.presentProject))
@@ -126,7 +134,7 @@ func (s *Session) syncResources(previousMode mode) string {
 		if project != "" {
 			others, _ := s.runtime.EnterResource(s.id, s.resourceVisitor(), projectResource(project), false)
 			if len(others) > 0 {
-				messages = append(messages, fmt.Sprintf("Project %q is also open by %s.", project, strings.Join(others, ", ")))
+				notify(model.RoleMessageInfo, fmt.Sprintf("Project %q is also open by %s.", project, strings.Join(others, ", ")))
 			}
 		}
 	}
@@ -141,16 +149,13 @@ func (s *Session) syncResources(previousMode mode) string {
 			canEdit := current != nil && s.canWorkOnTasks() && s.authorizeTask(&cfg, current, false) == nil
 			others, owner := s.runtime.EnterResource(s.id, s.resourceVisitor(), taskResource(task), canEdit)
 			if owner != "" {
-				messages = append(messages, fmt.Sprintf("Task %d is being edited by %s; reopen it after they leave to edit.", task, owner))
+				notify(model.RoleMessageWarning, fmt.Sprintf("Task %d is being edited by %s; reopen it after they leave to edit.", task, owner))
 			} else if len(others) > 0 {
-				messages = append(messages, fmt.Sprintf("Task %d is also open by %s.", task, strings.Join(others, ", ")))
+				notify(model.RoleMessageInfo, fmt.Sprintf("Task %d is also open by %s.", task, strings.Join(others, ", ")))
 			}
 		}
 	}
-	if len(messages) == 0 {
-		return ""
-	}
-	return strings.Join(messages, "\n") + "\n"
+	return out
 }
 
 func (s *Session) requireTaskEdit(id int) error {

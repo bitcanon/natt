@@ -90,6 +90,7 @@ func TestSSHMultipleSessionsAndLiveLimit(t *testing.T) {
 		{Name: "other", Privilege: model.PrivilegeAdmin, SSHKeys: []string{key}},
 	}
 	state := nruntime.New(cfg)
+	state.SetTheme("", map[string]string{"chat-muted-notice": "red"})
 	store := storage.File{Path: filepath.Join(t.TempDir(), "startup.config")}
 	if err := store.Save(cfg); err != nil {
 		t.Fatal(err)
@@ -289,8 +290,8 @@ func TestSSHServerSessions(t *testing.T) {
 	if err := flash.EnsureThemes(); err != nil {
 		t.Fatal(err)
 	}
-	palette := "color prompt cyan\ncolor prompt-parentheses white\ncolor prompt-context bright-blue\n" +
-		"color prompt-separator white\ncolor prompt-project-name cyan\ncolor prompt-dirty yellow\ncolor prompt-symbol green\n"
+	palette := "color prompt-hostname cyan\ncolor prompt-parentheses white\ncolor prompt-mode bright-blue\ncolor prompt-submode bright-blue\n" +
+		"color prompt-separator white\ncolor prompt-project-name cyan\ncolor prompt-unsaved-marker yellow\ncolor prompt-symbol green\n"
 	if err := os.WriteFile(filepath.Join(flash.Directory, "themes", "test.theme"), []byte(palette), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +350,7 @@ func TestSSHServerSessions(t *testing.T) {
 	admin.send("\x03")
 	admin.send("configure terminal\r")
 	admin.await("NATT(config)# ")
-	admin.send("color prompt red\r")
+	admin.send("color prompt-hostname red\r")
 	admin.awaitPromptColors("NATT(config)# ", map[int]ansi.BasicColor{0: ansi.Red})
 	admin.send("theme flash:themes/natt.theme\r")
 	admin.await("NATT(config)# theme flash:themes/natt.theme")
@@ -429,7 +430,7 @@ func TestSSHServerSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.SetColorOverride("error", "bright-red")
+	state.SetColorOverride("message-error", "bright-red")
 	busy, err := second.NewSession()
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +442,7 @@ func TestSSHServerSessions(t *testing.T) {
 		t.Fatal("second simultaneous interactive session was accepted")
 	}
 	busy.Close()
-	if state.Colors().Color("error") != "bright-red" {
+	if state.Colors().Color("message-error") != "bright-red" {
 		t.Fatal("rejected session cleared color preview")
 	}
 	admin.send("show version\r")
@@ -498,7 +499,7 @@ func TestSSHServerSessions(t *testing.T) {
 	admin.send("exit\r")
 	admin.wait(t)
 	client.Close()
-	if state.Colors().Color("error") == "bright-red" {
+	if state.Colors().Color("message-error") == "bright-red" {
 		t.Fatal("disconnected session did not clear color preview")
 	}
 

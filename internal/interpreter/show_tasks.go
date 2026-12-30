@@ -42,30 +42,35 @@ func showTask(task model.Task) Result {
 		tags = "-"
 	}
 	var out outputBuilder
-	out.field("Task: ", strconv.Itoa(task.ID), "task-id")
+	out.field("Task: ", strconv.Itoa(task.ID), model.RoleTaskID)
 	out.WriteByte('\n')
-	out.field("Title:     ", task.Title, "")
+	out.field("Title:     ", task.Title, model.RoleTaskTitle)
 	out.field("Status:    ", string(task.Status), statusRole(string(task.Status)))
 	out.field("Priority:  ", string(task.Priority), priorityRole(string(task.Priority)))
-	out.field("Project:   ", taskProject(task), "")
+	out.field("Project:   ", taskProject(task), model.RoleTaskProject)
 	if task.Owner != "" || task.Assignee != "" {
-		out.field("Owner:     ", dash(task.Owner), "")
-		out.field("Assignee:  ", dash(task.Assignee), "")
+		out.field("Owner:     ", dash(task.Owner), model.RoleTaskOwner)
+		out.field("Assignee:  ", dash(task.Assignee), model.RoleTaskAssignee)
 	}
 	out.field("Due:       ", due, dueRole(task, time.Now()))
-	out.field("Completed: ", completed, "")
-	out.field("URL:       ", url, "")
-	out.field("Ticket ID: ", ticketID, "")
-	out.field("Tags:      ", tags, "")
+	out.field("Completed: ", completed, model.RoleTaskCompletedDate)
+	out.field("URL:       ", url, model.RoleTaskURL)
+	out.field("Ticket ID: ", ticketID, model.RoleTaskTicketID)
+	out.field("Tags:      ", tags, model.RoleTaskTags)
 	if len(task.Notes) == 0 {
 		out.field("Notes:     ", "-", "")
 	} else {
 		for i, note := range task.Notes {
-			prefix := "           "
 			if i == 0 {
-				prefix = "Notes:     "
+				out.styled("Notes:", model.RoleShowFieldName)
+				out.WriteString("     ")
+			} else {
+				out.WriteString("           ")
 			}
-			out.field(prefix, fmt.Sprintf("%d  %s", i+1, note), "")
+			out.styled(strconv.Itoa(i+1), model.RoleTaskNoteNumber)
+			out.WriteString("  ")
+			out.styled(note, model.RoleTaskNoteText)
+			out.WriteByte('\n')
 		}
 	}
 	return out.result()
@@ -169,20 +174,25 @@ func showTasks(cfg model.Config, args []string, projectScope, me string) (Result
 		columns = append(columns, tableColumn{"OWNER", 5}, tableColumn{"ASSIGNEE", 8})
 	}
 	columns = append(columns, tableColumn{"TITLE", 26})
-	result := formatTable(columns, rows, func(column int, row []string) string {
+	return formatTable(columns, rows, func(column int, row []string) string {
 		switch column {
 		case 0:
-			return "task-id"
+			return model.RoleTaskID
 		case 1:
 			return statusRole(row[column])
 		case 2:
 			return priorityRole(row[column])
+		case 3:
+			return model.RoleTaskProject
 		case 4:
 			return dueRoles[row[0]]
-		default:
-			return ""
 		}
-	})
-	result.Output += fmt.Sprintf("\nTotal: %d tasks\n", len(rows))
-	return result, nil
+		if multiUser && column == 5 {
+			return model.RoleTaskOwner
+		}
+		if multiUser && column == 6 {
+			return model.RoleTaskAssignee
+		}
+		return model.RoleTaskTitle
+	}, "tasks"), nil
 }

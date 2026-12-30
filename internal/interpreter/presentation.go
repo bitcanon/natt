@@ -1,6 +1,7 @@
 package interpreter
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,11 +27,34 @@ func (b *outputBuilder) styled(text, role string) {
 	}
 }
 
-func (b *outputBuilder) field(prefix, value, role string) {
+// fieldPart writes "Name: value" without a line break. An empty role styles
+// the value as a generic field value; a lone "-" is always an empty value.
+func (b *outputBuilder) fieldPart(prefix, value, role string) {
 	label := strings.TrimRight(prefix, " ")
-	b.styled(label, "label")
+	b.styled(label, model.RoleShowFieldName)
 	b.WriteString(prefix[len(label):])
+	switch {
+	case value == "-":
+		role = model.RoleShowEmptyValue
+	case role == "":
+		role = model.RoleShowFieldValue
+	}
 	b.styled(value, role)
+}
+
+func (b *outputBuilder) field(prefix, value, role string) {
+	b.fieldPart(prefix, value, role)
+	b.WriteByte('\n')
+}
+
+// total writes the "Total: N units" line under a table.
+func (b *outputBuilder) total(count int, unit string) {
+	b.WriteByte('\n')
+	b.styled("Total:", model.RoleTableTotalLabel)
+	b.WriteByte(' ')
+	b.styled(strconv.Itoa(count), model.RoleTableTotalValue)
+	b.WriteByte(' ')
+	b.styled(unit, model.RoleTableTotalLabel)
 	b.WriteByte('\n')
 }
 
@@ -46,8 +70,16 @@ func messageResult(text, role string) Result {
 
 func statusRole(status string) string {
 	switch status {
-	case "active", "archived", "completed", "in-progress", "pending":
-		return "status-" + status
+	case "active":
+		return model.RoleStatusActive
+	case "archived":
+		return model.RoleStatusArchived
+	case "completed":
+		return model.RoleStatusCompleted
+	case "in-progress":
+		return model.RoleStatusInProgress
+	case "pending":
+		return model.RoleStatusPending
 	default:
 		return ""
 	}
@@ -55,8 +87,12 @@ func statusRole(status string) string {
 
 func priorityRole(priority string) string {
 	switch priority {
-	case "high", "normal", "low":
-		return "priority-" + priority
+	case "high":
+		return model.RolePriorityHigh
+	case "normal":
+		return model.RolePriorityNormal
+	case "low":
+		return model.RolePriorityLow
 	default:
 		return ""
 	}
@@ -71,17 +107,17 @@ func dueRole(task model.Task, now time.Time) string {
 			return ""
 		}
 		if task.CompletedDate <= task.Due {
-			return "due-future"
+			return model.RoleDueFuture
 		}
-		return "due-overdue"
+		return model.RoleDueOverdue
 	}
 	today := now.Format("2006-01-02")
 	switch {
 	case task.Due < today:
-		return "due-overdue"
+		return model.RoleDueOverdue
 	case task.Due == today:
-		return "due-today"
+		return model.RoleDueToday
 	default:
-		return "due-future"
+		return model.RoleDueFuture
 	}
 }

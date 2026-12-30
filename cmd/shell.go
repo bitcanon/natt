@@ -167,14 +167,12 @@ func (m *shellModel) flushChat() tea.Cmd {
 	}
 	message := *m.pendingChat
 	m.pendingChat = nil
-	name := message.From.Name
+	sender := m.colorText(message.From.Name, model.RoleChatUser)
 	if message.ShowSession && message.From.Label != "" {
-		name += " (" + message.From.Label + ")"
+		sender += " (" + m.colorText(message.From.Label, model.RoleChatSession) + ")"
 	}
-	colors := m.session.Colors()
-	text := colorText("["+message.SentAt.Format("15:04")+"]", "chat-time", colors, m.colorProfile) + " " +
-		colorText(name, "chat-user", colors, m.colorProfile) +
-		colorText("#", "chat-separator", colors, m.colorProfile) + " " + message.Text
+	text := m.colorText("["+message.SentAt.Format("15:04")+"]", model.RoleChatTime) + " " + sender +
+		m.colorText("#", model.RoleChatSeparator) + " " + m.colorText(message.Text, model.RoleChatMessage)
 	return tea.Sequence(tea.Println(text), m.waitForChat())
 }
 
@@ -251,13 +249,13 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch key.String() {
 			case "ctrl+c", "ctrl+d", "esc":
 				m.resetPassword()
-				return m, tea.Println("Password change cancelled.")
+				return m, tea.Println(m.colorText("Password change cancelled.", model.RoleMessageInfo))
 			case "enter":
 				password := m.input.Value()
 				m.input.SetValue("")
 				if m.passwordStage == 1 {
 					if password == "" {
-						return m, tea.Println(m.colorText("% Password must not be empty.", "error"))
+						return m, tea.Println(m.errorText("% Password must not be empty."))
 					}
 					m.passwordFirst = password
 					m.passwordStage = 2
@@ -266,14 +264,14 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				if password != m.passwordFirst {
 					m.resetPassword()
-					return m, tea.Println(m.colorText("% Passwords do not match.", "error"))
+					return m, tea.Println(m.errorText("% Passwords do not match."))
 				}
 				err := m.session.SetPassword(password)
 				m.resetPassword()
 				if err != nil {
-					return m, tea.Println(m.colorText("% "+err.Error(), "error"))
+					return m, tea.Println(m.errorText("% " + err.Error()))
 				}
-				return m, tea.Println(m.colorText("Password updated.", "success"))
+				return m, tea.Println(m.colorText("Password updated.", model.RoleMessageSuccess))
 			}
 			var command tea.Cmd
 			m.input, command = m.input.Update(msg)
@@ -286,7 +284,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notesLines = nil
 				m.input.SetValue("")
 				m.setSessionPrompt()
-				return m, tea.Println("Notes editing cancelled.")
+				return m, tea.Println(m.colorText("Notes editing cancelled.", model.RoleMessageInfo))
 			case "enter":
 				line := m.input.Value()
 				display := line
@@ -298,16 +296,16 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.setSessionPrompt()
 					if err != nil {
 						m.commandFailed = true
-						return m, tea.Println("> .\n" + m.colorText("% "+err.Error(), "error"))
+						return m, tea.Println(m.colorText("> ", model.RoleNotesPrompt) + ".\n" + m.errorText("% "+err.Error()))
 					}
 					m.commandFailed = false
-					return m, tea.Println("> .")
+					return m, tea.Println(m.colorText("> ", model.RoleNotesPrompt) + ".")
 				}
 				if strings.HasSuffix(line, ".") && strings.Trim(strings.TrimSuffix(line, "."), "\\") == "" && len(line) > 1 {
 					line = line[1:]
 				}
 				m.notesLines = append(m.notesLines, line)
-				return m, tea.Println("> " + display)
+				return m, tea.Println(m.colorText("> ", model.RoleNotesPrompt) + display)
 			}
 			var command tea.Cmd
 			m.input, command = m.input.Update(msg)
@@ -353,7 +351,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirm = false
 				m.setSessionPrompt()
 				message := m.cancelConfirmation()
-				return m, tea.Println(message)
+				return m, tea.Println(m.colorText(message, model.RoleMessageInfo))
 			}
 			return m, nil
 		case "ctrl+d":
@@ -362,7 +360,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.confirm = false
 					m.setSessionPrompt()
 					message := m.cancelConfirmation()
-					return m, tea.Println(message)
+					return m, tea.Println(m.colorText(message, model.RoleMessageInfo))
 				}
 				m.quit = true
 				return m, tea.Quit
@@ -406,7 +404,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				answer := strings.ToLower(strings.TrimSpace(line))
 				m.input.SetValue("")
 				if answer != "" && answer != "y" && answer != "yes" && answer != "n" && answer != "no" {
-					return m, tea.Println(transcript + "\nPlease answer yes or no.")
+					return m, tea.Println(m.render(transcript, promptSpans) + "\n" + m.colorText("Please answer yes or no.", model.RoleMessageWarning))
 				}
 				m.confirm = false
 				m.setSessionPrompt()
@@ -431,12 +429,12 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.setSessionPrompt()
 					if err != nil {
 						m.commandFailed = true
-						return m, tea.Println(transcript + "\n" + m.colorText("% "+err.Error(), "error"))
+						return m, tea.Println(m.render(transcript, promptSpans) + "\n" + m.errorText("% "+err.Error()))
 					}
-					return m, tea.Println(transcript + "\n" + strings.TrimSuffix(result.Output, "\n"))
+					return m, tea.Println(m.render(appendOutput(transcript, promptSpans, result)))
 				}
 				message := m.cancelConfirmation()
-				return m, tea.Println(transcript + "\n" + message)
+				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + m.colorText(message, model.RoleMessageInfo))
 			}
 			if strings.TrimSpace(line) != "" && !sensitive {
 				m.history = append(m.history, line)
@@ -454,10 +452,9 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.input.CursorEnd()
 				}
 				m.commandFailed = true
-				errorText := m.colorText("% "+err.Error(), "error")
+				errorText := m.errorText("% " + err.Error())
 				if errors.Is(err, nruntime.ErrChatMuted) {
-					errorText = colorText("% "+err.Error(), "error",
-						model.Colors{Palette: map[string]string{"error": "red"}}, m.colorProfile)
+					errorText = m.colorText("% "+err.Error(), model.RoleChatMuted)
 				}
 				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + errorText)
 			}
@@ -471,7 +468,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notesEditing = true
 				m.notesLines = nil
 				m.input.Prompt = "> "
-				return m, tea.Println(m.render(transcript, promptSpans) + "\nEnter notes. Finish with a single \".\" on its own line. (Ctrl+C to cancel.)")
+				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + m.colorText("Enter notes. Finish with a single \".\" on its own line. (Ctrl+C to cancel.)", model.RoleMessageInfo))
 			}
 			if result.ConfirmReload {
 				m.confirm = true
@@ -488,7 +485,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirm = true
 				m.deleteProject = result.ConfirmDeleteProject
 				m.input.Prompt = result.ConfirmDeleteProject.Prompt
-				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + strings.TrimSuffix(result.Output, "\n"))
+				return m, tea.Println(m.render(appendOutput(transcript, promptSpans, result)))
 			}
 			if result.ConfirmFlash != nil {
 				m.confirm = true
@@ -496,16 +493,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.input.Prompt = result.ConfirmFlash.Prompt
 				return m, tea.Println(m.render(transcript, promptSpans))
 			}
-			if result.Output != "" {
-				transcript += "\n" + strings.TrimSuffix(result.Output, "\n")
-			}
-			spans := promptSpans
-			offset := len(transcript) - len(strings.TrimSuffix(result.Output, "\n"))
-			for _, span := range result.Spans {
-				span.Start += offset
-				span.End += offset
-				spans = append(spans, span)
-			}
+			transcript, spans := appendOutput(transcript, promptSpans, result)
 			if result.PageOutput {
 				m.page = transcript
 				m.pageSpans = spans
@@ -523,9 +511,29 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, command
 }
 
+// appendOutput adds a command's output and its spans to a transcript.
+func appendOutput(transcript string, spans []interpreter.OutputSpan, result interpreter.Result) (string, []interpreter.OutputSpan) {
+	output := strings.TrimSuffix(result.Output, "\n")
+	if result.Output != "" {
+		transcript += "\n" + output
+	}
+	offset := len(transcript) - len(output)
+	spans = append([]interpreter.OutputSpan(nil), spans...)
+	for _, span := range result.Spans {
+		span.Start += offset
+		span.End += offset
+		spans = append(spans, span)
+	}
+	return transcript, spans
+}
+
+func (m shellModel) errorText(text string) string {
+	return m.colorText(text, model.RoleMessageError)
+}
+
 func (m shellModel) pasteLines(content string) (tea.Model, tea.Cmd) {
 	if m.confirm || m.passwordStage != 0 || m.paging {
-		return m, tea.Println("% Multiline paste is unavailable during confirmation, password entry, or paging.")
+		return m, tea.Println(m.errorText("% Multiline paste is unavailable during confirmation, password entry, or paging."))
 	}
 	content = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(content)
 	parts := strings.Split(content, "\n")
@@ -548,7 +556,7 @@ func (m shellModel) pasteLines(content string) (tea.Model, tea.Cmd) {
 		if m.commandFailed || m.confirm || m.passwordStage != 0 || m.paging || m.quit ||
 			wasEditingNotes && !m.notesEditing || wasChatting != m.session.InChat() {
 			if !m.quit && (strings.Join(parts[i+1:], "\n") != "" || suffix != "") {
-				commands = append(commands, tea.Println("% Paste stopped; remaining lines were not run."))
+				commands = append(commands, tea.Println(m.errorText("% Paste stopped; remaining lines were not run.")))
 			}
 			return m, tea.Sequence(commands...)
 		}
@@ -648,7 +656,7 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 	display := m.render(m.input.Prompt+m.input.Value(), m.currentPromptSpans())
 	flashChoices, err := m.session.FlashCompletion(before)
 	if err != nil {
-		return m, tea.Println(display + "\n" + m.colorText("% "+err.Error(), "error"))
+		return m, tea.Println(display + "\n" + m.errorText("% "+err.Error()))
 	}
 	if help {
 		display = m.render(m.input.Prompt+before+"?"+string(line[position:]), m.currentPromptSpans())
@@ -666,17 +674,17 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 		}
 		var output strings.Builder
 		if usage != "" {
-			fmt.Fprintf(&output, "\n%% %s", usage)
+			output.WriteString("\n" + m.colorText("% "+usage, model.RoleHelpUsage))
 		}
 		for i, choice := range choices {
-			value := m.colorText(choice.Value, "keyword")
+			value := m.colorText(choice.Value, model.RoleHelpCommand)
 			if i >= ordinaryChoices {
 				value = colorFlashCompletion(choice.Value, m.session.Colors(), m.colorProfile)
 			}
-			fmt.Fprintf(&output, "\n  %s%s%s", value, strings.Repeat(" ", width-lipgloss.Width(choice.Value)+2), choice.Description)
+			fmt.Fprintf(&output, "\n  %s%s%s", value, strings.Repeat(" ", width-lipgloss.Width(choice.Value)+2), m.colorText(choice.Description, model.RoleHelpDescription))
 		}
 		if canExecute {
-			output.WriteString("\n  " + interpreter.ExecutableHint)
+			output.WriteString("\n  " + m.colorText(interpreter.ExecutableHint, model.RoleHelpExecutableHint))
 		}
 		return m, tea.Println(display + output.String())
 	}
@@ -708,7 +716,7 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 		if position == end && end == len(line) && strings.EqualFold(string(line[start:position]), matches[0]) {
 			next := m.session.Complete(m.input.Value())
 			if len(next) > 0 {
-				return m, tea.Println(display + "\n  " + strings.Join(next, "  "))
+				return m, tea.Println(display + "\n  " + m.completionChoices(next))
 			}
 		}
 		return m, nil
@@ -734,7 +742,20 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 			m.input.SetCursor(position + len([]rune(extension)))
 		}
 	}
-	return m, tea.Println(display + "\n  " + strings.Join(matches, "  "))
+	return m, tea.Println(display + "\n  " + m.completionChoices(matches))
+}
+
+// completionChoices renders the candidates listed by Tab completion.
+func (m shellModel) completionChoices(choices []string) string {
+	rendered := make([]string, len(choices))
+	for i, choice := range choices {
+		if strings.HasPrefix(choice, "flash:") {
+			rendered[i] = colorFlashCompletion(choice, m.session.Colors(), m.colorProfile)
+		} else {
+			rendered[i] = m.colorText(choice, model.RoleCompletionChoice)
+		}
+	}
+	return strings.Join(rendered, "  ")
 }
 
 func inQuote(line string, position int) bool {
@@ -760,9 +781,9 @@ func (m shellModel) View() tea.View {
 	}
 	if m.page != "" {
 		if m.width > 0 {
-			return tea.NewView(ansi.Truncate("--More--", m.width, ""))
+			return tea.NewView(m.colorText(ansi.Truncate("--More--", m.width, ""), model.RolePagerPrompt))
 		}
-		return tea.NewView("--More--")
+		return tea.NewView(m.colorText("--More--", model.RolePagerPrompt))
 	}
 	input := m.input
 	input.Prompt = m.displayPrompt()
@@ -776,10 +797,10 @@ func (m shellModel) View() tea.View {
 	if top {
 		borderText = "╭─ "
 	}
-	border := m.colorText(borderText, "prompt-parentheses")
+	border := m.colorText(borderText, model.RoleInfobarBorder)
 	header := border + m.render(status.Text, status.Spans)
 	if m.width > 0 && ansi.StringWidth(header) > m.width && status.LockHolder != "" {
-		header = border + m.colorText("locked by "+status.LockHolder, "label")
+		header = border + m.colorText("locked by "+status.LockHolder, model.RoleInfobarLockNotice)
 	}
 	if m.width > 0 {
 		header = ansi.Truncate(header, m.width, "…")
@@ -796,10 +817,26 @@ func (m *shellModel) setSessionPrompt() {
 }
 
 func (m shellModel) currentPromptSpans() []interpreter.OutputSpan {
-	if m.confirm || m.passwordStage != 0 || m.input.Prompt != m.promptText {
+	switch {
+	case m.confirm:
+		return interpreter.ConfirmPromptSpans(m.input.Prompt)
+	case m.passwordStage != 0:
+		return promptWordSpans(m.input.Prompt, model.RolePasswordPrompt)
+	case m.notesEditing:
+		return promptWordSpans(m.input.Prompt, model.RoleNotesPrompt)
+	case m.input.Prompt != m.promptText:
 		return nil
 	}
 	return m.promptSpans
+}
+
+// promptWordSpans styles a prompt without its trailing space.
+func promptWordSpans(prompt, role string) []interpreter.OutputSpan {
+	end := len(strings.TrimRight(prompt, " "))
+	if end == 0 {
+		return nil
+	}
+	return []interpreter.OutputSpan{{Start: 0, End: end, Role: role}}
 }
 
 func (m *shellModel) syncPromptStyle() {

@@ -760,7 +760,7 @@ func TestThemeDirectoryCompletionForMore(t *testing.T) {
 		}
 	}
 	result, err := session.Execute("more flash:themes/natt.theme")
-	if err != nil || !result.PageOutput || !strings.Contains(result.Output, "color prompt ") {
+	if err != nil || !result.PageOutput || !strings.Contains(result.Output, "color prompt-hostname ") {
 		t.Fatalf("theme file output: %+v, %v", result, err)
 	}
 }

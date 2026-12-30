@@ -25,7 +25,7 @@ func TestThemeLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("color prompt #123456\n")
+	write("color prompt-hostname #123456\n")
 	cfg := model.Default()
 	cfg.Version = "v1"
 	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}
@@ -47,17 +47,17 @@ func TestThemeLifecycle(t *testing.T) {
 			}
 		}
 	}
-	if got := session.Colors().Color("prompt"); got != "" {
+	if got := session.Colors().Color("prompt-hostname"); got != "" {
 		t.Fatalf("default prompt color = %q", got)
 	}
 	run("conf t", "theme flash:themes/custom.theme")
 	if !reflect.DeepEqual(state.Running().Tasks, cfg.Tasks) || !reflect.DeepEqual(state.Running().Projects, cfg.Projects) {
 		t.Fatal("theme selection changed application data")
 	}
-	if got := session.Colors().Color("prompt"); got != "#123456" {
+	if got := session.Colors().Color("prompt-hostname"); got != "#123456" {
 		t.Fatalf("selected color = %q", got)
 	}
-	if got := session.Colors().Color("error"); got != "" {
+	if got := session.Colors().Color("message-error"); got != "" {
 		t.Fatalf("unconfigured role = %q", got)
 	}
 	if result, err := session.Execute("do show run theme"); err != nil || result.Output != "theme flash:themes/custom.theme\n" {
@@ -82,18 +82,18 @@ func TestThemeLifecycle(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(parsed, state.Running()) {
 		t.Fatalf("round trip = %+v, %v", parsed, err)
 	}
-	write("color prompt #abcdef\n")
+	write("color prompt-hostname #abcdef\n")
 	run("write memory")
-	if got := session.Colors().Color("prompt"); got != "#123456" {
+	if got := session.Colors().Color("prompt-hostname"); got != "#123456" {
 		t.Fatalf("save reloaded the theme: %q", got)
 	}
 	run("conf t", "theme flash:themes/custom.theme")
-	if got := session.Colors().Color("prompt"); got != "#abcdef" {
+	if got := session.Colors().Color("prompt-hostname"); got != "#abcdef" {
 		t.Fatalf("reselection did not reload theme: %q", got)
 	}
-	write("color prompt #ff0000\n")
+	write("color prompt-hostname #ff0000\n")
 	run("end", "reload")
-	if got := session.Colors().Color("prompt"); got != "#ff0000" {
+	if got := session.Colors().Color("prompt-hostname"); got != "#ff0000" {
 		t.Fatalf("reload did not reread theme: %q", got)
 	}
 	before, palette = state.Running(), session.Colors()
@@ -105,7 +105,7 @@ func TestThemeLifecycle(t *testing.T) {
 		t.Fatal("failed reload changed active configuration")
 	}
 	run("conf t", "no theme")
-	if state.Running().Theme != "" || session.Colors().Color("prompt") != "" {
+	if state.Running().Theme != "" || session.Colors().Color("prompt-hostname") != "" {
 		t.Fatal("no theme did not restore colorless output")
 	}
 	if strings.Contains(interpreter.Format(state.Running()), "\ntheme ") {
@@ -118,7 +118,7 @@ func TestThemeCompletionAndInspection(t *testing.T) {
 	if err := flash.EnsureThemes(); err != nil {
 		t.Fatal(err)
 	}
-	content := "color prompt #123456\n"
+	content := "color prompt-hostname #123456\n"
 	if err := os.WriteFile(filepath.Join(flash.Directory, "themes", "mine.theme"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestShowNestedFlashDirectories(t *testing.T) {
 }
 
 func TestLegacyThemeConfigurationRejected(t *testing.T) {
-	for _, line := range []string{"color prompt red", "no color enable", "theme natt"} {
+	for _, line := range []string{"color prompt-hostname red", "no color enable", "theme natt"} {
 		if _, err := interpreter.ParseConfig(strings.NewReader("version v1\n" + line + "\nend\n")); err == nil {
 			t.Errorf("accepted legacy configuration %q", line)
 		}
@@ -265,18 +265,18 @@ func TestSharedColorPreviews(t *testing.T) {
 		}
 	}
 	run("conf t")
-	for _, invalid := range []string{"color missing red", "color prompt #123", "color prompt #xyz123", "color prompt nope", "no color missing"} {
+	for _, invalid := range []string{"color missing red", "color prompt-hostname #123", "color prompt-hostname #xyz123", "color prompt-hostname nope", "no color missing"} {
 		if _, err := first.Execute(invalid); err == nil {
 			t.Errorf("%s unexpectedly succeeded", invalid)
 		}
 	}
-	run("color prompt #AABBCC")
-	if got := second.Colors().Color("prompt"); got != "#aabbcc" || state.Dirty() {
+	run("color prompt-hostname #AABBCC")
+	if got := second.Colors().Color("prompt-hostname"); got != "#aabbcc" || state.Dirty() {
 		t.Fatalf("shared preview = %q; dirty = %v", got, state.Dirty())
 	}
-	run("color error bright-red")
-	run("no color prompt")
-	if first.Colors().Color("prompt") != "" || second.Colors().Color("error") != "bright-red" {
+	run("color message-error bright-red")
+	run("no color prompt-hostname")
+	if first.Colors().Color("prompt-hostname") != "" || second.Colors().Color("message-error") != "bright-red" {
 		t.Fatal("per-role reset affected other previews")
 	}
 	run("no color")
@@ -284,35 +284,35 @@ func TestSharedColorPreviews(t *testing.T) {
 		t.Fatal("reset did not clear all previews")
 	}
 	run("theme flash:themes/natt.theme")
-	base := first.Colors().Color("prompt")
-	run("color prompt red")
+	base := first.Colors().Color("prompt-hostname")
+	run("color prompt-hostname red")
 	run("end")
 	run("write memory")
-	if first.Colors().Color("prompt") != "red" || strings.Contains(interpreter.Format(state.Startup()), "\ncolor ") {
+	if first.Colors().Color("prompt-hostname") != "red" || strings.Contains(interpreter.Format(state.Startup()), "\ncolor ") {
 		t.Fatal("write memory changed or serialized the preview")
 	}
 	run("conf t")
-	run("no color prompt")
-	if first.Colors().Color("prompt") != base {
+	run("no color prompt-hostname")
+	if first.Colors().Color("prompt-hostname") != base {
 		t.Fatal("reset did not restore the theme color")
 	}
-	run("color prompt blue")
-	if _, err := first.Execute("theme flash:themes/missing.theme"); err == nil || first.Colors().Color("prompt") != "blue" {
+	run("color prompt-hostname blue")
+	if _, err := first.Execute("theme flash:themes/missing.theme"); err == nil || first.Colors().Color("prompt-hostname") != "blue" {
 		t.Fatal("failed selection cleared preview")
 	}
 	run("theme flash:themes/natt.theme")
-	if first.Colors().Color("prompt") != base {
+	if first.Colors().Color("prompt-hostname") != base {
 		t.Fatal("theme reselection did not clear previews")
 	}
-	run("color prompt red")
+	run("color prompt-hostname red")
 	second.Close()
-	if first.Colors().Color("prompt") != base {
+	if first.Colors().Color("prompt-hostname") != base {
 		t.Fatal("disconnect did not clear shared previews")
 	}
-	run("color prompt blue")
+	run("color prompt-hostname blue")
 	run("end")
 	run("reload")
-	if first.Colors().Color("prompt") != base {
+	if first.Colors().Color("prompt-hostname") != base {
 		t.Fatal("reload did not clear previews")
 	}
 }
@@ -332,7 +332,7 @@ func TestWriteThemeAndCompletion(t *testing.T) {
 	if _, err := session.Execute("write theme " + target); err == nil {
 		t.Fatal("saved an empty palette")
 	}
-	for _, line := range []string{"conf t", "color prompt #123456", "color error red", "end"} {
+	for _, line := range []string{"conf t", "color prompt-hostname #123456", "color message-error red", "end"} {
 		if _, err := session.Execute(line); err != nil {
 			t.Fatalf("%s: %v", line, err)
 		}
@@ -349,7 +349,7 @@ func TestWriteThemeAndCompletion(t *testing.T) {
 		t.Fatalf("write theme: %q, %v", result.Output, err)
 	}
 	content, err := os.ReadFile(filename)
-	if err != nil || string(content) != "color prompt #123456\ncolor error red\ncolor chat-separator white\n" {
+	if err != nil || string(content) != "color prompt-hostname #123456\ncolor message-error red\n" {
 		t.Fatalf("saved theme = %q, %v", content, err)
 	}
 	if state.Running().Theme != target || state.Startup().Theme != "" {
@@ -361,10 +361,10 @@ func TestWriteThemeAndCompletion(t *testing.T) {
 	if _, err := session.Execute("no color"); err != nil {
 		t.Fatal(err)
 	}
-	if session.Colors().Color("prompt") != "#123456" {
+	if session.Colors().Color("prompt-hostname") != "#123456" {
 		t.Fatal("saved theme retained only temporary colors")
 	}
-	if _, err := session.Execute("color prompt blue"); err != nil {
+	if _, err := session.Execute("color prompt-hostname blue"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := session.Execute("end"); err != nil {
@@ -380,7 +380,7 @@ func TestWriteThemeAndCompletion(t *testing.T) {
 	if err != nil || string(after) != string(content) {
 		t.Fatal("existing theme was overwritten")
 	}
-	if _, err := session.Execute("write memory"); err != nil || state.Startup().Theme != target || state.Colors().Color("prompt") != "blue" {
+	if _, err := session.Execute("write memory"); err != nil || state.Startup().Theme != target || state.Colors().Color("prompt-hostname") != "blue" {
 		t.Fatalf("persisting selection lost preview: %v", err)
 	}
 }
@@ -394,7 +394,7 @@ func (f concurrentThemeFlash) SaveTheme(path string, palette map[string]string) 
 	if err := f.Flash.SaveTheme(path, palette); err != nil {
 		return err
 	}
-	f.state.SetColorOverride("prompt", "blue")
+	f.state.SetColorOverride("prompt-hostname", "blue")
 	return nil
 }
 
@@ -405,18 +405,18 @@ func TestWriteThemeDetectsConcurrentPreviewChange(t *testing.T) {
 	}
 
 	state := nruntime.New(model.Default())
-	state.SetColorOverride("prompt", "red")
+	state.SetColorOverride("prompt-hostname", "red")
 	session := interpreter.New(state, "v1")
 	session.SetFlashStore(concurrentThemeFlash{Flash: flash, state: state})
 	_, err := session.Execute("write theme flash:themes/race.theme")
 	if err == nil || !strings.Contains(err.Error(), "saved") || !strings.Contains(err.Error(), "not selected") {
 		t.Fatalf("concurrent change not reported: %v", err)
 	}
-	if state.Running().Theme != "" || state.Colors().Color("prompt") != "blue" {
+	if state.Running().Theme != "" || state.Colors().Color("prompt-hostname") != "blue" {
 		t.Fatal("concurrent preview was overwritten")
 	}
 	saved, err := flash.LoadTheme("flash:themes/race.theme")
-	if err != nil || saved["prompt"] != "red" {
+	if err != nil || saved["prompt-hostname"] != "red" {
 		t.Fatalf("saved snapshot = %v, %v", saved, err)
 	}
 }
@@ -441,64 +441,23 @@ func TestColorPreviewHelpAndReadOnly(t *testing.T) {
 		{"color chat-", "chat-time"},
 		{"color chat-", "chat-user"},
 		{"color chat-", "chat-separator"},
-		{"color prompt ", "bright-red"},
-		{"no color ", "prompt"},
+		{"color prompt-hostname ", "bright-red"},
+		{"no color ", "prompt-hostname"},
 	} {
 		if !containsCompletion(session.Complete(tt.line), tt.want) {
 			t.Errorf("%s missing %s: %v", tt.line, tt.want, session.Complete(tt.line))
 		}
 	}
-	if help := session.ArgumentHelp("color prompt "); len(help) != 1 || help[0].Value != "<#RRGGBB>" {
+	if help := session.ArgumentHelp("color prompt-hostname "); len(help) != 1 || help[0].Value != "<#RRGGBB>" {
 		t.Fatalf("missing hex help: %v", help)
 	}
 	reader := interpreter.New(state, "v1")
 	if err := reader.SetRemoteUser("reader"); err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"conf t", "color prompt red", "write theme flash:themes/denied.theme"} {
+	for _, line := range []string{"conf t", "color prompt-hostname red", "write theme flash:themes/denied.theme"} {
 		if _, err := reader.Execute(line); err == nil || reader.CanExecute(line) {
 			t.Errorf("read-only user could execute %q", line)
-		}
-	}
-}
-
-func TestWriteThemeMaterializesColorFallbacks(t *testing.T) {
-	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
-	if err := flash.EnsureThemes(); err != nil {
-		t.Fatal(err)
-	}
-	if err := flash.SaveTheme("flash:themes/legacy.theme", map[string]string{
-		"label": "white", "keyword": "blue", "heading": "cyan", "prompt-dirty": "yellow",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	state := nruntime.New(model.Default())
-	session := interpreter.New(state, "v1")
-	session.SetFlashStore(flash)
-	for _, line := range []string{"conf t", "theme flash:themes/legacy.theme", "color file-size red", "no color file-size"} {
-		if _, err := session.Execute(line); err != nil {
-			t.Fatalf("%s: %v", line, err)
-		}
-	}
-	if got := session.Colors().Color("file-size"); got != "white" {
-		t.Fatalf("reset did not restore the fallback: %q", got)
-	}
-	for _, line := range []string{"color file-size red", "end", "write theme flash:themes/saved.theme"} {
-		if _, err := session.Execute(line); err != nil {
-			t.Fatalf("%s: %v", line, err)
-		}
-	}
-	palette, err := flash.LoadTheme("flash:themes/saved.theme")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for role, want := range map[string]string{
-		"file-size": "red", "file-date": "white", "file-time": "white",
-		"file-name": "blue", "directory-name": "cyan", "prompt-shared": "yellow",
-		"chat-time": "white", "chat-user": "yellow", "chat-separator": "white",
-	} {
-		if palette[role] != want || session.Colors().Color(role) != want {
-			t.Errorf("%s = %q; active %q; want %q", role, palette[role], session.Colors().Color(role), want)
 		}
 	}
 }

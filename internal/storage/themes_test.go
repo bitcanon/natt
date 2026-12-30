@@ -18,7 +18,7 @@ func TestThemeSeedingAndUserFiles(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	custom := "color prompt #123456\n"
+	custom := "color prompt-hostname #123456\n"
 	if err := os.WriteFile(filepath.Join(dir, "natt.theme"), []byte(custom), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -48,15 +48,12 @@ func TestThemeSeedingAndUserFiles(t *testing.T) {
 				t.Errorf("%s is missing %s", name, role)
 			}
 		}
-		if palette["prompt-shared"] != palette["prompt-dirty"] {
-			t.Errorf("%s shared marker and dirty colors differ", name)
-		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "mine.theme"), []byte("color error bright-red\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "mine.theme"), []byte("color message-error bright-red\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	palette, err := flash.LoadTheme("flash:themes/mine.theme")
-	if err != nil || !reflect.DeepEqual(palette, map[string]string{"error": "bright-red"}) {
+	if err != nil || !reflect.DeepEqual(palette, map[string]string{"message-error": "bright-red"}) {
 		t.Fatalf("custom theme = %v, %v", palette, err)
 	}
 	entries, err := flash.ListThemes()
@@ -80,7 +77,7 @@ func TestThemeFileConfinementAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(dir, "outside.theme")
-	if err := os.WriteFile(outside, []byte("color prompt red\n"), 0o600); err != nil {
+	if err := os.WriteFile(outside, []byte("color prompt-hostname red\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(flash.Directory, "themes", "link.theme")
@@ -95,7 +92,7 @@ func TestThemeFileConfinementAndValidation(t *testing.T) {
 			t.Errorf("loaded %q", path)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(flash.Directory, "themes", "broken.theme"), []byte("color prompt #123\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(flash.Directory, "themes", "broken.theme"), []byte("color prompt-hostname #123\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := flash.LoadTheme("flash:themes/broken.theme"); err == nil || !strings.Contains(err.Error(), "line 1") {
@@ -134,7 +131,7 @@ func TestThemeDirectorySymlinkRejected(t *testing.T) {
 	if _, err := flash.ListThemes(); err == nil {
 		t.Fatal("listed a directory symlink")
 	}
-	if err := flash.SaveTheme("flash:themes/new.theme", map[string]string{"prompt": "red"}); err == nil {
+	if err := flash.SaveTheme("flash:themes/new.theme", map[string]string{"prompt-hostname": "red"}); err == nil {
 		t.Fatal("saved through a directory symlink")
 	}
 }
@@ -160,11 +157,11 @@ func TestSaveThemeRejectsUnsafeTargetsAndPalettes(t *testing.T) {
 		path    string
 		palette map[string]string
 	}{
-		{"flash:themes/link.theme", map[string]string{"prompt": "red"}},
-		{"flash:themes/../outside.theme", map[string]string{"prompt": "red"}},
+		{"flash:themes/link.theme", map[string]string{"prompt-hostname": "red"}},
+		{"flash:themes/../outside.theme", map[string]string{"prompt-hostname": "red"}},
 		{"flash:themes/new.theme", nil},
 		{"flash:themes/new.theme", map[string]string{"unknown": "red"}},
-		{"flash:themes/new.theme", map[string]string{"prompt": "#bad"}},
+		{"flash:themes/new.theme", map[string]string{"prompt-hostname": "#bad"}},
 	} {
 		if err := flash.SaveTheme(tt.path, tt.palette); err == nil {
 			t.Errorf("saved invalid theme %s: %v", tt.path, tt.palette)

@@ -71,7 +71,7 @@ func TestFlashListingFormat(t *testing.T) {
 					}
 					last = span.End
 				}
-				if len(result.Spans) == 0 || result.Spans[0].Role != "heading" ||
+				if len(result.Spans) == 0 || result.Spans[0].Role != "file-listing-title" ||
 					result.Output[result.Spans[0].Start:result.Spans[0].End] != "Directory of flash:/" {
 					t.Fatalf("%s: missing directory heading span: %+v", command, result.Spans)
 				}
@@ -99,7 +99,7 @@ func TestFlashListingSemanticSpans(t *testing.T) {
 			"1072":              "file-size",
 			"Mar 14 2023":       "file-date",
 			"12:16:10 +00:00":   "file-time",
-			"<DIR>":             "label",
+			"<DIR>":             "directory-size",
 		}
 		for _, span := range result.Spans {
 			text := strings.TrimSpace(result.Output[span.Start:span.End])

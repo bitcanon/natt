@@ -14,9 +14,9 @@ import (
 func (s *Session) show(args []string) (Result, error) {
 	if len(args) == 0 {
 		if s.mode == execMode && !s.readOnly() {
-			return Result{Output: strings.TrimSuffix(showHelp, "\n") + " | flash: | logging\n"}, nil
+			return usageResult(strings.TrimSuffix(showHelp, "\n") + " | flash: | logging\n"), nil
 		}
-		return Result{Output: showHelp}, nil
+		return usageResult(showHelp), nil
 	}
 	if s.mode == execMode && !s.readOnly() && strings.HasPrefix(strings.ToLower(args[0]), "flash:") {
 		if len(args) != 1 {
@@ -40,7 +40,7 @@ func (s *Session) show(args []string) (Result, error) {
 		if len(args) > 1 {
 			return s.showRunningSection(cfg, args[1:])
 		}
-		return Result{Output: s.displayConfig(cfg)}, nil
+		return configResult(s.displayConfig(cfg)), nil
 	case "task":
 		if len(args) >= 2 && matchesKeyword(args[1], "status") {
 			return showTasks(cfg, args[2:], "", s.principal)
@@ -86,11 +86,11 @@ func (s *Session) show(args []string) (Result, error) {
 		for _, project := range cfg.Projects {
 			if strings.EqualFold(project.Name, args[1]) {
 				var out outputBuilder
-				out.field("Project: ", project.Name, "")
+				out.field("Project: ", project.Name, model.RoleProjectName)
 				out.WriteByte('\n')
-				out.field("Description: ", project.Description, "")
+				out.field("Description: ", project.Description, model.RoleProjectDescription)
 				out.field("Status:      ", string(project.Status), statusRole(string(project.Status)))
-				out.field("Color:       ", project.Color, "")
+				out.field("Color:       ", project.Color, model.RoleProjectColor)
 				return out.result(), nil
 			}
 		}
@@ -106,9 +106,9 @@ func (s *Session) show(args []string) (Result, error) {
 					return Result{}, fmt.Errorf(usageShowTag)
 				}
 				var out outputBuilder
-				out.field("Tag: ", tag.Name, "")
+				out.field("Tag: ", tag.Name, model.RoleTagName)
 				out.WriteByte('\n')
-				out.field("Description: ", tag.Description, "")
+				out.field("Description: ", tag.Description, model.RoleTagDescription)
 				return out.result(), nil
 			}
 		}
@@ -131,10 +131,9 @@ func (s *Session) show(args []string) (Result, error) {
 	case "flash:":
 		return s.dirFlash([]string{"flash:"})
 	case "startup-config":
-		return Result{Output: s.displayConfig(s.runtime.Startup())}, nil
+		return configResult(s.displayConfig(s.runtime.Startup())), nil
 	case "version":
-		text := s.showVersion(cfg)
-		return Result{Output: text, Spans: []OutputSpan{{Start: 0, End: len("NATT - Not Another Task Tool"), Role: "heading"}}}, nil
+		return s.showVersion(cfg), nil
 	case "status":
 		state := "saved"
 		if s.runtime.Dirty() {
@@ -150,41 +149,53 @@ func (s *Session) show(args []string) (Result, error) {
 	return Result{}, fmt.Errorf("unknown show command %q", command)
 }
 
-func (s *Session) showVersion(cfg model.Config) string {
-	var out strings.Builder
+func (s *Session) showVersion(cfg model.Config) Result {
+	var out outputBuilder
 	version := s.version
 	if s.build != "" {
 		version += " (build " + s.build + ")"
 	}
-	fmt.Fprintf(&out,
-		"NATT - Not Another Task Tool\nNATT Software, Version %s\nLicense: MIT\n\n"+
-			"%s session uptime is %s\nSession started at %s\n"+
-			"Process runtime: %s\nProcess platform: %s/%s\n\n",
-		version, cfg.Hostname, formatUptime(time.Since(s.started)),
-		s.started.Format(time.RFC3339), runtime.Version(), runtime.GOOS, runtime.GOARCH,
-	)
+	out.styled("NATT - Not Another Task Tool", model.RoleShowTitle)
+	out.WriteByte('\n')
+	out.field("NATT Software, Version ", version, "")
+	out.field("License: ", "MIT", "")
+	out.WriteByte('\n')
+	out.field(cfg.Hostname+" session uptime is ", formatUptime(time.Since(s.started)), "")
+	out.field("Session started at ", s.started.Format(time.RFC3339), "")
+	out.field("Process runtime: ", runtime.Version(), "")
+	out.field("Process platform: ", runtime.GOOS+"/"+runtime.GOARCH, "")
+	out.WriteByte('\n')
 	if s.server == nil {
-		out.WriteString("Mode: local\n")
+		out.field("Mode: ", "local", "")
 	} else {
 		status := s.server()
-		fmt.Fprintf(&out,
-			"Mode: SSH server\nServer uptime: %s\nServer started at %s\n"+
-				"SSH listen address: %s\nServer connection address: %s\n"+
-				"Authenticated SSH clients: %d\n",
-			formatUptime(time.Since(status.Started)), status.Started.Format(time.RFC3339),
-			status.ListenAddress, status.LocalAddress, len(status.Clients))
+		out.field("Mode: ", "SSH server", "")
+		out.field("Server uptime: ", formatUptime(time.Since(status.Started)), "")
+		out.field("Server started at ", status.Started.Format(time.RFC3339), "")
+		out.field("SSH listen address: ", status.ListenAddress, "")
+		out.field("Server connection address: ", status.LocalAddress, "")
+		out.field("Authenticated SSH clients: ", strconv.Itoa(len(status.Clients)), "")
 		for _, client := range status.Clients {
-			current := ""
+			out.WriteString("  ")
+			out.styled(client.User, model.RoleShowClientUser)
+			out.WriteString("  ")
+			out.styled(client.Address, model.RoleShowClientAddress)
 			if client.Current {
-				current = " (current)"
+				out.WriteByte(' ')
+				out.styled("(current)", model.RoleShowClientCurrent)
 			}
-			fmt.Fprintf(&out, "  %s  %s%s\n", client.User, client.Address, current)
+			out.WriteByte('\n')
 		}
-		fmt.Fprintf(&out, "Interactive sessions: %d / %d\n", status.ActiveSessions, status.SessionLimit)
+		out.field("Interactive sessions: ", fmt.Sprintf("%d / %d", status.ActiveSessions, status.SessionLimit), "")
 	}
-	fmt.Fprintf(&out, "\nProjects: %d  Tasks: %d  Tags: %d\n",
-		len(cfg.Projects), len(cfg.Tasks), len(cfg.Tags))
-	return out.String()
+	out.WriteByte('\n')
+	out.fieldPart("Projects: ", strconv.Itoa(len(cfg.Projects)), "")
+	out.WriteString("  ")
+	out.fieldPart("Tasks: ", strconv.Itoa(len(cfg.Tasks)), "")
+	out.WriteString("  ")
+	out.fieldPart("Tags: ", strconv.Itoa(len(cfg.Tags)), "")
+	out.WriteByte('\n')
+	return out.result()
 }
 
 func formatUptime(elapsed time.Duration) string {
@@ -294,7 +305,7 @@ func (s *Session) showRunningSection(cfg model.Config, args []string) (Result, e
 		}
 		return Result{}, fmt.Errorf("%s %q not found", section, name)
 	}
-	return Result{Output: out.String()}, nil
+	return configResult(out.String()), nil
 }
 
 func showProjects(projects []model.Project, filter string) Result {
@@ -305,14 +316,16 @@ func showProjects(projects []model.Project, filter string) Result {
 		}
 	}
 	columns := []tableColumn{{"NAME", 9}, {"STATUS", 8}, {"DESCRIPTION", 26}}
-	result := formatTable(columns, rows, func(column int, row []string) string {
-		if column == 1 {
+	return formatTable(columns, rows, func(column int, row []string) string {
+		switch column {
+		case 0:
+			return model.RoleProjectName
+		case 1:
 			return statusRole(row[column])
+		default:
+			return model.RoleProjectDescription
 		}
-		return ""
-	})
-	result.Output += fmt.Sprintf("\nTotal: %d projects\n", len(rows))
-	return result
+	}, "projects")
 }
 
 func showTagSummary(tags []model.Tag) Result {
@@ -321,9 +334,12 @@ func showTagSummary(tags []model.Tag) Result {
 		rows = append(rows, []string{tag.Name, tag.Description})
 	}
 	columns := []tableColumn{{"NAME", 9}, {"DESCRIPTION", 26}}
-	result := formatTable(columns, rows, nil)
-	result.Output += fmt.Sprintf("\nTotal: %d tags\n", len(rows))
-	return result
+	return formatTable(columns, rows, func(column int, _ []string) string {
+		if column == 0 {
+			return model.RoleTagName
+		}
+		return model.RoleTagDescription
+	}, "tags")
 }
 
 type tableColumn struct {
@@ -332,7 +348,7 @@ type tableColumn struct {
 }
 
 // formatTable renders the default style for tabular output.
-func formatTable(columns []tableColumn, rows [][]string, cellRole func(int, []string) string) Result {
+func formatTable(columns []tableColumn, rows [][]string, cellRole func(int, []string) string, unit string) Result {
 	widths := make([]int, len(columns))
 	headers := make([]string, len(columns))
 	separators := make([]string, len(columns))
@@ -350,7 +366,7 @@ func formatTable(columns []tableColumn, rows [][]string, cellRole func(int, []st
 	}
 
 	var out outputBuilder
-	writeRow := func(values []string, header bool, data bool) {
+	writeRow := func(values []string, headerRole string, data bool) {
 		last := len(values) - 1
 		for last > 0 && values[last] == "" {
 			last--
@@ -359,11 +375,12 @@ func formatTable(columns []tableColumn, rows [][]string, cellRole func(int, []st
 			if i > 0 {
 				out.WriteByte(' ')
 			}
-			role := ""
-			if header {
-				role = "heading"
-			} else if data && cellRole != nil {
+			role := headerRole
+			if data {
 				role = cellRole(i, values)
+				if values[i] == "-" {
+					role = model.RoleShowEmptyValue
+				}
 			}
 			out.styled(values[i], role)
 			if i < last {
@@ -372,10 +389,11 @@ func formatTable(columns []tableColumn, rows [][]string, cellRole func(int, []st
 		}
 		out.WriteByte('\n')
 	}
-	writeRow(headers, true, false)
-	writeRow(separators, false, false)
+	writeRow(headers, model.RoleTableHeader, false)
+	writeRow(separators, model.RoleTableSeparator, false)
 	for _, row := range rows {
-		writeRow(row, false, true)
+		writeRow(row, "", true)
 	}
+	out.total(len(rows), unit)
 	return out.result()
 }

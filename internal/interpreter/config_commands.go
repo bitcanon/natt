@@ -57,14 +57,13 @@ func (s *Session) requestDeleteProject(words []string) (Result, error) {
 		if len(ids) == 1 {
 			taskWord = "task"
 		}
-		return Result{
-			Output: fmt.Sprintf("%% project %q is referenced by %s %s\n", project.Name, taskWord, strings.Join(numbers, ", ")),
-			ConfirmDeleteProject: &ProjectDeleteConfirmation{
-				Prompt:  fmt.Sprintf("Delete project %q and %d associated %s? [y/N] ", project.Name, len(ids), taskWord),
-				name:    project.Name,
-				taskIDs: ids,
-			},
-		}, nil
+		warning := messageResult(fmt.Sprintf("%% project %q is referenced by %s %s\n", project.Name, taskWord, strings.Join(numbers, ", ")), model.RoleMessageWarning)
+		warning.ConfirmDeleteProject = &ProjectDeleteConfirmation{
+			Prompt:  fmt.Sprintf("Delete project %q and %d associated %s? [y/N] ", project.Name, len(ids), taskWord),
+			name:    project.Name,
+			taskIDs: ids,
+		}
+		return warning, nil
 	}
 	return Result{}, fmt.Errorf("project %q not found", words[0])
 }
@@ -119,7 +118,7 @@ func (s *Session) ConfirmDeleteProject(confirmation *ProjectDeleteConfirmation) 
 	if len(confirmation.taskIDs) == 1 {
 		taskWord = "task"
 	}
-	return Result{Output: fmt.Sprintf("Project %q and %d %s deleted.\n", confirmation.name, len(confirmation.taskIDs), taskWord)}, nil
+	return messageResult(fmt.Sprintf("Project %q and %d %s deleted.\n", confirmation.name, len(confirmation.taskIDs), taskWord), model.RoleMessageSuccess), nil
 }
 
 func (s *Session) configure(words []string) error {

@@ -101,7 +101,7 @@ func (s *Session) writeTheme(args []string) (Result, error) {
 	if !s.runtime.SelectWrittenTheme(path, palette, revision) {
 		return Result{}, fmt.Errorf("theme saved to %s but not selected because colors changed; select it manually", path)
 	}
-	return messageResult(fmt.Sprintf("Theme saved to %s and selected. Use write memory to save the selection.\n", path), "success"), nil
+	return messageResult(fmt.Sprintf("Theme saved to %s and selected. Use write memory to save the selection.\n", path), model.RoleMessageSuccess), nil
 }
 
 // Colors returns the terminal colors for this session: the signed-in user's

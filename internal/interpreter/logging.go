@@ -3,6 +3,7 @@ package interpreter
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/bitcanon/natt/internal/model"
 )
@@ -74,22 +75,34 @@ func (s *Session) showLogging(args []string) (Result, error) {
 		status = "disabled"
 	}
 	var out outputBuilder
-	out.field("Syslog logging: ", status, "")
+	out.styled("Syslog logging:", model.RoleLogSummaryLabel)
+	out.WriteByte(' ')
+	out.styled(status, model.RoleLogSummaryValue)
 	out.WriteString("\n    ")
-	out.styled("Buffer logging:", "label")
-	fmt.Fprintf(&out, " level %s, %d messages retained\n\n", cfg.Level, len(lines))
-	out.styled(fmt.Sprintf("Log Buffer (%d bytes):", cfg.Size), "heading")
+	out.styled("Buffer logging:", model.RoleLogSummaryLabel)
+	out.WriteByte(' ')
+	out.styled("level", model.RoleLogSummaryLabel)
+	out.WriteByte(' ')
+	out.styled(string(cfg.Level), model.RoleLogSummaryValue)
+	out.WriteString(", ")
+	out.styled(strconv.Itoa(len(lines)), model.RoleLogSummaryValue)
+	out.WriteByte(' ')
+	out.styled("messages retained", model.RoleLogSummaryLabel)
+	out.WriteString("\n\n")
+	out.styled(fmt.Sprintf("Log Buffer (%d bytes):", cfg.Size), model.RoleLogBufferTitle)
 	out.WriteString("\n\n")
 	if last > 0 && last < len(lines) {
 		lines = lines[len(lines)-last:]
 	}
 	if reverse {
 		for i := len(lines) - 1; i >= 0; i-- {
-			fmt.Fprintln(&out, lines[i])
+			styleLogLine(&out, strings.TrimSuffix(lines[i], "\n"))
+			out.WriteByte('\n')
 		}
 	} else {
 		for _, line := range lines {
-			fmt.Fprintln(&out, line)
+			styleLogLine(&out, strings.TrimSuffix(line, "\n"))
+			out.WriteByte('\n')
 		}
 	}
 	return out.result(), nil
