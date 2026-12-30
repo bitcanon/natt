@@ -176,11 +176,17 @@ func (s *Session) writeMemory() (Result, error) {
 		return Result{}, err
 	}
 	cfg.Version = s.version
-	cfg.NextTaskID = max(cfg.NextTaskID, s.runtime.Startup().NextTaskID)
-	if err := s.store.Save(cfg); err != nil {
+	err := s.runtime.WithSaveLock(func() error {
+		cfg.NextTaskID = max(cfg.NextTaskID, s.runtime.Startup().NextTaskID)
+		if err := s.store.Save(cfg); err != nil {
+			return err
+		}
+		s.runtime.Saved(cfg)
+		return nil
+	})
+	if err != nil {
 		return Result{}, err
 	}
-	s.runtime.Saved(cfg)
 	if err := s.event("SAVE", "Running configuration saved"); err != nil {
 		return Result{}, fmt.Errorf("configuration saved but logging failed: %w", err)
 	}
@@ -428,11 +434,17 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 		if _, err := s.themePalette(cfg.Theme); err != nil {
 			return Result{}, err
 		}
-		cfg.NextTaskID = max(cfg.NextTaskID, s.runtime.Startup().NextTaskID)
-		if err := s.store.Save(cfg); err != nil {
+		err = s.runtime.WithSaveLock(func() error {
+			cfg.NextTaskID = max(cfg.NextTaskID, s.runtime.Startup().NextTaskID)
+			if err := s.store.Save(cfg); err != nil {
+				return err
+			}
+			s.runtime.SetStartup(cfg)
+			return nil
+		})
+		if err != nil {
 			return Result{}, err
 		}
-		s.runtime.SetStartup(cfg)
 		if err := s.event("RESTORE", fmt.Sprintf("Startup configuration restored from flash:%s", confirmation.name)); err != nil {
 			return Result{}, fmt.Errorf("startup configuration restored but logging failed: %w", err)
 		}

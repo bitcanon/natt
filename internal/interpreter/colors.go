@@ -2,8 +2,10 @@ package interpreter
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 	"github.com/bitcanon/natt/internal/theme"
 )
@@ -102,5 +104,21 @@ func (s *Session) writeTheme(args []string) (Result, error) {
 	return messageResult(fmt.Sprintf("Theme saved to %s and selected. Use write memory to save the selection.\n", path), "success"), nil
 }
 
-// Colors returns the current shared terminal color preferences.
-func (s *Session) Colors() model.Colors { return s.runtime.Colors() }
+// Colors returns the terminal colors for this session: the signed-in user's
+// personal theme when one is selected, otherwise the shared theme.
+func (s *Session) Colors() model.Colors {
+	if s.principal != "" {
+		if user := auth.FindUser(s.runtime.Running(), s.principal); user != nil && user.Theme != "" {
+			if s.userTheme != user.Theme {
+				s.userTheme, s.userPalette = user.Theme, nil
+				if palette, err := s.themePalette(user.Theme); err == nil {
+					s.userPalette = palette
+				}
+			}
+			if s.userPalette != nil {
+				return model.Colors{Palette: maps.Clone(s.userPalette)}
+			}
+		}
+	}
+	return s.runtime.Colors()
+}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
+	"github.com/bitcanon/natt/internal/theme"
 )
 
 func validUserName(name string) error {
@@ -47,12 +48,30 @@ func (s *Session) updateUsers(change func(*model.Config) error) error {
 }
 
 func (s *Session) configureUser(words []string) error {
+	if s.readOnly() && words[0] != "theme" {
+		return fmt.Errorf("%w: administrator privilege required", errPermission)
+	}
 	switch words[0] {
+	case "theme":
+		if len(words) != 2 {
+			return fmt.Errorf("usage: theme flash:themes/<name>.theme")
+		}
+		name, err := theme.Path(words[1])
+		if err != nil {
+			return err
+		}
+		path := theme.Prefix + name
+		if !s.loading {
+			if _, err := s.themePalette(path); err != nil {
+				return err
+			}
+		}
+		return s.setUserTheme(path)
 	case "privilege":
 		if len(words) != 2 {
-			return fmt.Errorf("usage: privilege admin|read-only")
+			return fmt.Errorf("usage: privilege admin|user|read-only")
 		}
-		role, err := resolve(words[1], []string{"admin", "read-only"})
+		role, err := resolve(words[1], []string{"admin", "user", "read-only"})
 		if err != nil {
 			return err
 		}
@@ -127,13 +146,37 @@ func (s *Session) setPasswordHash(hash string) error {
 	})
 }
 
+func (s *Session) setUserTheme(path string) error {
+	restricted := s.readOnly()
+	return s.runtime.Update(func(cfg *model.Config) error {
+		user := auth.FindUser(*cfg, s.name)
+		if user == nil {
+			return fmt.Errorf("user %q not found", s.name)
+		}
+		if restricted && !strings.EqualFold(user.Name, s.principal) {
+			return fmt.Errorf("%w: you can only edit your own user", errPermission)
+		}
+		user.Theme = path
+		return nil
+	})
+}
+
 func (s *Session) removeUserField(words []string) error {
 	if len(words) == 0 {
-		return fmt.Errorf("usage: no password | ssh-key <public-key>")
+		return fmt.Errorf("usage: no password | ssh-key <public-key> | theme")
 	}
-	field, err := resolve(words[0], []string{"password", "ssh-key"})
+	field, err := resolve(words[0], []string{"password", "ssh-key", "theme"})
 	if err != nil {
 		return err
+	}
+	if field == "theme" {
+		if len(words) != 1 {
+			return fmt.Errorf("usage: no theme")
+		}
+		return s.setUserTheme("")
+	}
+	if s.readOnly() {
+		return fmt.Errorf("%w: administrator privilege required", errPermission)
 	}
 	if field == "password" {
 		if len(words) != 1 {

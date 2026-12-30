@@ -19,9 +19,13 @@ const (
 )
 
 // Task is an item of work. An empty Project denotes the implicit default.
+// An empty Owner denotes a task that predates multi-user support; any
+// non-read-only user may edit it.
 type Task struct {
 	ID            int
 	Title         string
+	Owner         string
+	Assignee      string
 	Project       string
 	Tags          []string
 	Status        TaskStatus

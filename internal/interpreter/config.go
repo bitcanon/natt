@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 )
@@ -157,6 +158,11 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 		return model.Config{}, fmt.Errorf("rename the existing project %q before loading tasks", "default")
 	}
 	for _, task := range cfg.Tasks {
+		for _, name := range []string{task.Owner, task.Assignee} {
+			if name != "" && auth.FindUser(cfg, name) == nil {
+				return model.Config{}, fmt.Errorf("task %d references unknown user %q", task.ID, name)
+			}
+		}
 		if strings.TrimSpace(task.Title) == "" {
 			return model.Config{}, fmt.Errorf("task %d requires a title", task.ID)
 		}
@@ -198,6 +204,9 @@ func Format(cfg model.Config) string {
 	out.WriteString("!\n")
 	for _, user := range cfg.Users {
 		fmt.Fprintf(&out, "user %s\n privilege %s\n", configWord(user.Name), user.Privilege)
+		if user.Theme != "" {
+			fmt.Fprintf(&out, " theme %s\n", configWord(user.Theme))
+		}
 		if user.PasswordHash != "" {
 			fmt.Fprintf(&out, " password encrypted %s\n", user.PasswordHash)
 		}
@@ -226,6 +235,12 @@ func Format(cfg model.Config) string {
 	}
 	for _, task := range cfg.Tasks {
 		fmt.Fprintf(&out, "task %d\n title %s\n status %s\n priority %s\n", task.ID, strconv.Quote(task.Title), task.Status, task.Priority)
+		if task.Owner != "" {
+			fmt.Fprintf(&out, " owner %s\n", configWord(task.Owner))
+		}
+		if task.Assignee != "" {
+			fmt.Fprintf(&out, " assign %s\n", configWord(task.Assignee))
+		}
 		if task.Project != "" {
 			fmt.Fprintf(&out, " project %s\n", configWord(task.Project))
 		}

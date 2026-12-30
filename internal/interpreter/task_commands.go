@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 )
 
@@ -106,7 +107,15 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 				return fmt.Errorf("next task ID %d is already in use", id)
 			}
 			cfg.NextTaskID = id + 1
-			cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: title, Project: projectName, Status: model.TaskPending, Priority: model.PriorityNormal})
+			owner := ""
+			if s.principal != "" {
+				user := auth.FindUser(*cfg, s.principal)
+				if user == nil {
+					return fmt.Errorf("%w: authenticated user is unavailable", errPermission)
+				}
+				owner = user.Name
+			}
+			cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: title, Owner: owner, Project: projectName, Status: model.TaskPending, Priority: model.PriorityNormal})
 			return nil
 		})
 		if err != nil {
@@ -170,7 +179,28 @@ func (s *Session) configureTask(words []string) error {
 		if task == nil {
 			return fmt.Errorf("task %d not found", s.taskID)
 		}
+		if err := s.authorizeTask(cfg, task, false); err != nil {
+			return err
+		}
 		switch words[0] {
+		case "assign", "owner":
+			if words[0] == "owner" && s.readOnly() {
+				return fmt.Errorf("%w: administrator privilege required", errPermission)
+			}
+			name := value
+			if user := auth.FindUser(*cfg, value); user != nil {
+				name = user.Name
+				if !s.loading && user.Privilege == model.PrivilegeReadOnly {
+					return fmt.Errorf("user %q has read-only access and cannot work on tasks", user.Name)
+				}
+			} else if !s.loading {
+				return fmt.Errorf("user %q not found", value)
+			}
+			if words[0] == "owner" {
+				task.Owner = name
+			} else {
+				task.Assignee = name
+			}
 		case "title":
 			task.Title = value
 		case "notes":
@@ -283,7 +313,7 @@ func (s *Session) removeTaskField(words []string) error {
 	if len(words) == 0 {
 		return fmt.Errorf(usageNoTaskField)
 	}
-	field, err := resolve(words[0], []string{"project", "tag", "priority", "due", "url", "ticket-id", "notes"})
+	field, err := resolve(words[0], []string{"project", "tag", "priority", "due", "url", "ticket-id", "notes", "assign"})
 	if err != nil {
 		return err
 	}
@@ -295,7 +325,12 @@ func (s *Session) removeTaskField(words []string) error {
 		if task == nil {
 			return fmt.Errorf("task %d not found", s.taskID)
 		}
+		if err := s.authorizeTask(cfg, task, false); err != nil {
+			return err
+		}
 		switch field {
+		case "assign":
+			task.Assignee = ""
 		case "project":
 			task.Project = ""
 		case "priority":
@@ -333,9 +368,10 @@ func (s *Session) removeTaskField(words []string) error {
 }
 
 // SetTaskNotes replaces the current task's notes after multiline input.
-func (s *Session) SetTaskNotes(lines []string) error {
-	if s.mode != taskMode && s.mode != workTaskMode || s.readOnly() {
-		return fmt.Errorf("permission denied")
+func (s *Session) SetTaskNotes(lines []string) (resultErr error) {
+	defer func() { s.logDenied(resultErr) }()
+	if s.mode != taskMode && s.mode != workTaskMode || !s.canWorkOnTasks() {
+		return fmt.Errorf("%w", errPermission)
 	}
 	for _, line := range lines {
 		if strings.Contains(line, "\n") {
@@ -347,6 +383,9 @@ func (s *Session) SetTaskNotes(lines []string) error {
 		task := findTask(cfg, s.taskID)
 		if task == nil {
 			return fmt.Errorf("task %d not found", s.taskID)
+		}
+		if err := s.authorizeTask(cfg, task, false); err != nil {
+			return err
 		}
 		task.Notes = append([]string(nil), lines...)
 		return nil
@@ -365,8 +404,12 @@ func (s *Session) requestDeleteTask(words []string) (Result, error) {
 		return Result{}, err
 	}
 	cfg := s.runtime.Running()
-	if findTask(&cfg, id) == nil {
+	task := findTask(&cfg, id)
+	if task == nil {
 		return Result{}, fmt.Errorf("task %d not found", id)
+	}
+	if err := s.authorizeTask(&cfg, task, true); err != nil {
+		return Result{}, err
 	}
 	return Result{ConfirmDeleteTask: id}, nil
 }
@@ -378,16 +421,20 @@ func (s *Session) ConfirmDeleteTask(id int) (result Result, resultErr error) {
 		if resultErr == nil {
 			resultErr = s.changed(before, "")
 		}
+		s.logDenied(resultErr)
 	}()
-	if s.readOnly() {
-		return Result{}, fmt.Errorf("permission denied")
+	if !s.canWorkOnTasks() {
+		return Result{}, fmt.Errorf("%w", errPermission)
 	}
 	if s.mode != configMode {
 		return Result{}, fmt.Errorf("tasks can only be deleted in configuration mode")
 	}
 	err := s.runtime.Update(func(cfg *model.Config) error {
-		for i, task := range cfg.Tasks {
-			if task.ID == id {
+		for i := range cfg.Tasks {
+			if cfg.Tasks[i].ID == id {
+				if err := s.authorizeTask(cfg, &cfg.Tasks[i], true); err != nil {
+					return err
+				}
 				cfg.Tasks = append(cfg.Tasks[:i], cfg.Tasks[i+1:]...)
 				return nil
 			}

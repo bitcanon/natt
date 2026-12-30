@@ -372,12 +372,14 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			} else {
 				choices = projectStatusChoices
 			}
+		case len(words) == 2 && (command == "assign" || command == "owner") && (s.mode == taskMode || s.mode == workTaskMode):
+			choices = s.resourceChoices("user", "Select this user")
 		case len(words) == 2 && command == "priority" && (s.mode == taskMode || s.mode == workTaskMode):
 			choices = taskPriorityChoices
 		case len(words) == 2 && command == "notes" && !s.loading && (s.mode == taskMode || s.mode == workTaskMode):
 			choices = []Completion{{"edit", "Replace notes using multiline input"}}
 		case len(words) == 2 && command == "privilege" && s.mode == userMode:
-			choices = []Completion{{"admin", "Full access"}, {"read-only", "Read-only access"}}
+			choices = []Completion{{"admin", "Full access"}, {"user", "Create and edit tasks"}, {"read-only", "Read-only access"}}
 		case len(words) == 2 && command == "project" && (s.mode == taskMode || s.mode == workTaskMode):
 			choices = append([]Completion{{"default", taskDefaultProjectDescription}}, s.resourceChoices("project", taskProjectDescription)...)
 		case command == "tag" && (s.mode == taskMode || s.mode == workTaskMode):
@@ -397,7 +399,10 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			case tagMode:
 				choices = removeTagFieldChoices
 			case userMode:
-				choices = []Completion{{"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}}
+				choices = []Completion{{"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}, {"theme", "Use the shared theme"}}
+				if s.readOnly() {
+					choices = choices[2:]
+				}
 			case taskMode, workTaskMode:
 				choices = taskRemoveChoices
 			}
@@ -503,12 +508,14 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 5 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
 			sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
 			if sub == "task" && matchesKeyword(words[2], "status") {
-				filter, _ := resolve(words[3], []string{"all", "pending", "in-progress", "completed", "project", "tag"})
+				filter, _ := resolve(words[3], []string{"all", "pending", "in-progress", "completed", "project", "tag", "mine", "user"})
 				switch filter {
 				case "project":
 					choices = append([]Completion{{"default", taskFilterProjectDescription}}, s.resourceChoices("project", taskFilterProjectDescription)...)
 				case "tag":
 					choices = s.resourceChoices("tag", taskFilterTagDescription)
+				case "user":
+					choices = s.resourceChoices("user", "Filter by this user")
 				}
 			}
 		}
@@ -538,7 +545,7 @@ func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 	if privileged, rest, ok := s.doShowCompletion(line); ok {
 		return privileged.FlashCompletion(rest)
 	}
-	if s.readOnly() {
+	if s.readOnly() && !(s.mode == userMode && s.role() == model.PrivilegeUser) {
 		return nil, nil
 	}
 	words := strings.Fields(line)
@@ -590,7 +597,7 @@ func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 		}
 		return choices, nil
 	}
-	if (s.mode == configMode && command == "theme" || s.mode == execMode && command == "more") &&
+	if ((s.mode == configMode || s.mode == userMode) && command == "theme" || s.mode == execMode && command == "more") &&
 		len(words) >= 1 && len(words) <= 2 && (len(words) == 2 && !trailing || len(words) == 1 && trailing) {
 		prefix := ""
 		if len(words) == 2 {

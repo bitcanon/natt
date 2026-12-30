@@ -183,7 +183,7 @@ func TestProjectWorkMode(t *testing.T) {
 		{"task a", []string{"add"}},
 		{"show task ", []string{"1", "2", "status"}},
 		{"show ", []string{"task"}},
-		{"show task status ", []string{"all", "completed", "in-progress", "pending", "project", "tag"}},
+		{"show task status ", []string{"all", "completed", "in-progress", "mine", "pending", "project", "tag", "user"}},
 		{"show task status project ", []string{"Home Lab", "default", "other"}},
 		{"show task status tag ", []string{"network"}},
 	} {

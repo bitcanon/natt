@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 )
 
@@ -14,6 +15,13 @@ func taskProject(task model.Task) string {
 		return "default"
 	}
 	return task.Project
+}
+
+func dash(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return value
 }
 
 func showTask(task model.Task) Result {
@@ -40,6 +48,10 @@ func showTask(task model.Task) Result {
 	out.field("Status:    ", string(task.Status), statusRole(string(task.Status)))
 	out.field("Priority:  ", string(task.Priority), priorityRole(string(task.Priority)))
 	out.field("Project:   ", taskProject(task), "")
+	if task.Owner != "" || task.Assignee != "" {
+		out.field("Owner:     ", dash(task.Owner), "")
+		out.field("Assignee:  ", dash(task.Assignee), "")
+	}
 	out.field("Due:       ", due, dueRole(task, time.Now()))
 	out.field("Completed: ", completed, "")
 	out.field("URL:       ", url, "")
@@ -59,15 +71,29 @@ func showTask(task model.Task) Result {
 	return out.result()
 }
 
-func showTasks(cfg model.Config, args []string, projectScope string) (Result, error) {
+func showTasks(cfg model.Config, args []string, projectScope, me string) (Result, error) {
 	filter, value := "", ""
 	if len(args) > 0 {
 		var err error
-		filter, err = resolve(args[0], []string{"all", "pending", "in-progress", "completed", "project", "tag"})
+		filter, err = resolve(args[0], []string{"all", "pending", "in-progress", "completed", "project", "tag", "mine", "user"})
 		if err != nil {
 			return Result{}, err
 		}
-		if filter == "project" || filter == "tag" {
+		if filter == "mine" {
+			if me == "" || len(args) != 1 {
+				return Result{}, fmt.Errorf(usageShowTaskStatus)
+			}
+			value = me
+		} else if filter == "user" {
+			if len(args) != 2 {
+				return Result{}, fmt.Errorf(usageShowTaskStatus)
+			}
+			user := auth.FindUser(cfg, args[1])
+			if user == nil {
+				return Result{}, fmt.Errorf("user %q not found", args[1])
+			}
+			value = user.Name
+		} else if filter == "project" || filter == "tag" {
 			if len(args) != 2 {
 				return Result{}, fmt.Errorf(usageShowTaskStatus)
 			}
@@ -90,6 +116,10 @@ func showTasks(cfg model.Config, args []string, projectScope string) (Result, er
 		}
 	}
 
+	multiUser := false
+	for _, task := range cfg.Tasks {
+		multiUser = multiUser || task.Owner != "" || task.Assignee != ""
+	}
 	var rows [][]string
 	dueRoles := make(map[string]string)
 	now := time.Now()
@@ -103,6 +133,10 @@ func showTasks(cfg model.Config, args []string, projectScope string) (Result, er
 		switch filter {
 		case "pending", "in-progress", "completed":
 			if string(task.Status) != filter {
+				continue
+			}
+		case "mine", "user":
+			if !strings.EqualFold(task.Owner, value) && !strings.EqualFold(task.Assignee, value) {
 				continue
 			}
 		case "project":
@@ -123,10 +157,18 @@ func showTasks(cfg model.Config, args []string, projectScope string) (Result, er
 			due = "-"
 		}
 		id := strconv.Itoa(task.ID)
-		rows = append(rows, []string{id, string(task.Status), string(task.Priority), taskProject(task), due, task.Title})
+		row := []string{id, string(task.Status), string(task.Priority), taskProject(task), due}
+		if multiUser {
+			row = append(row, dash(task.Owner), dash(task.Assignee))
+		}
+		rows = append(rows, append(row, task.Title))
 		dueRoles[id] = dueRole(task, now)
 	}
-	columns := []tableColumn{{"ID", 3}, {"STATUS", 11}, {"PRIORITY", 8}, {"PROJECT", 9}, {"DUE", 10}, {"TITLE", 26}}
+	columns := []tableColumn{{"ID", 3}, {"STATUS", 11}, {"PRIORITY", 8}, {"PROJECT", 9}, {"DUE", 10}}
+	if multiUser {
+		columns = append(columns, tableColumn{"OWNER", 5}, tableColumn{"ASSIGNEE", 8})
+	}
+	columns = append(columns, tableColumn{"TITLE", 26})
 	result := formatTable(columns, rows, func(column int, row []string) string {
 		switch column {
 		case 0:

@@ -24,10 +24,10 @@ const (
 	usageTaskNew        = "usage: task new <title>"
 	usageTaskTags       = "usage: tag <name> [<name>...]"
 	usageNoTask         = "usage: no task <id>"
-	usageNoTaskField    = "usage: no project | tag <name> | priority | due | url | ticket-id | notes [<line>]"
+	usageNoTaskField    = "usage: no project | tag <name> | priority | due | url | ticket-id | notes [<line>] | assign"
 	usageNotes          = "usage: notes edit | notes <text> | notes <line> <text>"
 	usageRenameProject  = "usage: rename project <old-name> <new-name>"
-	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|project <name>|tag <name>]"
+	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|project <name>|tag <name>|mine|user <name>]"
 	usageShowTask       = "usage: show task status [filter] | <id>"
 	usageUseProject     = "usage: use project <name>"
 	usageWorkTask       = "usage: task <id> | task add <title>"
@@ -75,6 +75,8 @@ var keywordDescriptions = map[string]string{
 	"url":            "Set the task URL",
 	"ticket-id":      "Set the ticket ID",
 	"notes":          "Set the task notes",
+	"assign":         "Assign the task to a user",
+	"owner":          "Set the task owner",
 }
 
 var taskFieldDescriptions = map[string]string{
@@ -133,6 +135,8 @@ var taskStatusFilterChoices = []Completion{
 	{"completed", "Show completed tasks"},
 	{"project", "Filter tasks by project"},
 	{"tag", "Filter tasks by tag"},
+	{"mine", "Show tasks you own or are assigned"},
+	{"user", "Filter tasks by owner or assignee"},
 }
 var taskNewChoice = Completion{"new", "Create a task"}
 var taskAddChoice = Completion{"add", "Create a task in this project"}
@@ -158,6 +162,7 @@ var taskRemoveChoices = []Completion{
 	{"url", "Remove the task URL"},
 	{"ticket-id", "Remove the ticket ID"},
 	{"notes", "Remove all notes or one note line"},
+	{"assign", "Unassign the task"},
 }
 var taskRemoveTagDescription = "Remove this tag"
 var renameProjectChoice = Completion{"project", "Rename a project"}

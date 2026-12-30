@@ -38,7 +38,7 @@ func (s *Session) showWorkProject(args []string) (Result, error) {
 	}
 	cfg := s.runtime.Running()
 	if len(args) >= 2 && matchesKeyword(args[1], "status") {
-		return showTasks(cfg, args[2:], s.name)
+		return showTasks(cfg, args[2:], s.name, s.principal)
 	}
 	if len(args) != 2 {
 		return Result{}, fmt.Errorf(usageWorkShowTask)
