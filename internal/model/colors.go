@@ -7,6 +7,7 @@ var colorRoles = []string{
 	"status-active", "status-archived", "status-completed", "status-in-progress", "status-pending",
 	"task-id", "priority-high", "priority-normal", "priority-low", "due-overdue", "due-today", "due-future",
 	"file-size", "file-date", "file-time", "file-name", "directory-name",
+	"chat-time", "chat-user", "chat-separator",
 }
 
 var colorNames = []string{
@@ -36,6 +37,15 @@ func (c Colors) Color(role string) string {
 		return c.Palette["keyword"]
 	case "directory-name":
 		return c.Palette["heading"]
+	case "chat-time":
+		return c.Color("file-time")
+	case "chat-user":
+		return c.Color("prompt-shared")
+	case "chat-separator":
+		if len(c.Palette) > 0 {
+			return "white"
+		}
+		return ""
 	default:
 		return ""
 	}

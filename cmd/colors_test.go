@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/bitcanon/natt/internal/interpreter"
@@ -159,6 +160,42 @@ func TestFlashListingColorRendering(t *testing.T) {
 	}
 	if got, expected := command(), tea.Println(want)(); !reflect.DeepEqual(got, expected) {
 		t.Fatalf("shell output = %#v, want %#v", got, expected)
+	}
+}
+
+func TestChatMessageColors(t *testing.T) {
+	state := nruntime.New(model.Default())
+	session := interpreter.New(state, "v1")
+	for _, line := range []string{"conf t", "color chat-time bright-black", "color chat-user cyan", "color chat-separator white", "end"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	message := nruntime.ChatMessage{
+		From: nruntime.ResourceVisitor{Name: "anna", Label: "SSH-02"}, Text: "Hello",
+		SentAt: time.Date(2026, 12, 30, 16, 42, 0, 0, time.UTC), ShowSession: true,
+	}
+	for _, tt := range []struct {
+		profile colorprofile.Profile
+		want    string
+	}{
+		{colorprofile.ANSI, "\x1b[90m[16:42]\x1b[0m \x1b[36manna (SSH-02)\x1b[0m\x1b[37m#\x1b[0m Hello"},
+		{colorprofile.NoTTY, "[16:42] anna (SSH-02)# Hello"},
+	} {
+		m := shellModel{session: session, input: newShellInput(session), colorProfile: tt.profile}
+		_, command := m.Update(chatReceivedMsg{message})
+		if command == nil || !reflect.DeepEqual(command(), tea.Println(tt.want)()) {
+			t.Fatalf("chat output for %v: want %q", tt.profile, tt.want)
+		}
+	}
+	if got := (model.Colors{}).Color("chat-separator"); got != "" {
+		t.Fatalf("unconfigured theme colored chat separator: %q", got)
+	}
+	plain := interpreter.New(nruntime.New(model.Default()), "v1")
+	m := shellModel{session: plain, input: newShellInput(plain), colorProfile: colorprofile.ANSI}
+	_, command := m.Update(chatReceivedMsg{message})
+	if command == nil || !reflect.DeepEqual(command(), tea.Println("[16:42] anna (SSH-02)# Hello")()) {
+		t.Fatal("chat without a theme should be uncolored")
 	}
 }
 

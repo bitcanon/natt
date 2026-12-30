@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/bitcanon/natt/internal/interpreter"
+	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/theme"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
@@ -92,10 +93,12 @@ type shellModel struct {
 	promptStyled  bool
 	cursorColor   color.Color
 	commandFailed bool
+	pendingChat   *nruntime.ChatMessage
 }
 
 type pagePrintedMsg struct{}
 type screenClearedMsg struct{}
+type chatReceivedMsg struct{ message nruntime.ChatMessage }
 
 type pageAdvance uint8
 
@@ -136,10 +139,50 @@ func newShellInput(session *interpreter.Session) textinput.Model {
 	return input
 }
 
-func (m shellModel) Init() tea.Cmd { return textinput.Blink }
+func (m shellModel) Init() tea.Cmd { return tea.Batch(textinput.Blink, m.waitForChat()) }
+
+func (m shellModel) waitForChat() tea.Cmd {
+	inbox := m.session.ChatMessages()
+	if inbox == nil || m.output == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		select {
+		case message, ok := <-inbox:
+			if ok {
+				return chatReceivedMsg{message}
+			}
+			return nil
+		case <-m.output.done:
+			return nil
+		}
+	}
+}
+
+func (m *shellModel) flushChat() tea.Cmd {
+	if m.pendingChat == nil || m.clearing || m.paging || m.quit {
+		return nil
+	}
+	message := *m.pendingChat
+	m.pendingChat = nil
+	name := message.From.Name
+	if message.ShowSession && message.From.Label != "" {
+		name += " (" + message.From.Label + ")"
+	}
+	colors := m.session.Colors()
+	text := colorText("["+message.SentAt.Format("15:04")+"]", "chat-time", colors, m.colorProfile) + " " +
+		colorText(name, "chat-user", colors, m.colorProfile) +
+		colorText("#", "chat-separator", colors, m.colorProfile) + " " + message.Text
+	return tea.Sequence(tea.Println(text), m.waitForChat())
+}
 
 func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.syncPromptStyle()
+	if received, ok := msg.(chatReceivedMsg); ok {
+		m.pendingChat = &received.message
+		command := m.flushChat()
+		return m, command
+	}
 	if _, ok := msg.(screenClearedMsg); ok {
 		pending := m.clearInput
 		m.clearing = false
@@ -150,6 +193,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m = updated.(shellModel)
 			commands = append(commands, command)
 		}
+		commands = append(commands, m.flushChat())
 		return m, tea.Sequence(commands...)
 	}
 	if m.clearing {
@@ -167,7 +211,8 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.paging = false
 			m.pageQueue = nil
 			m.pageQuit = false
-			return m, nil
+			command := m.flushChat()
+			return m, command
 		}
 		if len(m.pageQueue) > 0 {
 			advance := m.pageQueue[0]
@@ -292,7 +337,8 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.page = ""
 				m.pageSpans = nil
 				m.paging = false
-				return m, nil
+				command := m.flushChat()
+				return m, command
 			default:
 				return m, nil
 			}
@@ -341,7 +387,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "tab", "?":
-			if !m.confirm && (key.String() == "tab" || !inQuote(m.input.Value(), m.input.Position())) {
+			if !m.confirm && !m.session.InChat() && (key.String() == "tab" || !inQuote(m.input.Value(), m.input.Position())) {
 				return m.complete(key.String() == "?")
 			}
 		case "enter":
@@ -395,11 +441,16 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.pos = len(m.history)
 				m.draft = ""
 			}
+			wasChatting := m.session.InChat()
 			result, err := m.session.Execute(line)
 			m.syncPromptStyle()
 			m.setSessionPrompt()
 			m.input.SetValue("")
 			if err != nil {
+				if wasChatting {
+					m.input.SetValue(line)
+					m.input.CursorEnd()
+				}
 				m.commandFailed = true
 				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + m.colorText("% "+err.Error(), "error"))
 			}
@@ -483,10 +534,12 @@ func (m shellModel) pasteLines(content string) (tea.Model, tea.Cmd) {
 		m.input.SetValue(line)
 		m.input.CursorEnd()
 		wasEditingNotes := m.notesEditing
+		wasChatting := m.session.InChat()
 		updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = updated.(shellModel)
 		commands = append(commands, command)
-		if m.commandFailed || m.confirm || m.passwordStage != 0 || m.paging || m.quit || wasEditingNotes && !m.notesEditing {
+		if m.commandFailed || m.confirm || m.passwordStage != 0 || m.paging || m.quit ||
+			wasEditingNotes && !m.notesEditing || wasChatting != m.session.InChat() {
 			if !m.quit && (strings.Join(parts[i+1:], "\n") != "" || suffix != "") {
 				commands = append(commands, tea.Println("% Paste stopped; remaining lines were not run."))
 			}

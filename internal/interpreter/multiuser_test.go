@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
@@ -523,5 +524,191 @@ func TestUserThemeOverridesAndIsLimitedToSelf(t *testing.T) {
 	execute(t, alice, "user alice", "no theme")
 	if got := alice.Colors().Palette["prompt"]; got != before.Palette["prompt"] {
 		t.Fatalf("prompt after no theme = %q", got)
+	}
+}
+
+func TestChatModePreservesTaskContext(t *testing.T) {
+	r := multiUserRuntime(t)
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.Users = append(cfg.Users, model.User{Name: "users", Privilege: model.PrivilegeReadOnly})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admin := remoteSession(t, r, "admin")
+	alice := remoteSession(t, r, "alice")
+	namedUsers := remoteSession(t, r, "users")
+	viewer := remoteSession(t, r, "admin")
+	for _, s := range []*Session{admin, alice, namedUsers} {
+		if err := s.StartInteractive(); err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+	}
+	defer viewer.Close()
+	execute(t, admin, "conf t", "task new Example", "project home", "end", "use project home", "task 1")
+	execute(t, viewer, "use project home", "task 1")
+	originalPrompt := admin.Prompt()
+
+	if !admin.CanExecute("chat alice ") || admin.InChat() {
+		t.Fatal("chat command preview entered chat mode")
+	}
+	if _, err := admin.Execute("chat bob"); err == nil || admin.InChat() {
+		t.Fatalf("offline chat entry: %v", err)
+	}
+	execute(t, admin, "chat ALICE")
+	if !admin.InChat() || !strings.Contains(admin.Prompt(), "(chat-alice)") {
+		t.Fatalf("chat prompt: %q", admin.Prompt())
+	}
+	if status := admin.Status().Text; !strings.Contains(status, "editing task 1") {
+		t.Fatalf("task status lost: %q", status)
+	}
+	if _, err := viewer.Execute("title Changed"); err == nil || !strings.Contains(err.Error(), "being edited") {
+		t.Fatalf("task lock lost during chat: %v", err)
+	}
+	for _, line := range []string{`hello "alice`, "password ? # !", "exit please"} {
+		execute(t, admin, line)
+		select {
+		case message := <-alice.ChatMessages():
+			if message.Text != line {
+				t.Fatalf("message = %q, want %q", message.Text, line)
+			}
+		default:
+			t.Fatal("chat message was not delivered")
+		}
+	}
+	for _, line := range []string{"hello\x1b", strings.Repeat("x", maxChatMessageBytes+1)} {
+		if _, err := admin.Execute(line); err == nil || !admin.InChat() {
+			t.Fatalf("invalid chat input accepted or left chat: %v", err)
+		}
+	}
+	alice.Close()
+	if _, err := admin.Execute("are you there?"); err == nil || !strings.Contains(err.Error(), "not online") || !admin.InChat() {
+		t.Fatalf("offline delivery: %v", err)
+	}
+	execute(t, admin, "exit")
+	if admin.InChat() || admin.Prompt() != originalPrompt {
+		t.Fatalf("context not restored: %q, want %q", admin.Prompt(), originalPrompt)
+	}
+	execute(t, admin, "title Updated")
+	if got := r.Running().Tasks[0].Title; got != "Updated" {
+		t.Fatalf("task edit after chat: %q", got)
+	}
+
+	list, err := admin.Execute("chat users")
+	if err != nil || !strings.Contains(list.Output, "Online sessions:") || admin.InChat() {
+		t.Fatalf("chat users: %q, %v", list.Output, err)
+	}
+	execute(t, admin, `  chat "users"`, "hello")
+	select {
+	case message := <-namedUsers.ChatMessages():
+		if message.Text != "hello" {
+			t.Fatalf("message to users: %+v", message)
+		}
+	default:
+		t.Fatal("message to users was not delivered")
+	}
+	execute(t, admin, "exit")
+}
+
+func TestChatOnlineSessions(t *testing.T) {
+	r := multiUserRuntime(t)
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.SSHMaxSessions = 5
+		cfg.Users = append(cfg.Users, model.User{Name: "users", Privilege: model.PrivilegeReadOnly})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	admin := remoteSession(t, r, "admin")
+	alice := remoteSession(t, r, "alice")
+	secondAlice := remoteSession(t, r, "alice")
+	carol := remoteSession(t, r, "carol")
+	namedUsers := remoteSession(t, r, "users")
+	for i, session := range []*Session{admin, alice, secondAlice, carol, namedUsers} {
+		session.SetSessionLabel(fmt.Sprintf("SSH-%02d", i+1))
+		if err := session.StartInteractive(); err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+	}
+	list, err := carol.Execute("chat users")
+	if err != nil || list.Output != "Online sessions:\n  admin (SSH-01)\n  alice (SSH-02)\n  alice (SSH-03)\n  carol (SSH-04)\n  users (SSH-05)\n" {
+		t.Fatalf("online sessions: %q, %v", list.Output, err)
+	}
+	if got := admin.Complete("chat a"); !reflect.DeepEqual(got, []string{"admin", "alice"}) {
+		t.Fatalf("online user completions: %v", got)
+	}
+	if !admin.CanExecute(`chat alice "Hello there" `) {
+		t.Fatal("chat command not recognized by contextual help")
+	}
+	select {
+	case message := <-alice.ChatMessages():
+		t.Fatalf("command preview sent a message: %+v", message)
+	default:
+	}
+	beforeSend := time.Now()
+	result, err := admin.Execute(`chat ALICE "Hello there"`)
+	afterSend := time.Now()
+	if err != nil || result.Output != "Message sent to ALICE.\n" {
+		t.Fatalf("send: %q, %v", result.Output, err)
+	}
+	for _, session := range []*Session{alice, secondAlice} {
+		select {
+		case message := <-session.ChatMessages():
+			if message.From.Name != "admin" || message.From.Label != "SSH-01" || message.Text != "Hello there" ||
+				message.ShowSession || message.SentAt.Before(beforeSend) || message.SentAt.After(afterSend) {
+				t.Fatalf("unexpected message: %+v", message)
+			}
+		default:
+			t.Fatal("online session did not receive the message")
+		}
+	}
+	if _, err := alice.Execute("chat admin Multiple sessions"); err != nil {
+		t.Fatal(err)
+	}
+	if message := <-admin.ChatMessages(); !message.ShowSession || message.From.Label != "SSH-02" {
+		t.Fatalf("sender session not distinguished: %+v", message)
+	}
+	if _, err := carol.Execute("chat admin Read-only users can chat"); err != nil {
+		t.Fatalf("read-only sender: %v", err)
+	}
+	<-admin.ChatMessages()
+	if _, err := admin.Execute("chat users hello"); err != nil {
+		t.Fatalf("send to user named users: %v", err)
+	}
+	if message := <-namedUsers.ChatMessages(); message.Text != "hello" {
+		t.Fatalf("message to user named users: %+v", message)
+	}
+	for _, line := range []string{
+		`chat bob hello`, `chat alice ""`, `chat alice "\x1b[2J"`,
+		"chat alice " + strings.Repeat("x", maxChatMessageBytes+1),
+	} {
+		if _, err := admin.Execute(line); err == nil {
+			t.Errorf("invalid or offline chat accepted: %q", line)
+		}
+	}
+	for i := 0; i < 64; i++ {
+		if _, err := admin.Execute("chat alice queued"); err != nil {
+			t.Fatalf("queue message %d: %v", i, err)
+		}
+	}
+	<-alice.ChatMessages()
+	if _, err := admin.Execute("chat alice overflow"); err == nil || !strings.Contains(err.Error(), "full") {
+		t.Fatalf("full queue did not reject message: %v", err)
+	}
+	for i := 0; i < 63; i++ {
+		<-alice.ChatMessages()
+	}
+	select {
+	case message := <-alice.ChatMessages():
+		t.Fatalf("message partially delivered despite full queue: %+v", message)
+	default:
+	}
+	alice.Close()
+	secondAlice.Close()
+	if _, err := admin.Execute("chat alice offline"); err == nil || !strings.Contains(err.Error(), "not online") {
+		t.Fatalf("offline recipient: %v", err)
 	}
 }

@@ -6,6 +6,9 @@ color prompt-parentheses #b0b0b0
 color prompt-dirty #ffcc66
 color prompt-shared #ffcc66
 color prompt-symbol #55aeff
+color chat-time #4d8098
+color chat-user #ffcc66
+color chat-separator white
 color keyword #55aeff
 color heading #55c7ff
 color label #80d7ff

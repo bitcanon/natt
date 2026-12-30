@@ -349,7 +349,7 @@ func TestWriteThemeAndCompletion(t *testing.T) {
 		t.Fatalf("write theme: %q, %v", result.Output, err)
 	}
 	content, err := os.ReadFile(filename)
-	if err != nil || string(content) != "color prompt #123456\ncolor error red\n" {
+	if err != nil || string(content) != "color prompt #123456\ncolor error red\ncolor chat-separator white\n" {
 		t.Fatalf("saved theme = %q, %v", content, err)
 	}
 	if state.Running().Theme != target || state.Startup().Theme != "" {
@@ -438,6 +438,9 @@ func TestColorPreviewHelpAndReadOnly(t *testing.T) {
 		{"color file-", "file-time"},
 		{"color file-", "file-name"},
 		{"color dir", "directory-name"},
+		{"color chat-", "chat-time"},
+		{"color chat-", "chat-user"},
+		{"color chat-", "chat-separator"},
 		{"color prompt ", "bright-red"},
 		{"no color ", "prompt"},
 	} {
@@ -492,6 +495,7 @@ func TestWriteThemeMaterializesColorFallbacks(t *testing.T) {
 	for role, want := range map[string]string{
 		"file-size": "red", "file-date": "white", "file-time": "white",
 		"file-name": "blue", "directory-name": "cyan", "prompt-shared": "yellow",
+		"chat-time": "white", "chat-user": "yellow", "chat-separator": "white",
 	} {
 		if palette[role] != want || session.Colors().Color(role) != want {
 			t.Errorf("%s = %q; active %q; want %q", role, palette[role], session.Colors().Color(role), want)

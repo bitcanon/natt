@@ -119,6 +119,11 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 		return nil
 	}
 	words := strings.Fields(line)
+	if len(words) == 2 && matchesKeyword(words[0], "chat") {
+		if _, err := resolve(words[0], s.keywords()); err == nil {
+			return []Completion{{"<message>", "Message to send (omit to enter chat mode)"}}
+		}
+	}
 	if len(words) == 2 && s.mode == configMode &&
 		matchesKeyword(words[0], "ssh") && matchesKeyword(words[1], "max-sessions") {
 		return []Completion{{"<1-64>", "Maximum simultaneous SSH sessions"}}
@@ -227,6 +232,13 @@ func (s *Session) CanExecute(line string) bool {
 	words := strings.Fields(line)
 	if command, err := resolve(words[0], s.keywords()); err == nil {
 		switch command {
+		case "chat":
+			parsed, err := tokenize(line)
+			if err != nil {
+				return false
+			}
+			_, _, _, err = parseChat(parsed[1:], chatQuotedRecipient(line))
+			return err == nil
 		case "write":
 			if len(words) >= 2 && matchesKeyword(words[1], "theme") {
 				if len(words) != 3 {
@@ -317,6 +329,20 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	} else {
 		command, _ := resolve(words[0], s.keywords())
 		switch {
+		case len(words) == 2 && command == "chat":
+			choices = append(choices, Completion{"users", "List online sessions"})
+			for _, user := range s.runtime.ChatUsers() {
+				exists := false
+				for _, choice := range choices {
+					if strings.EqualFold(choice.Value, user.Name) {
+						exists = true
+						break
+					}
+				}
+				if !exists {
+					choices = append(choices, Completion{user.Name, "Chat with this user"})
+				}
+			}
 		case len(words) == 2 && command == "do":
 			choices = []Completion{{"show", keywordDescriptions["show"]}}
 		case len(words) == 2 && command == "copy":

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -137,6 +138,24 @@ func TestSSHMultipleSessionsAndLiveLimit(t *testing.T) {
 	}
 	screens[0].await("╰─ admin (SSH)")
 	screens[1].await("╰─ other (SSH)")
+	screens[1].send("show task")
+	screens[1].await("NATT# show task")
+	screens[0].send("chat other \"Can you check task 9?\"\r")
+	screens[0].await("Message sent to other.")
+	screens[1].await("admin (SSH-01)# Can you check task 9?")
+	screens[3].await("admin (SSH-01)# Can you check task 9?")
+	if display := ansi.Strip(screens[1].screen.Render()); !regexp.MustCompile(`\[\d{2}:\d{2}\] admin \(SSH-01\)# Can you check task 9\?`).MatchString(display) {
+		t.Fatalf("chat timestamp missing from screen: %q", display)
+	}
+	screens[1].await("NATT# show task")
+	screens[1].send("\x15")
+	screens[0].send("chat other\r")
+	screens[0].await("NATT(chat-other)#")
+	screens[0].send("Is this chat working?\r")
+	screens[1].await("admin (SSH-01)# Is this chat working?")
+	screens[3].await("admin (SSH-01)# Is this chat working?")
+	screens[0].send("exit\r")
+	screens[0].await("Left chat with other.")
 	screens[0].send("conf t\r")
 	screens[0].await("NATT(config)#")
 	screens[0].send("infobar top\r")

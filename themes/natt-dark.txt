@@ -5,6 +5,9 @@ color prompt-project-name #dcdcaa
 color prompt-parentheses #808080
 color prompt-dirty #d7ba7d
 color prompt-shared #d7ba7d
+color chat-time #6a737d
+color chat-user #d7ba7d
+color chat-separator white
 color prompt-symbol #569cd6
 color keyword #569cd6
 color heading #4fc1ff

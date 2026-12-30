@@ -455,6 +455,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 				session.SetBuildNumber(sourceBuild)
 				session.SetStore(store)
 				session.SetFlashStore(flash)
+				session.SetSessionLabel(status.nextSessionLabel())
 				if err := session.SetRemoteUser(conn.User()); err != nil {
 					ok = false
 					log.Printf("initialize SSH session: %v", err)
@@ -475,7 +476,6 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			if !ok {
 				return
 			}
-			session.SetSessionLabel(status.nextSessionLabel())
 			session.SetServerStatus(func() interpreter.ServerStatus { return status.snapshot(conn) })
 			input := newShellInput(session)
 			output, writer := newShellOutput(sshTerminalOutput{channel})

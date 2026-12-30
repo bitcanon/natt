@@ -62,6 +62,8 @@ type Session struct {
 	principal      string
 	localUser      string
 	sessionLabel   string
+	chatInbox      <-chan nruntime.ChatMessage
+	chatRecipient  string
 	userTheme      string
 	userPalette    map[string]string
 	store          Store
@@ -100,8 +102,20 @@ func (s *Session) StartInteractiveAuthorized(authorize func() bool) error {
 	if authorize != nil && !authorize() {
 		return fmt.Errorf("SSH credentials are no longer valid")
 	}
-	return s.runtime.RegisterInteractive(s.id)
+	name := s.actor()
+	if s.principal == "" && s.localUser != "" {
+		name = s.localUser
+	}
+	inbox, err := s.runtime.RegisterInteractive(s.id, nruntime.ResourceVisitor{Name: name, Label: s.sessionLabel})
+	if err != nil {
+		return err
+	}
+	s.chatInbox = inbox
+	return nil
 }
+
+// ChatMessages returns incoming messages for the interactive session.
+func (s *Session) ChatMessages() <-chan nruntime.ChatMessage { return s.chatInbox }
 
 // AbortInteractive releases a slot that did not become an active shell.
 func (s *Session) AbortInteractive() {
@@ -210,6 +224,10 @@ func (s *Session) PromptWithSpans() (string, []OutputSpan) {
 	case userMode:
 		label, suffix, hasSuffix = "config", "user", true
 	}
+	if s.InChat() {
+		label, suffix, hasSuffix = "chat", s.chatRecipient, true
+		suffixRole = "prompt-context"
+	}
 	dirty := ""
 	if s.runtime.Dirty() {
 		dirty = "*"
@@ -223,7 +241,7 @@ func (s *Session) PromptWithSpans() (string, []OutputSpan) {
 			out.styled("-", "prompt-separator")
 			out.styled(suffix, suffixRole)
 		}
-		if s.mode == workTaskMode {
+		if s.mode == workTaskMode && !s.InChat() {
 			out.styled("-", "prompt-separator")
 			out.styled("task", "prompt-context")
 			out.styled("-", "prompt-separator")
@@ -269,6 +287,9 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 	if s.principal != "" && auth.FindUser(s.runtime.Running(), s.principal) == nil {
 		return Result{}, fmt.Errorf("authenticated user is no longer available")
 	}
+	if s.InChat() {
+		return s.chatLine(line)
+	}
 	words, err := tokenize(line)
 	if err != nil {
 		return Result{}, err
@@ -281,6 +302,8 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		return Result{}, err
 	}
 	switch words[0] {
+	case "chat":
+		return s.chat(words[1:], chatQuotedRecipient(line))
 	case "do":
 		if len(words) < 2 {
 			return Result{}, fmt.Errorf("usage: do show [<arguments>]")
@@ -538,9 +561,12 @@ func (s *Session) keywords() []string {
 		if s.canWorkOnTasks() {
 			return s.userKeywords()
 		}
-		return []string{"show", "exit", "quit"}
+		return []string{"show", "chat", "exit", "quit"}
 	}
 	common := []string{"exit", "end"}
+	if !s.loading {
+		common = append(common, "chat")
+	}
 	if s.mode != execMode && !s.loading {
 		common = append(common, "do")
 	}
@@ -577,7 +603,7 @@ func (s *Session) keywords() []string {
 
 // userKeywords returns the commands for users who may only work on tasks.
 func (s *Session) userKeywords() []string {
-	common := []string{"exit", "end"}
+	common := []string{"exit", "end", "chat"}
 	if s.mode != execMode {
 		common = append(common, "do")
 	}

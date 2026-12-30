@@ -9,6 +9,7 @@ const (
 	ExecutableHint   = "<cr>"
 
 	usageConfigure      = "usage: configure terminal"
+	usageChat           = "usage: chat users | chat <user> [<message>]"
 	usageExit           = "usage: exit"
 	usageEnd            = "usage: end"
 	usageWrite          = "usage: write memory | write theme flash:themes/<name>.theme"
@@ -41,6 +42,7 @@ const (
 
 var keywordDescriptions = map[string]string{
 	"show":           "Show application information",
+	"chat":           "Chat with an online user or list online sessions",
 	"do":             "Run a privileged show command",
 	"exit":           "Leave the current mode",
 	"end":            "Return to privileged mode",

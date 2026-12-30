@@ -24,7 +24,7 @@ func validUserName(name string) error {
 
 // IsPasswordCommand identifies password commands so the shell does not record them.
 func (s *Session) IsPasswordCommand(line string) bool {
-	if s.mode != userMode {
+	if s.mode != userMode || s.InChat() {
 		return false
 	}
 	fields := strings.Fields(line)

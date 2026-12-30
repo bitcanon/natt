@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -114,6 +115,116 @@ func TestInfobarLeavesPromptAligned(t *testing.T) {
 	if len(lines) != 2 || strings.TrimSpace(lines[0]) != "╭─ mikael (local)" ||
 		!strings.HasPrefix(lines[1], "NATT(config)*# ") {
 		t.Fatalf("unexpected top infobar layout: %q", m.View().Content)
+	}
+}
+
+func TestChatModeInputAndPaste(t *testing.T) {
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "alice", Privilege: model.PrivilegeAdmin}}
+	state := nruntime.New(cfg)
+	sender, recipient := interpreter.New(state, "v1"), interpreter.New(state, "v1")
+	if err := recipient.SetRemoteUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []*interpreter.Session{sender, recipient} {
+		if err := session.StartInteractive(); err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+	}
+	for _, line := range []string{"conf t", "user alice"} {
+		if _, err := sender.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := shellModel{session: sender, input: newShellInput(sender)}
+	updated, _ := m.Update(tea.PasteMsg{Content: "chat alice\nunintended\n"})
+	m = updated.(shellModel)
+	if !sender.InChat() {
+		t.Fatal("paste did not enter chat")
+	}
+	select {
+	case message := <-recipient.ChatMessages():
+		t.Fatalf("paste sent an unintended message: %+v", message)
+	default:
+	}
+	m.input.SetValue("exit")
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	m.input.SetValue("chat alice")
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	if !sender.InChat() {
+		t.Fatal("chat mode not entered")
+	}
+	m.input.SetValue("password ")
+	m.input.CursorEnd()
+	updated, _ = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	if m.input.Value() != "password ?" {
+		t.Fatalf("question mark intercepted: %q", m.input.Value())
+	}
+	updated, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	if command == nil || !reflect.DeepEqual(command(), tea.Println("NATT(chat-alice)# password ?")()) ||
+		len(m.history) == 0 || m.history[len(m.history)-1] != "password ?" {
+		t.Fatal("chat message was treated as a password command")
+	}
+	select {
+	case message := <-recipient.ChatMessages():
+		if message.Text != "password ?" {
+			t.Fatalf("literal message: %+v", message)
+		}
+	default:
+		t.Fatal("literal message was not delivered")
+	}
+	recipient.Close()
+	m.input.SetValue("please retry?")
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(shellModel)
+	if !m.commandFailed || m.input.Value() != "please retry?" {
+		t.Fatalf("failed delivery lost input: %q", m.input.Value())
+	}
+	m.input.SetValue("")
+	updated, _ = m.Update(tea.PasteMsg{Content: "exit\nend\n"})
+	m = updated.(shellModel)
+	if sender.InChat() || !strings.Contains(m.input.Prompt, "(config-user)") {
+		t.Fatalf("paste executed commands after leaving chat: %q", m.input.Prompt)
+	}
+}
+
+func TestChatPreservesDraftAndDefersDuringPaging(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "v1")
+	m := shellModel{session: session, input: newShellInput(session), paging: true}
+	m.input.SetValue("show task")
+	m.input.SetCursor(4)
+	message := nruntime.ChatMessage{
+		From: nruntime.ResourceVisitor{Name: "anna", Label: "SSH-02"}, Text: "Hello",
+		SentAt: time.Date(2026, 12, 30, 16, 42, 0, 0, time.UTC),
+	}
+
+	updated, command := m.Update(chatReceivedMsg{message})
+	m = updated.(shellModel)
+	if command != nil || m.pendingChat == nil || m.input.Value() != "show task" || m.input.Position() != 4 {
+		t.Fatal("incoming chat interrupted paging or the draft")
+	}
+	updated, command = m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+	m = updated.(shellModel)
+	if command == nil || !reflect.DeepEqual(command(), tea.Println("[16:42] anna# Hello")()) ||
+		m.pendingChat != nil || m.input.Value() != "show task" || m.input.Position() != 4 {
+		t.Fatal("deferred chat was not displayed with the draft preserved")
+	}
+	m.clearing = true
+	updated, command = m.Update(chatReceivedMsg{message})
+	m = updated.(shellModel)
+	if command != nil || m.pendingChat == nil {
+		t.Fatal("chat was printed while clearing")
+	}
+	updated, command = m.Update(screenClearedMsg{})
+	m = updated.(shellModel)
+	if command == nil || !reflect.DeepEqual(command(), tea.Println("[16:42] anna# Hello")()) ||
+		m.pendingChat != nil || m.input.Value() != "show task" {
+		t.Fatal("chat was not displayed after clearing")
 	}
 }
 

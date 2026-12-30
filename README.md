@@ -92,6 +92,32 @@ Reloading or replacing running or startup configuration from flash is blocked
 while another interactive session is active, including at confirmation time.
 Saving the current running configuration remains available.
 
+## Chat
+
+Use `chat users` to list online sessions and `chat <user> <message>` to
+message an online user:
+
+```text
+NATT# chat anna "Can you check task 9?"
+Message sent to anna.
+```
+
+Use `chat <user>` without a message to enter chat mode. Each line is sent to
+that user; type `exit` to return to the previous context. Entering chat mode
+requires the recipient to be online, and an unsent line remains in the input
+if delivery fails. To open chat with a user literally named `users`, use
+`chat "users"`.
+
+Messages go to all of the recipient's active sessions. They are not stored for
+offline users; if a recipient is offline or a session's message queue is full,
+the sender receives an error and no session receives that message. Incoming
+messages appear above the prompt without changing the current input. Delivery
+is deferred while paging or clearing the screen, and messages still queued when
+a session disconnects are discarded. Any signed-in user can chat.
+Incoming messages show the time sent in the server's local time zone, for example
+`[16:42] mikael# hello`. If the sender has multiple sessions, the session label
+appears after their name.
+
 ## Terminal colors
 
 By default, NATT uses no colors. Select a theme to color prompts, help,
@@ -143,12 +169,13 @@ color priority-high bright-red
 
 Values can be `#RRGGBB`, a basic color (`black`, `red`, `green`, `yellow`,
 `blue`, `magenta`, `cyan`, `white`), or a `bright-` variant. Unspecified roles
-remain uncolored except for the file-listing fallbacks above. Supported roles are:
+remain uncolored except for the documented fallbacks. Supported roles are:
 
 - Prompt: `prompt`, `prompt-context`, `prompt-separator`,
   `prompt-project-name`, `prompt-parentheses`, `prompt-dirty`, `prompt-shared`,
   `prompt-symbol`.
 - Interface: `keyword`, `heading`, `label`, `error`, `success`.
+- Chat: `chat-time`, `chat-user`, `chat-separator`.
 - Flash listings: `file-size`, `file-date`, `file-time`, `file-name`, `directory-name`.
 - Status: `status-active`, `status-archived`, `status-completed`,
   `status-in-progress`, `status-pending`.
@@ -159,6 +186,12 @@ The `prompt-shared` color controls collaborator names and session labels in
 the status line. It falls back to `prompt-dirty` when omitted, so existing
 themes keep working. Use `color prompt-shared <value>` to preview a different
 color.
+
+Chat colors can be configured independently, for example
+`color chat-time bright-black`, `color chat-user cyan`, and
+`color chat-separator white`.
+Existing themes without these roles fall back to `file-time`, `prompt-shared`,
+and white respectively; without a theme, chat remains uncolored.
 
 Due-date roles use the server's local calendar day (or the local machine's in
 `natt shell`). Completed tasks use `due-future` when completed on or before
