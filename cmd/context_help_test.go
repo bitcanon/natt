@@ -529,7 +529,7 @@ func TestTaskContextHelpAndCompletion(t *testing.T) {
 	if got := session.Complete("show task "); !reflect.DeepEqual(got, []string{"1", "status"}) {
 		t.Fatalf("show task completion: %v", got)
 	}
-	if got := session.Complete("show task status "); !reflect.DeepEqual(got, []string{"all", "completed", "in-progress", "pending", "project", "tag"}) {
+	if got := session.Complete("show task status "); !reflect.DeepEqual(got, []string{"all", "completed", "in-progress", "mine", "pending", "project", "tag", "user"}) {
 		t.Fatalf("show task filter choices: %v", got)
 	}
 	if got := session.Complete("show task status project "); !reflect.DeepEqual(got, []string{"default", "home"}) {
@@ -594,9 +594,11 @@ func TestWorkModeContextHelpAndCompletion(t *testing.T) {
 		"  all          Show all tasks\n" +
 		"  completed    Show completed tasks\n" +
 		"  in-progress  Show tasks in progress\n" +
+		"  mine         Show tasks you own or are assigned\n" +
 		"  pending      Show pending tasks\n" +
 		"  project      Filter tasks by project\n" +
 		"  tag          Filter tasks by tag\n" +
+		"  user         Filter tasks by owner or assignee\n" +
 		"  <cr>")
 	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show task status " {
 		t.Fatal("work-mode show task status help did not show filters and <cr>")

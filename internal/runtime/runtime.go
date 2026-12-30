@@ -1,8 +1,10 @@
 package runtime
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/bitcanon/natt/internal/model"
@@ -10,6 +12,10 @@ import (
 
 // Runtime holds independent startup and running configurations in memory.
 type Runtime struct {
+	// saveMu serializes startup-config writes so an older snapshot can never
+	// replace a newer one. It is independent of mu, so readers and updaters
+	// never wait for disk I/O.
+	saveMu        sync.Mutex
 	mu            sync.RWMutex
 	startup       model.Config
 	running       model.Config
@@ -213,6 +219,91 @@ func (r *Runtime) Saved(saved model.Config) {
 	r.startup = saved.Clone()
 	r.running.Version = saved.Version
 	r.running.NextTaskID = max(r.running.NextTaskID, saved.NextTaskID)
+}
+
+// WithSaveLock runs a startup-config write while excluding other writers.
+func (r *Runtime) WithSaveLock(write func() error) error {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	return write()
+}
+
+// SaveUserWork persists running tasks and the signed-in user's own theme on
+// top of startup-config, leaving other unsaved running changes pending. The
+// snapshot is taken after acquiring the
+// save lock, so the last writer always stores the newest tasks.
+func (r *Runtime) SaveUserWork(version, user string, save func(model.Config) error) error {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	r.mu.RLock()
+	snapshot := r.startup.Clone()
+	running := r.running.Clone()
+	r.mu.RUnlock()
+	snapshot.Tasks = running.Tasks
+	snapshot.NextTaskID = max(running.NextTaskID, snapshot.NextTaskID)
+	for _, current := range running.Users {
+		if !strings.EqualFold(current.Name, user) {
+			continue
+		}
+		for i := range snapshot.Users {
+			if strings.EqualFold(snapshot.Users[i].Name, user) {
+				snapshot.Users[i].Theme = current.Theme
+			}
+		}
+	}
+	if version != "" {
+		snapshot.Version = version
+	}
+	snapshot.Normalize()
+	if err := checkTaskReferences(snapshot); err != nil {
+		return err
+	}
+	if err := save(snapshot); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.startup = snapshot.Clone()
+	r.running.Version = snapshot.Version
+	r.running.NextTaskID = max(r.running.NextTaskID, snapshot.NextTaskID)
+	return nil
+}
+
+func checkTaskReferences(cfg model.Config) error {
+	has := func(names []string, name string) bool {
+		for _, existing := range names {
+			if strings.EqualFold(existing, name) {
+				return true
+			}
+		}
+		return false
+	}
+	var projects, tags, users []string
+	for _, p := range cfg.Projects {
+		projects = append(projects, p.Name)
+	}
+	for _, t := range cfg.Tags {
+		tags = append(tags, t.Name)
+	}
+	for _, u := range cfg.Users {
+		users = append(users, u.Name)
+	}
+	for _, task := range cfg.Tasks {
+		if task.Project != "" && !has(projects, task.Project) {
+			return fmt.Errorf("project %q is not in startup-config; an administrator must run write memory", task.Project)
+		}
+		for _, tag := range task.Tags {
+			if !has(tags, tag) {
+				return fmt.Errorf("tag %q is not in startup-config; an administrator must run write memory", tag)
+			}
+		}
+		for _, user := range []string{task.Owner, task.Assignee} {
+			if user != "" && !has(users, user) {
+				return fmt.Errorf("user %q is not in startup-config; an administrator must run write memory", user)
+			}
+		}
+	}
+	return nil
 }
 
 // SetStartup updates startup-config without changing running-config.

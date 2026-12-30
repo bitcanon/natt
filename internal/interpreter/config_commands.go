@@ -68,9 +68,10 @@ func (s *Session) ConfirmDeleteProject(confirmation *ProjectDeleteConfirmation) 
 		if resultErr == nil {
 			resultErr = s.changed(before, "")
 		}
+		s.logDenied(resultErr)
 	}()
 	if s.readOnly() {
-		return Result{}, fmt.Errorf("permission denied")
+		return Result{}, fmt.Errorf("%w", errPermission)
 	}
 	if s.mode != configMode {
 		return Result{}, fmt.Errorf("projects can only be deleted in configuration mode")
@@ -124,9 +125,15 @@ func (s *Session) configure(words []string) error {
 			if err := validUserName(name); err != nil {
 				return err
 			}
+			restricted := s.readOnly()
 			err := s.runtime.Update(func(c *model.Config) error {
 				if user := auth.FindUser(*c, name); user != nil {
+					if restricted && !strings.EqualFold(user.Name, s.principal) {
+						return fmt.Errorf("%w: you can only edit your own user", errPermission)
+					}
 					name = user.Name
+				} else if restricted {
+					return fmt.Errorf("%w: administrator privilege required", errPermission)
 				} else {
 					c.Users = append(c.Users, model.User{Name: name, Privilege: model.PrivilegeReadOnly})
 				}
@@ -249,6 +256,11 @@ func (s *Session) remove(words []string) error {
 			return s.updateUsers(func(cfg *model.Config) error {
 				for i, user := range cfg.Users {
 					if strings.EqualFold(user.Name, name) {
+						for _, task := range cfg.Tasks {
+							if strings.EqualFold(task.Owner, user.Name) || strings.EqualFold(task.Assignee, user.Name) {
+								return fmt.Errorf("user %q owns or is assigned task %d; reassign it first", user.Name, task.ID)
+							}
+						}
 						cfg.Users = append(cfg.Users[:i], cfg.Users[i+1:]...)
 						return nil
 					}

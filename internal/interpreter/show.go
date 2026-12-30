@@ -43,7 +43,7 @@ func (s *Session) show(args []string) (Result, error) {
 		return Result{Output: s.displayConfig(cfg)}, nil
 	case "task":
 		if len(args) >= 2 && matchesKeyword(args[1], "status") {
-			return showTasks(cfg, args[2:], "")
+			return showTasks(cfg, args[2:], "", s.principal)
 		}
 		if len(args) != 2 {
 			return Result{}, fmt.Errorf(usageShowTask)

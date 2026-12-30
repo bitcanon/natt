@@ -1,6 +1,7 @@
 package interpreter
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -48,18 +49,20 @@ type ServerStatus struct {
 
 // Session executes commands against an in-memory runtime.
 type Session struct {
-	runtime   *nruntime.Runtime
-	mode      mode
-	name      string
-	taskID    int
-	version   string
-	build     string
-	started   time.Time
-	principal string
-	store     Store
-	flash     FlashStore
-	loading   bool
-	server    func() ServerStatus
+	runtime     *nruntime.Runtime
+	mode        mode
+	name        string
+	taskID      int
+	version     string
+	build       string
+	started     time.Time
+	principal   string
+	userTheme   string
+	userPalette map[string]string
+	store       Store
+	flash       FlashStore
+	loading     bool
+	server      func() ServerStatus
 }
 
 // New creates a command session.
@@ -91,12 +94,53 @@ func (s *Session) SetRemoteUser(name string) error {
 	return nil
 }
 
-func (s *Session) readOnly() bool {
+var errPermission = errors.New("permission denied")
+
+// role returns the session's privilege. The local console is an administrator.
+func (s *Session) role() model.Privilege {
 	if s.principal == "" {
-		return false
+		return model.PrivilegeAdmin
 	}
 	user := auth.FindUser(s.runtime.Running(), s.principal)
-	return user == nil || user.Privilege != model.PrivilegeAdmin
+	if user == nil {
+		return model.PrivilegeReadOnly
+	}
+	return user.Privilege
+}
+
+// readOnly reports that the session lacks administrator rights. Users with
+// the user privilege are also restricted here but may still edit tasks.
+func (s *Session) readOnly() bool {
+	return s.role() != model.PrivilegeAdmin
+}
+
+// canWorkOnTasks reports whether the session may create and edit tasks.
+func (s *Session) canWorkOnTasks() bool {
+	return s.role() != model.PrivilegeReadOnly
+}
+
+// authorizeTask checks task access inside a runtime update. Unowned tasks
+// are open to every user; owned tasks can be edited by their owner and
+// assignee, and deleted only by their owner. Administrators can do both.
+func (s *Session) authorizeTask(cfg *model.Config, task *model.Task, deleting bool) error {
+	if s.principal == "" {
+		return nil
+	}
+	user := auth.FindUser(*cfg, s.principal)
+	if user == nil {
+		return fmt.Errorf("%w: authenticated user is unavailable", errPermission)
+	}
+	switch user.Privilege {
+	case model.PrivilegeAdmin:
+		return nil
+	case model.PrivilegeUser:
+		if task.Owner == "" || strings.EqualFold(task.Owner, user.Name) ||
+			!deleting && strings.EqualFold(task.Assignee, user.Name) {
+			return nil
+		}
+		return fmt.Errorf("%w: task %d is owned by %s", errPermission, task.ID, task.Owner)
+	}
+	return errPermission
 }
 
 // Prompt returns the current mode and unsaved-state indicator.
@@ -175,6 +219,7 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		if resultErr == nil && !s.loading && !skipChanges {
 			resultErr = s.changed(before, line)
 		}
+		s.logDenied(resultErr)
 	}()
 	if s.principal != "" && auth.FindUser(s.runtime.Running(), s.principal) == nil {
 		return Result{}, fmt.Errorf("authenticated user is no longer available")
@@ -296,6 +341,9 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 			if err != nil {
 				return Result{}, err
 			}
+			if kind != "task" && s.readOnly() {
+				return Result{}, fmt.Errorf("%w: administrator privilege required", errPermission)
+			}
 			if kind == "task" {
 				return s.requestDeleteTask(words[2:])
 			}
@@ -401,6 +449,9 @@ func resolve(word string, choices []string) (string, error) {
 
 func (s *Session) keywords() []string {
 	if s.readOnly() {
+		if s.canWorkOnTasks() {
+			return s.userKeywords()
+		}
 		return []string{"show", "exit", "quit"}
 	}
 	common := []string{"exit", "end"}
@@ -423,12 +474,12 @@ func (s *Session) keywords() []string {
 	case tagMode:
 		return append(common, "description", "no")
 	case userMode:
-		return append(common, "privilege", "password", "ssh-key", "no")
+		return append(common, "privilege", "password", "ssh-key", "theme", "no")
 	case taskMode, workTaskMode:
 		if !s.loading {
 			common = append(common, "show")
 		}
-		return append(common, "title", "project", "tag", "status", "priority", "due", "completed-date", "url", "ticket-id", "notes", "no")
+		return append(common, "title", "project", "tag", "status", "priority", "due", "completed-date", "url", "ticket-id", "notes", "assign", "owner", "no")
 	case workProjectMode:
 		if strings.EqualFold(s.name, "default") {
 			return append(common, "show", "task")
@@ -436,4 +487,32 @@ func (s *Session) keywords() []string {
 		return append(common, "show", "task", "description", "status", "color", "no")
 	}
 	return common
+}
+
+// userKeywords returns the commands for users who may only work on tasks.
+func (s *Session) userKeywords() []string {
+	common := []string{"exit", "end"}
+	if s.mode != execMode {
+		common = append(common, "do")
+	}
+	switch s.mode {
+	case execMode:
+		return append(common, "show", "configure", "use", "quit")
+	case configMode:
+		return append(common, "task", "user", "no")
+	case userMode:
+		return append(common, "theme", "no")
+	case taskMode, workTaskMode:
+		return append(common, "show", "title", "project", "tag", "status", "priority", "due", "completed-date", "url", "ticket-id", "notes", "assign", "no")
+	case workProjectMode:
+		return append(common, "show", "task")
+	}
+	return common
+}
+
+// logDenied records permission failures without altering the command result.
+func (s *Session) logDenied(err error) {
+	if errors.Is(err, errPermission) && !s.loading {
+		_ = s.event("DENIED", err.Error())
+	}
 }

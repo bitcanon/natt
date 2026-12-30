@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 )
 
@@ -111,6 +112,16 @@ func (s *Session) changed(before model.Config, command string) error {
 		if !reflect.DeepEqual(old, task) {
 			messages = append(messages, fmt.Sprintf("Task %d updated", task.ID))
 		}
+		if old.Assignee != task.Assignee {
+			if task.Assignee == "" {
+				messages = append(messages, fmt.Sprintf("Task %d unassigned from %q", task.ID, old.Assignee))
+			} else {
+				messages = append(messages, fmt.Sprintf("Task %d assigned to %q", task.ID, task.Assignee))
+			}
+		}
+		if old.Owner != task.Owner {
+			messages = append(messages, fmt.Sprintf("Task %d owner changed from %q to %q", task.ID, old.Owner, task.Owner))
+		}
 		if old.Project != task.Project {
 			messages = append(messages, fmt.Sprintf("Task %d project changed from %q to %q", task.ID, taskProject(old), taskProject(task)))
 		}
@@ -132,6 +143,30 @@ func (s *Session) changed(before model.Config, command string) error {
 		if err := s.event("CONFIG", message); err != nil {
 			return fmt.Errorf("configuration changed but logging failed: %w", err)
 		}
+	}
+	return s.autosaveUserWork(before, after)
+}
+
+// autosaveUserWork persists task changes and personal theme changes made by
+// users, who cannot run write memory. Other unsaved running changes stay
+// pending for an administrator.
+func (s *Session) autosaveUserWork(before, after model.Config) error {
+	if s.principal == "" || s.store == nil || s.role() != model.PrivilegeUser {
+		return nil
+	}
+	tasksChanged := !reflect.DeepEqual(before.Tasks, after.Tasks) || before.NextTaskID != after.NextTaskID
+	themeChanged := false
+	if old, now := auth.FindUser(before, s.principal), auth.FindUser(after, s.principal); old != nil && now != nil {
+		themeChanged = old.Theme != now.Theme
+	}
+	if !tasksChanged && !themeChanged {
+		return nil
+	}
+	if err := s.runtime.SaveUserWork(s.version, s.principal, s.store.Save); err != nil {
+		return fmt.Errorf("changes applied but not saved: %w", err)
+	}
+	if err := s.event("SAVE", "User changes saved"); err != nil {
+		return fmt.Errorf("changes saved but logging failed: %w", err)
 	}
 	return nil
 }
