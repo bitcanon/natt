@@ -171,12 +171,12 @@ func (s *Session) writeMemory() (Result, error) {
 	if s.store == nil {
 		return Result{}, fmt.Errorf("startup-config storage is unavailable")
 	}
-	cfg := s.runtime.Running()
-	if _, err := s.themePalette(cfg.Theme); err != nil {
-		return Result{}, err
-	}
-	cfg.Version = s.version
 	err := s.runtime.WithSaveLock(func() error {
+		cfg := s.runtime.Running()
+		if _, err := s.themePalette(cfg.Theme); err != nil {
+			return err
+		}
+		cfg.Version = s.version
 		cfg.NextTaskID = max(cfg.NextTaskID, s.runtime.Startup().NextTaskID)
 		if err := s.store.Save(cfg); err != nil {
 			return err
@@ -221,6 +221,9 @@ func (s *Session) copyConfig(args []string) (Result, error) {
 	}
 	if s.flash == nil {
 		return Result{}, fmt.Errorf("flash storage is unavailable")
+	}
+	if (copy.running || copy.restore) && s.runtime.OtherInteractive(s.id) {
+		return Result{}, fmt.Errorf("configuration replacement is unavailable while other sessions are active")
 	}
 	if copy.running {
 		cfg, err := s.flash.Load(copy.name)
@@ -390,6 +393,7 @@ func (s *Session) deleteFlash(args []string) (Result, error) {
 
 // ConfirmFlash executes a confirmed flash operation.
 func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, resultErr error) {
+	defer s.runtime.LockCommands()()
 	before := s.runtime.Running()
 	defer func() {
 		if resultErr == nil {
@@ -401,6 +405,9 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 	}
 	if s.flash == nil || confirmation == nil {
 		return Result{}, fmt.Errorf("flash confirmation is unavailable")
+	}
+	if (confirmation.action == flashLoadRunning || confirmation.action == flashRestore) && s.runtime.OtherInteractive(s.id) {
+		return Result{}, fmt.Errorf("configuration replacement is unavailable while other sessions are active")
 	}
 	switch confirmation.action {
 	case flashOverwrite:

@@ -255,7 +255,7 @@ func testSSHClient(t *testing.T, binary, home string) {
 				visible := false
 				for row, line := range lines {
 					if col := strings.Index(line, "NATT# "); col >= 0 {
-						cell := screen.CellAt(col+len("NATT# "), row)
+						cell := screen.CellAt(ansi.StringWidth(line[:col])+len("NATT# "), row)
 						visible = cell != nil && cell.Style.Attrs&uv.AttrReverse != 0
 						if visible {
 							break

@@ -45,6 +45,102 @@ func TestPromptSpansHandleProjectNames(t *testing.T) {
 	})
 }
 
+func TestSharedResourceStatusAndColor(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "Å(home)-lab", Status: model.ProjectActive}}
+	cfg.Tasks = []model.Task{{ID: 42, Title: "example", Project: "Å(home)-lab", Status: model.TaskPending}}
+	cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin}, {Name: "anna", Privilege: model.PrivilegeAdmin}}
+	r := nruntime.New(cfg)
+	r.SetTheme("", map[string]string{"prompt-dirty": "yellow"})
+	first, second := remoteSession(t, r, "admin"), remoteSession(t, r, "anna")
+	first.SetSessionLabel("SSH-01")
+	second.SetSessionLabel("SSH-02")
+	defer first.Close()
+	defer second.Close()
+	execute(t, first, `use project "å(home)-lab"`)
+	if got := first.Prompt(); got != "NATT(project-Å(home)-lab)# " {
+		t.Fatalf("unshared prompt: %q", got)
+	}
+	if got := first.Status().Text; got != "admin (SSH)" {
+		t.Fatalf("unshared status: %q", got)
+	}
+	execute(t, second, `use project "Å(home)-lab"`)
+	info := first.Status()
+	status, spans := info.Text, info.Spans
+	if status != "admin (SSH) - with anna (SSH-02)" {
+		t.Fatalf("shared project status: %q", status)
+	}
+	found := false
+	for _, span := range spans {
+		if span.Role == "prompt-shared" && status[span.Start:span.End] == "anna" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing collaborator color span: %+v", spans)
+	}
+	third := remoteSession(t, r, "anna")
+	third.SetSessionLabel("SSH-03")
+	defer third.Close()
+	execute(t, third, `use project "Å(home)-lab"`)
+	if got := first.Status().Text; got != "admin (SSH) - with anna (SSH-02), anna (SSH-03)" {
+		t.Fatalf("multiple sessions of the same user: %q", got)
+	}
+	execute(t, first, "description example")
+	if got := second.Status().Text; got != "anna (SSH) - locked by admin (SSH-01) - with anna (SSH-03)" {
+		t.Fatalf("project lock and other visitors: %q", got)
+	}
+	third.Close()
+	if got := first.Colors().Color("prompt-shared"); got != "yellow" {
+		t.Fatalf("fallback color = %q", got)
+	}
+	execute(t, first, "task 42")
+	if got := first.Status().Text; got != "admin (SSH) - editing task 42" {
+		t.Fatalf("task editor status without visitors: %q", got)
+	}
+	execute(t, second, "task 42")
+	if got := first.Status().Text; got != "admin (SSH) - editing task 42 - viewed by anna (SSH-02)" {
+		t.Fatalf("task editor status: %q", got)
+	}
+	if got := second.Status().Text; got != "anna (SSH) - locked by admin (SSH-01)" {
+		t.Fatalf("task viewer status: %q", got)
+	}
+	if got := second.Prompt(); got != "NATT(project-Å(home)-lab-task-42)*# " {
+		t.Fatalf("task prompt contains status: %q", got)
+	}
+	control := New(r, "v1")
+	execute(t, control, "conf t", "color prompt-shared bright-red")
+	if got := first.Colors().Color("prompt-shared"); got != "bright-red" {
+		t.Fatalf("custom color = %q", got)
+	}
+	execute(t, control, "no color prompt-shared")
+	if got := first.Colors().Color("prompt-shared"); got != "yellow" {
+		t.Fatalf("reset color = %q", got)
+	}
+	execute(t, first, "exit")
+	if got := second.Status().Text; got != "anna (SSH) - reopen to edit" {
+		t.Fatalf("task status after lock release: %q", got)
+	}
+	second.Close()
+	if got := first.Status().Text; got != "admin (SSH)" {
+		t.Fatalf("project status after other session left: %q", got)
+	}
+}
+
+func TestStatusOmitsHostnameAfterRename(t *testing.T) {
+	cfg := model.Default()
+	cfg.Hostname = "LAB"
+	s := New(nruntime.New(cfg), "v1")
+	s.SetLocalUser("mikael")
+	if got := s.Status().Text; got != "mikael (local)" || s.Prompt() != "LAB# " {
+		t.Fatalf("initial status %q, prompt %q", got, s.Prompt())
+	}
+	execute(t, s, "conf t", "hostname EDGE", "end")
+	if got := s.Status().Text; got != "mikael (local)" || s.Prompt() != "EDGE*# " {
+		t.Fatalf("renamed status %q, prompt %q", got, s.Prompt())
+	}
+}
+
 func TestDueRolesUseLocalCalendarDates(t *testing.T) {
 	now := time.Date(2027, time.January, 1, 0, 1, 0, 0, time.FixedZone("test", 14*60*60))
 	for _, tc := range []struct {

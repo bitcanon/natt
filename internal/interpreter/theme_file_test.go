@@ -459,13 +459,13 @@ func TestColorPreviewHelpAndReadOnly(t *testing.T) {
 	}
 }
 
-func TestWriteThemeMaterializesListingFallbacks(t *testing.T) {
+func TestWriteThemeMaterializesColorFallbacks(t *testing.T) {
 	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
 	if err := flash.EnsureThemes(); err != nil {
 		t.Fatal(err)
 	}
 	if err := flash.SaveTheme("flash:themes/legacy.theme", map[string]string{
-		"label": "white", "keyword": "blue", "heading": "cyan",
+		"label": "white", "keyword": "blue", "heading": "cyan", "prompt-dirty": "yellow",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +491,7 @@ func TestWriteThemeMaterializesListingFallbacks(t *testing.T) {
 	}
 	for role, want := range map[string]string{
 		"file-size": "red", "file-date": "white", "file-time": "white",
-		"file-name": "blue", "directory-name": "cyan",
+		"file-name": "blue", "directory-name": "cyan", "prompt-shared": "yellow",
 	} {
 		if palette[role] != want || session.Colors().Color(role) != want {
 			t.Errorf("%s = %q; active %q; want %q", role, palette[role], session.Colors().Color(role), want)

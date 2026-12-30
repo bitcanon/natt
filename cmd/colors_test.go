@@ -39,6 +39,15 @@ func TestColorRendering(t *testing.T) {
 	if got := renderSpans(text, spans, colors, colorprofile.NoTTY); got != text {
 		t.Fatalf("unsupported terminal: %q", got)
 	}
+	marker := []interpreter.OutputSpan{{Start: 0, End: 1, Role: "prompt-shared"}}
+	markerColors := model.Colors{Palette: map[string]string{"prompt-dirty": "yellow"}}
+	if got := renderSpans("@", marker, markerColors, colorprofile.TrueColor); got != "\x1b[33m@\x1b[0m" {
+		t.Fatalf("shared marker fallback: %q", got)
+	}
+	markerColors.Palette["prompt-shared"] = "red"
+	if got := renderSpans("@", marker, markerColors, colorprofile.TrueColor); got != "\x1b[31m@\x1b[0m" {
+		t.Fatalf("shared marker custom color: %q", got)
+	}
 	colors.Palette["status-pending"] = "bright-magenta"
 	if got := renderSpans(text, spans, colors, colorprofile.ANSI); got != "\x1b[95mpending\x1b[0m completed in a title" {
 		t.Fatalf("bright color output: %q", got)
@@ -231,8 +240,8 @@ func TestCustomThemeColorsPromptAndOutput(t *testing.T) {
 	m := shellModel{session: session, input: newShellInput(session), colorProfile: colorprofile.ANSI}
 	m.syncPromptStyle()
 	want := "\x1b[35mNATT\x1b[0m\x1b[37m(\x1b[0m\x1b[94mproject\x1b[0m\x1b[31m-\x1b[0m\x1b[95mhome\x1b[0m\x1b[37m)\x1b[0m\x1b[33m*\x1b[0m\x1b[32m#\x1b[0m "
-	if got := m.View().Content; !strings.HasPrefix(got, want) {
-		t.Fatalf("prompt segments: %q, want prefix %q", got, want)
+	if got := m.View().Content; !strings.Contains(got, want) {
+		t.Fatalf("prompt segments: %q, want %q", got, want)
 	}
 	if got := colorText("completed", "status-completed", session.Colors(), colorprofile.ANSI); got != "\x1b[31mcompleted\x1b[0m" {
 		t.Fatalf("custom output color: %q", got)

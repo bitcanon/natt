@@ -3,7 +3,7 @@ package model
 import "slices"
 
 var colorRoles = []string{
-	"prompt", "prompt-context", "prompt-separator", "prompt-project-name", "prompt-parentheses", "prompt-dirty", "prompt-symbol", "keyword", "heading", "label", "error", "success",
+	"prompt", "prompt-context", "prompt-separator", "prompt-project-name", "prompt-parentheses", "prompt-dirty", "prompt-shared", "prompt-symbol", "keyword", "heading", "label", "error", "success",
 	"status-active", "status-archived", "status-completed", "status-in-progress", "status-pending",
 	"task-id", "priority-high", "priority-normal", "priority-low", "due-overdue", "due-today", "due-future",
 	"file-size", "file-date", "file-time", "file-name", "directory-name",
@@ -28,6 +28,8 @@ func (c Colors) Color(role string) string {
 		return color
 	}
 	switch role {
+	case "prompt-shared":
+		return c.Palette["prompt-dirty"]
 	case "file-size", "file-date", "file-time":
 		return c.Palette["label"]
 	case "file-name":

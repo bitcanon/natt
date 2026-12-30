@@ -76,6 +76,157 @@ func TestHostKeysArePersistentAndVerified(t *testing.T) {
 	}
 }
 
+func TestSSHMultipleSessionsAndLiveLimit(t *testing.T) {
+	hostKey, userKey := testSigner(t), testSigner(t)
+	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(userKey.PublicKey())))
+	cfg := model.Default()
+	cfg.Version = "test"
+	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}
+	cfg.Tasks = []model.Task{{ID: 42, Title: "Example", Project: "home", Status: model.TaskPending, Priority: model.PriorityNormal}}
+	cfg.NextTaskID = 43
+	cfg.Users = []model.User{
+		{Name: "admin", Privilege: model.PrivilegeAdmin, SSHKeys: []string{key}},
+		{Name: "other", Privilege: model.PrivilegeAdmin, SSHKeys: []string{key}},
+	}
+	state := nruntime.New(cfg)
+	store := storage.File{Path: filepath.Join(t.TempDir(), "startup.config")}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- serveSSH(ctx, listener, state, store, flash, hostKey) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-serverDone:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("SSH server did not stop")
+		}
+	}()
+	dial := func(user string) *ssh.Client {
+		t.Helper()
+		client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+			User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(userKey)}, Timeout: 5 * time.Second,
+			HostKeyCallback: ssh.FixedHostKey(hostKey.PublicKey()),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	admin, other := dial("admin"), dial("other")
+	defer admin.Close()
+	defer other.Close()
+	screens := []*testSSHScreen{
+		openTestSSHScreen(t, admin, "xterm"),
+		openTestSSHScreen(t, other, "xterm"),
+		openTestSSHScreen(t, admin, "xterm"),
+		openTestSSHScreen(t, other, "xterm"),
+	}
+	for _, screen := range screens {
+		screen.await("NATT#")
+	}
+	screens[0].await("╰─ admin (SSH)")
+	screens[1].await("╰─ other (SSH)")
+	screens[0].send("conf t\r")
+	screens[0].await("NATT(config)#")
+	screens[0].send("infobar top\r")
+	screens[0].await("╭─ admin (SSH)")
+	screens[0].awaitCursorBlink("NATT(config)*# ")
+	screens[2].await("╭─ admin (SSH)")
+	screens[1].await("╰─ other (SSH)")
+	screens[0].send("infobar bottom\r")
+	screens[0].await("╰─ admin (SSH)")
+	screens[0].awaitCursorBlink("NATT(config)# ")
+	screens[2].await("╰─ admin (SSH)")
+	screens[0].send("end\r")
+	screens[0].await("NATT#")
+	screens[0].send("use project home\r")
+	screens[0].await("NATT(project-home)#")
+	screens[1].send("use project home\r")
+	screens[1].await("Project \"home\" is also open by admin.")
+	screens[1].await("other (SSH) - with admin (SSH-01)")
+	screens[0].await("admin (SSH) - with other (SSH-02)")
+	screens[0].send("task 42\r")
+	screens[0].await("NATT(project-home-task-42)#")
+	screens[1].send("task 42\r")
+	screens[1].await("other (SSH) - locked by admin (SSH-01)")
+	screens[0].await("admin (SSH) - editing task 42 - viewed by other (SSH-02)")
+	screens[1].send("exit\r")
+	screens[1].send("exit\r")
+	screens[0].send("exit\r")
+	screens[0].await("NATT(project-home)#")
+	screens[0].send("exit\r")
+	rejected := func() {
+		t.Helper()
+		session, err := admin.NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		if err := session.RequestPty("xterm", 24, 80, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.Shell(); err == nil {
+			t.Fatal("shell accepted above the configured session limit")
+		}
+	}
+	rejected()
+	screens[0].send("configure terminal\r")
+	screens[0].await("NATT(config)#")
+	screens[0].send("ssh max-sessions 5\r")
+	deadline := time.Now().Add(5 * time.Second)
+	for state.Running().SSHMaxSessions != 5 {
+		if time.Now().After(deadline) {
+			t.Fatal("live session limit was not updated")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	fifth := openTestSSHScreen(t, admin, "xterm")
+	fifth.await("NATT*#")
+	screens[0].send("ssh max-sessions 2\r")
+	deadline = time.Now().Add(5 * time.Second)
+	for state.Running().SSHMaxSessions != 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("live session limit was not updated")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	fifth.send("show status\r")
+	fifth.await("Hostname: NATT")
+	rejected()
+	for _, screen := range screens[1:] {
+		screen.send("exit\r")
+		screen.wait(t)
+	}
+	rejected()
+	if err := fifth.session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for state.InteractiveCount() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("abrupt disconnect did not release its session slot")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	reused := openTestSSHScreen(t, other, "xterm")
+	reused.await("NATT*#")
+	reused.send("exit\r")
+	reused.wait(t)
+	screens[0].send("end\rexit\r")
+	screens[0].wait(t)
+}
+
 func TestSSHServerSessions(t *testing.T) {
 	hostKey, userKey := testSigner(t), testSigner(t)
 	adminHash, err := auth.HashPassword("administrator password")
@@ -88,6 +239,7 @@ func TestSSHServerSessions(t *testing.T) {
 	}
 	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(userKey.PublicKey())))
 	cfg := model.Default()
+	cfg.SSHMaxSessions = 1
 	cfg.Version = "test"
 	cfg.Users = []model.User{
 		{Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: adminHash},
@@ -404,7 +556,7 @@ func TestSSHServerSessions(t *testing.T) {
 	screen.send("show run\r")
 	screen.await("--More--")
 	screen.await("hostname NATT")
-	screen.send("\r\r\r\r\r\r")
+	screen.send("\r\r\r\r\r\r\r")
 	screen.await("user admin")
 	if strings.Contains(ansi.Strip(screen.screen.Render()), "privilege admin") {
 		t.Fatal("Enter skipped lines in running configuration")
@@ -484,7 +636,9 @@ func (s *testSSHScreen) awaitOnly(text string) {
 	defer ticker.Stop()
 	for {
 		display := ansi.Strip(s.screen.Render())
-		if strings.HasPrefix(display, text) && strings.TrimSpace(display) == text {
+		lines := strings.Split(strings.TrimSpace(display), "\n")
+		if len(lines) == 2 && strings.TrimSpace(lines[0]) == text &&
+			strings.HasPrefix(strings.TrimSpace(lines[1]), "╰─ ") {
 			return
 		}
 		select {
@@ -508,7 +662,7 @@ func (s *testSSHScreen) awaitCursorBlink(prompt string) {
 			if col < 0 {
 				continue
 			}
-			cell := s.screen.CellAt(col+len(prompt), row)
+			cell := s.screen.CellAt(ansi.StringWidth(line[:col])+ansi.StringWidth(prompt), row)
 			reversed := cell != nil && cell.Style.Attrs&uv.AttrReverse != 0
 			if reversed {
 				visible = true
@@ -534,7 +688,7 @@ func (s *testSSHScreen) awaitColored(text string) {
 		for row, line := range strings.Split(display, "\n") {
 			col := strings.Index(line, text)
 			if col >= 0 {
-				if cell := s.screen.CellAt(col, row); cell != nil && cell.Style.Fg == ansi.Cyan {
+				if cell := s.screen.CellAt(ansi.StringWidth(line[:col]), row); cell != nil && cell.Style.Fg == ansi.Cyan {
 					return
 				}
 			}
@@ -561,7 +715,7 @@ func (s *testSSHScreen) awaitPromptColors(prompt string, colors map[int]ansi.Bas
 			}
 			matches := true
 			for offset, color := range colors {
-				cell := s.screen.CellAt(col+offset, row)
+				cell := s.screen.CellAt(ansi.StringWidth(line[:col])+offset, row)
 				if cell == nil || cell.Style.Fg != color {
 					matches = false
 					break

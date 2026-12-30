@@ -4,6 +4,7 @@ color prompt-separator #eceff4
 color prompt-project-name #a3be8c
 color prompt-parentheses #eceff4
 color prompt-dirty #ebcb8b
+color prompt-shared #ebcb8b
 color prompt-symbol #8fbcbb
 color keyword #81a1c1
 color heading #88c0d0

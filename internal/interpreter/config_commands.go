@@ -32,12 +32,20 @@ func (s *Session) requestDeleteProject(words []string) (Result, error) {
 	if len(words) != 1 {
 		return Result{}, fmt.Errorf(usageNoResource)
 	}
+	if err := s.requireUnlocked(projectResource(words[0]), fmt.Sprintf("project %q", words[0])); err != nil {
+		return Result{}, err
+	}
 	cfg := s.runtime.Running()
 	for _, project := range cfg.Projects {
 		if !strings.EqualFold(project.Name, words[0]) {
 			continue
 		}
 		ids := projectTaskIDs(cfg, project.Name)
+		for _, id := range ids {
+			if err := s.requireUnlocked(taskResource(id), fmt.Sprintf("task %d", id)); err != nil {
+				return Result{}, err
+			}
+		}
 		if len(ids) == 0 {
 			return Result{}, s.remove([]string{"project", project.Name})
 		}
@@ -63,6 +71,7 @@ func (s *Session) requestDeleteProject(words []string) (Result, error) {
 
 // ConfirmDeleteProject deletes a project and its listed tasks after confirmation.
 func (s *Session) ConfirmDeleteProject(confirmation *ProjectDeleteConfirmation) (result Result, resultErr error) {
+	defer s.runtime.LockCommands()()
 	before := s.runtime.Running()
 	defer func() {
 		if resultErr == nil {
@@ -78,6 +87,14 @@ func (s *Session) ConfirmDeleteProject(confirmation *ProjectDeleteConfirmation) 
 	}
 	if confirmation == nil {
 		return Result{}, fmt.Errorf("project deletion confirmation is unavailable")
+	}
+	if err := s.requireUnlocked(projectResource(confirmation.name), fmt.Sprintf("project %q", confirmation.name)); err != nil {
+		return Result{}, err
+	}
+	for _, id := range confirmation.taskIDs {
+		if err := s.requireUnlocked(taskResource(id), fmt.Sprintf("task %d", id)); err != nil {
+			return Result{}, err
+		}
 	}
 	err := s.runtime.Update(func(cfg *model.Config) error {
 		for i, project := range cfg.Projects {
@@ -116,6 +133,9 @@ func (s *Session) configure(words []string) error {
 		return s.configureUser(words)
 	}
 	if s.mode == configMode {
+		if words[0] == "infobar" {
+			return s.configureInfobar(words[1:], s.principal)
+		}
 		if len(words) != 2 || strings.TrimSpace(words[1]) == "" {
 			return fmt.Errorf(usageName, words[0])
 		}
@@ -196,41 +216,47 @@ func (s *Session) configure(words []string) error {
 }
 
 func (s *Session) setField(field, value string) error {
-	return s.runtime.Update(func(c *model.Config) error {
-		if s.mode == projectMode || s.mode == workProjectMode {
-			for i := range c.Projects {
-				p := &c.Projects[i]
-				if strings.EqualFold(p.Name, s.name) {
-					switch field {
-					case "description":
-						p.Description = value
-					case "color":
-						p.Color = value
-					case "status":
-						status, err := resolve(value, []string{"active", "completed", "archived"})
-						if err != nil {
-							return fmt.Errorf("invalid status %q; expected active, completed, or archived", value)
+	change := func() error {
+		return s.runtime.Update(func(c *model.Config) error {
+			if s.mode == projectMode || s.mode == workProjectMode {
+				for i := range c.Projects {
+					p := &c.Projects[i]
+					if strings.EqualFold(p.Name, s.name) {
+						switch field {
+						case "description":
+							p.Description = value
+						case "color":
+							p.Color = value
+						case "status":
+							status, err := resolve(value, []string{"active", "completed", "archived"})
+							if err != nil {
+								return fmt.Errorf("invalid status %q; expected active, completed, or archived", value)
+							}
+							p.Status = model.ProjectStatus(status)
+						default:
+							return fmt.Errorf("unknown project field %q", field)
 						}
-						p.Status = model.ProjectStatus(status)
-					default:
-						return fmt.Errorf("unknown project field %q", field)
+						return nil
 					}
-					return nil
+				}
+			} else if s.mode == tagMode {
+				for i := range c.Tags {
+					if strings.EqualFold(c.Tags[i].Name, s.name) {
+						if field != "description" {
+							return fmt.Errorf("unknown tag field %q", field)
+						}
+						c.Tags[i].Description = value
+						return nil
+					}
 				}
 			}
-		} else if s.mode == tagMode {
-			for i := range c.Tags {
-				if strings.EqualFold(c.Tags[i].Name, s.name) {
-					if field != "description" {
-						return fmt.Errorf("unknown tag field %q", field)
-					}
-					c.Tags[i].Description = value
-					return nil
-				}
-			}
-		}
-		return fmt.Errorf("selected resource %q does not exist", s.name)
-	})
+			return fmt.Errorf("selected resource %q does not exist", s.name)
+		})
+	}
+	if s.mode == projectMode || s.mode == workProjectMode {
+		return s.withProjectEdit(change)
+	}
+	return change()
 }
 
 func (s *Session) remove(words []string) error {
@@ -321,6 +347,14 @@ func (s *Session) renameProject(words []string) error {
 		return err
 	}
 	old, name := words[1], words[2]
+	if err := s.requireUnlocked(projectResource(old), fmt.Sprintf("project %q", old)); err != nil {
+		return err
+	}
+	for _, id := range projectTaskIDs(s.runtime.Running(), old) {
+		if err := s.requireUnlocked(taskResource(id), fmt.Sprintf("task %d", id)); err != nil {
+			return err
+		}
+	}
 	if strings.TrimSpace(name) == "" || strings.EqualFold(name, "default") {
 		return fmt.Errorf("invalid or reserved project name %q", name)
 	}

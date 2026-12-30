@@ -99,13 +99,51 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 					if strings.TrimSpace(rows[y]) == "" {
 						continue
 					}
-					cell := screen.CellAt(len(prompt), y)
-					return strings.TrimSpace(rows[y]) == strings.TrimSpace(prompt) &&
+					if !strings.HasPrefix(strings.TrimSpace(rows[y]), "╰─ ") || y == 0 {
+						return false
+					}
+					cell := screen.CellAt(ansi.StringWidth(prompt), y-1)
+					return strings.TrimSpace(rows[y-1]) == strings.TrimSpace(prompt) &&
 						cell != nil && cell.Style.Attrs&uv.AttrReverse != 0
 				}
 				return false
 			}
 			waitFor("initial prompt", func(display string) bool {
+				return activePrompt(display, "NATT# ")
+			})
+			if _, err := io.WriteString(stdin, "conf t\r"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor("configuration prompt", func(display string) bool {
+				return activePrompt(display, "NATT(config)# ")
+			})
+			if _, err := io.WriteString(stdin, "infobar top\r"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor("top infobar and prompt cursor", func(display string) bool {
+				rows := strings.Split(display, "\n")
+				for y := len(rows) - 1; y > 0; y-- {
+					if strings.TrimSpace(rows[y]) == "" {
+						continue
+					}
+					prompt := "NATT(config)*# "
+					cell := screen.CellAt(ansi.StringWidth(prompt), y)
+					return strings.TrimSpace(rows[y]) == strings.TrimSpace(prompt) &&
+						strings.HasPrefix(strings.TrimSpace(rows[y-1]), "╭─ ") &&
+						cell != nil && cell.Style.Attrs&uv.AttrReverse != 0
+				}
+				return false
+			})
+			if _, err := io.WriteString(stdin, "infobar bottom\r"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor("bottom infobar and prompt cursor", func(display string) bool {
+				return activePrompt(display, "NATT(config)# ")
+			})
+			if _, err := io.WriteString(stdin, "end\r"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor("prompt after configuration", func(display string) bool {
 				return activePrompt(display, "NATT# ")
 			})
 			if _, err := io.WriteString(stdin, "show task status\r"); err != nil {
@@ -150,7 +188,7 @@ func testLongOutputPrompt(t *testing.T, binary, home string) {
 			}
 			waitFor("configuration end and prompt", func(display string) bool {
 				rows := strings.Split(strings.TrimSpace(display), "\n")
-				return len(rows) >= 2 && strings.TrimSpace(rows[len(rows)-2]) == "end" &&
+				return len(rows) >= 3 && strings.TrimSpace(rows[len(rows)-3]) == "end" &&
 					activePrompt(display, "NATT# ")
 			})
 

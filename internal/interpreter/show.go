@@ -219,6 +219,8 @@ var runningConfigSections = []Completion{
 	{"logging", "Show logging configuration"},
 	{"next-task-id", "Show the next task ID"},
 	{"project", "Show project configuration"},
+	{"infobar", "Show local console infobar configuration"},
+	{"ssh", "Show SSH server configuration"},
 	{"tag", "Show tag configuration"},
 	{"task", "Show task configuration"},
 	{"theme", "Show the selected theme"},

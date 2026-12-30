@@ -25,6 +25,7 @@ import (
 	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/config"
 	"github.com/bitcanon/natt/internal/interpreter"
+	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
 	"golang.org/x/crypto/ssh"
@@ -102,11 +103,20 @@ type authAttempts struct {
 }
 
 type sshServerStatus struct {
-	mu       sync.RWMutex
-	started  time.Time
-	listen   string
-	clients  map[*ssh.ServerConn]struct{}
-	sessions chan struct{}
+	mu          sync.RWMutex
+	started     time.Time
+	listen      string
+	clients     map[*ssh.ServerConn]struct{}
+	state       *nruntime.Runtime
+	connections int
+	sessionSeq  uint64
+}
+
+func (s *sshServerStatus) nextSessionLabel() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessionSeq++
+	return fmt.Sprintf("SSH-%02d", s.sessionSeq)
 }
 
 func (s *sshServerStatus) snapshot(current *ssh.ServerConn) interpreter.ServerStatus {
@@ -114,7 +124,7 @@ func (s *sshServerStatus) snapshot(current *ssh.ServerConn) interpreter.ServerSt
 	defer s.mu.RUnlock()
 	status := interpreter.ServerStatus{
 		Started: s.started, ListenAddress: s.listen, LocalAddress: current.LocalAddr().String(),
-		ActiveSessions: len(s.sessions), SessionLimit: cap(s.sessions),
+		ActiveSessions: s.state.InteractiveCount(), SessionLimit: s.state.Running().SSHMaxSessions,
 	}
 	for conn := range s.clients {
 		status.Clients = append(status.Clients, interpreter.ServerClient{
@@ -128,6 +138,23 @@ func (s *sshServerStatus) snapshot(current *ssh.ServerConn) interpreter.ServerSt
 		return status.Clients[i].Address < status.Clients[j].Address
 	})
 	return status
+}
+
+func (s *sshServerStatus) reserveConnection() bool {
+	limit := s.state.Running().SSHMaxSessions + 4
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.connections >= limit {
+		return false
+	}
+	s.connections++
+	return true
+}
+
+func (s *sshServerStatus) releaseConnection() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.connections--
 }
 
 func (a *authAttempts) allowed(addr net.Addr, failed bool) bool {
@@ -226,11 +253,9 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 		},
 	}
 	cfg.AddHostKey(signer)
-	connections := make(chan struct{}, 4)
-	sessions := make(chan struct{}, 1)
 	status := &sshServerStatus{
 		started: time.Now(), listen: listener.Addr().String(),
-		clients: make(map[*ssh.ServerConn]struct{}), sessions: sessions,
+		clients: make(map[*ssh.ServerConn]struct{}), state: state,
 	}
 	go func() {
 		<-ctx.Done()
@@ -246,9 +271,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 			}
 			return fmt.Errorf("accept SSH connection: %w", err)
 		}
-		select {
-		case connections <- struct{}{}:
-		default:
+		if !status.reserveConnection() {
 			if err := conn.Close(); err != nil {
 				log.Printf("close excess SSH connection: %v", err)
 			}
@@ -257,7 +280,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			defer func() { <-connections }()
+			defer status.releaseConnection()
 			handleSSHConnection(ctx, conn, cfg, state, store, flash, status)
 		}()
 	}
@@ -318,6 +341,9 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 		status.mu.Unlock()
 	}()
 	go ssh.DiscardRequests(requests)
+	slots := make(chan struct{}, model.MaxSSHMaxSessions+4)
+	var sessions sync.WaitGroup
+	defer sessions.Wait()
 	for channel := range channels {
 		if channel.ChannelType() != "session" {
 			if err := channel.Reject(ssh.UnknownChannelType, "only interactive sessions are supported"); err != nil {
@@ -325,7 +351,19 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 			}
 			continue
 		}
-		handleSSHSession(ctx, conn, channel, state, store, flash, status)
+		if len(slots) >= state.Running().SSHMaxSessions+4 {
+			if err := channel.Reject(ssh.ResourceShortage, "too many SSH session channels"); err != nil {
+				log.Printf("reject SSH session channel: %v", err)
+			}
+			continue
+		}
+		slots <- struct{}{}
+		sessions.Add(1)
+		go func() {
+			defer sessions.Done()
+			defer func() { <-slots }()
+			handleSSHSession(ctx, conn, channel, state, store, flash, status)
+		}()
 	}
 }
 
@@ -339,6 +377,32 @@ type sshPTY struct {
 type sshWindow struct {
 	Width, Height           uint32
 	PixelWidth, PixelHeight uint32
+}
+
+type sshTerminalOutput struct{ io.Writer }
+
+func (w sshTerminalOutput) Write(p []byte) (int, error) {
+	output := bytes.ReplaceAll(p, []byte("\n"), []byte("\r\n"))
+	n, err := w.Writer.Write(output)
+	if n != len(output) {
+		if err == nil {
+			err = io.ErrShortWrite
+		}
+		consumed, written := 0, 0
+		for _, b := range p {
+			size := 1
+			if b == '\n' {
+				size++
+			}
+			if written+size > n {
+				break
+			}
+			written += size
+			consumed++
+		}
+		return consumed, err
+	}
+	return len(p), err
 }
 
 func validTerminal(term string, width, height uint32) bool {
@@ -361,10 +425,15 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 	}
 	defer channel.Close()
 	sessionCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	var terminal sshPTY
 	var program *tea.Program
 	var finished <-chan struct{}
+	defer func() {
+		cancel()
+		if finished != nil {
+			<-finished
+		}
+	}()
 	for req := range requests {
 		switch req.Type {
 		case "pty-req":
@@ -379,20 +448,26 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 				return
 			}
 		case "shell":
-			ok := program == nil && terminal.Term != "" && credentialStillValid(state, conn)
+			ok := program == nil && terminal.Term != ""
+			var session *interpreter.Session
 			if ok {
-				select {
-				case status.sessions <- struct{}{}:
-				default:
+				session = interpreter.New(state, appVersion())
+				session.SetBuildNumber(sourceBuild)
+				session.SetStore(store)
+				session.SetFlashStore(flash)
+				if err := session.SetRemoteUser(conn.User()); err != nil {
 					ok = false
-					if _, err := io.WriteString(channel, "Another NATT session is already active.\r\n"); err != nil {
+					log.Printf("initialize SSH session: %v", err)
+				} else if err := session.StartInteractiveAuthorized(func() bool { return credentialStillValid(state, conn) }); err != nil {
+					ok = false
+					if _, err := fmt.Fprintf(channel, "NATT SSH session unavailable: %v.\r\n", err); err != nil {
 						log.Printf("write SSH session rejection: %v", err)
 					}
 				}
 			}
 			if err := req.Reply(ok, nil); err != nil {
 				if ok {
-					<-status.sessions
+					session.AbortInteractive()
 				}
 				log.Printf("reply to SSH shell request: %v", err)
 				return
@@ -400,18 +475,10 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			if !ok {
 				return
 			}
-			session := interpreter.New(state, appVersion())
-			session.SetBuildNumber(sourceBuild)
-			session.SetStore(store)
-			session.SetFlashStore(flash)
-			if err := session.SetRemoteUser(conn.User()); err != nil {
-				<-status.sessions
-				log.Printf("initialize SSH session: %v", err)
-				return
-			}
+			session.SetSessionLabel(status.nextSessionLabel())
 			session.SetServerStatus(func() interpreter.ServerStatus { return status.snapshot(conn) })
 			input := newShellInput(session)
-			output, writer := newShellOutput(channel)
+			output, writer := newShellOutput(sshTerminalOutput{channel})
 			shell := shellModel{session: session, input: input, output: output, colorProfile: remoteColorProfile(terminal.Term)}
 			shell.setSessionPrompt()
 			shell.syncPromptStyle()
@@ -425,7 +492,6 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			go func() {
 				defer close(done)
 				defer close(output.done)
-				defer func() { <-status.sessions }()
 				status := uint32(0)
 				err := func() error {
 					defer session.Close()
@@ -464,9 +530,5 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 				}
 			}
 		}
-	}
-	if finished != nil {
-		cancel()
-		<-finished
 	}
 }

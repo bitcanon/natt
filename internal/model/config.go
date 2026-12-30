@@ -7,16 +7,21 @@ import (
 
 // Config contains the configuration shared by the shell and storage.
 type Config struct {
-	Version    string
-	Hostname   string
-	Logging    Logging
-	Theme      string
-	Projects   []Project
-	Tags       []Tag
-	Tasks      []Task
-	Users      []User
-	NextTaskID int
+	Version           string
+	Hostname          string
+	ConsoleInfobarTop bool
+	SSHMaxSessions    int
+	Logging           Logging
+	Theme             string
+	Projects          []Project
+	Tags              []Tag
+	Tasks             []Task
+	Users             []User
+	NextTaskID        int
 }
+
+const DefaultSSHMaxSessions = 4
+const MaxSSHMaxSessions = 64
 
 // Default returns an empty configuration with the default hostname.
 func Default() Config {
@@ -45,6 +50,9 @@ func (c Config) Clone() Config {
 // Normalize orders resources so equivalent configurations compare equally.
 func (c *Config) Normalize() {
 	c.Logging.Normalize()
+	if c.SSHMaxSessions == 0 {
+		c.SSHMaxSessions = DefaultSSHMaxSessions
+	}
 	if c.Hostname == "" {
 		c.Hostname = "NATT"
 	}

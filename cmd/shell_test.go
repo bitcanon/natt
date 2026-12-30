@@ -14,6 +14,7 @@ import (
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestShellCompletionAndError(t *testing.T) {
@@ -77,6 +78,121 @@ func TestShellCompletionAndError(t *testing.T) {
 	m = updated.(shellModel)
 	if command != nil || m.input.Value() != `show project "home lab" ` {
 		t.Fatalf("resource completion = %q", m.input.Value())
+	}
+}
+
+func TestInfobarLeavesPromptAligned(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}
+	session := interpreter.New(nruntime.New(cfg), "v1")
+	session.SetLocalUser("mikael")
+	if _, err := session.Execute("use project home"); err != nil {
+		t.Fatal(err)
+	}
+	m := shellModel{session: session, input: newShellInput(session), width: 80}
+	m.setSessionPrompt()
+	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "NATT(project-home)# ") ||
+		strings.TrimSpace(lines[1]) != "╰─ mikael (local)" {
+		t.Fatalf("unexpected prompt layout: %q", m.View().Content)
+	}
+	_, printed := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if printed == nil || !reflect.DeepEqual(printed(), tea.Println("NATT(project-home)# ")()) {
+		t.Fatal("command history is not aligned with the active prompt")
+	}
+	if _, err := session.Execute("end"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Execute("conf t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Execute("infobar top"); err != nil {
+		t.Fatal(err)
+	}
+	m.setSessionPrompt()
+	lines = strings.Split(ansi.Strip(m.View().Content), "\n")
+	if len(lines) != 2 || strings.TrimSpace(lines[0]) != "╭─ mikael (local)" ||
+		!strings.HasPrefix(lines[1], "NATT(config)*# ") {
+		t.Fatalf("unexpected top infobar layout: %q", m.View().Content)
+	}
+}
+
+func TestSharedProjectPromptRefreshPreservesInput(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}
+	state := nruntime.New(cfg)
+	first, second := interpreter.New(state, "v1"), interpreter.New(state, "v1")
+	defer first.Close()
+	defer second.Close()
+	if _, err := first.Execute("use project home"); err != nil {
+		t.Fatal(err)
+	}
+	m := shellModel{session: first, input: newShellInput(first)}
+	m.setSessionPrompt()
+	m.input.SetValue("show task")
+	m.input.CursorEnd()
+	if _, err := second.Execute("use project home"); err != nil {
+		t.Fatal(err)
+	}
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = updated.(shellModel)
+	if m.input.Prompt != "NATT(project-home)# " || m.input.Value() != "show task" ||
+		!strings.Contains(ansi.Strip(m.View().Content), "console (local) - with console") {
+		t.Fatalf("shared prompt or draft changed unexpectedly: %q, %q", m.input.Prompt, m.input.Value())
+	}
+	m.confirm = true
+	m.input.Prompt = "Confirm? [y/N] "
+	second.Close()
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = updated.(shellModel)
+	if m.input.Prompt != "Confirm? [y/N] " {
+		t.Fatalf("confirmation prompt overwritten: %q", m.input.Prompt)
+	}
+	m.confirm = false
+	m.input.Prompt = m.promptText
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = updated.(shellModel)
+	if m.input.Prompt != "NATT(project-home)# " || m.input.Value() != "show task" ||
+		strings.Contains(ansi.Strip(m.View().Content), "with console") {
+		t.Fatalf("prompt after departure: %q, draft %q", m.input.Prompt, m.input.Value())
+	}
+}
+
+func TestStatusBarKeepsLockVisibleOnNarrowTerminal(t *testing.T) {
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "anna", Privilege: model.PrivilegeAdmin}, {Name: "mikael", Privilege: model.PrivilegeAdmin}}
+	cfg.Tasks = []model.Task{{ID: 42, Title: "example", Status: model.TaskPending}}
+	state := nruntime.New(cfg)
+	editor, viewer := interpreter.New(state, "v1"), interpreter.New(state, "v1")
+	defer editor.Close()
+	defer viewer.Close()
+	for _, entry := range []struct {
+		session *interpreter.Session
+		user    string
+		label   string
+	}{{editor, "anna", "SSH-02"}, {viewer, "mikael", "SSH-01"}} {
+		if err := entry.session.SetRemoteUser(entry.user); err != nil {
+			t.Fatal(err)
+		}
+		entry.session.SetSessionLabel(entry.label)
+		if _, err := entry.session.Execute("conf t"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.session.Execute("task 42"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := shellModel{session: viewer, input: newShellInput(viewer), width: 30}
+	m.setSessionPrompt()
+	m.input.SetValue("show")
+	for _, width := range []int{30, 12} {
+		m.width = width
+		m.syncInputWidth()
+		lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+		if len(lines) != 2 || ansi.StringWidth(lines[0]) > width || ansi.StringWidth(lines[1]) > width || !strings.Contains(lines[1], "locked") ||
+			strings.Contains(lines[0], "[locked]") || m.input.Value() != "show" {
+			t.Fatalf("width %d: view %q, input %q", width, m.View().Content, m.input.Value())
+		}
 	}
 }
 
@@ -811,7 +927,7 @@ func TestPagerLineAdvance(t *testing.T) {
 	send(tea.KeyPressMsg{Code: tea.KeyEnter})
 	send(tea.KeyPressMsg{Code: 'q', Text: "q"})
 	send(pagePrintedMsg{})
-	if m.paging || m.page != "" || len(m.pageQueue) != 0 || !strings.Contains(m.View().Content, "NATT#") {
+	if m.paging || m.page != "" || len(m.pageQueue) != 0 || m.input.Prompt != "NATT# " || strings.Contains(m.View().Content, "--More--") {
 		t.Fatal("quit did not discard queued line advances and restore the prompt")
 	}
 
@@ -820,7 +936,7 @@ func TestPagerLineAdvance(t *testing.T) {
 		t.Fatal("Enter did not print the final line")
 	}
 	send(pagePrintedMsg{})
-	if m.paging || !strings.Contains(m.View().Content, "NATT#") {
+	if m.paging || m.input.Prompt != "NATT# " || strings.Contains(m.View().Content, "--More--") {
 		t.Fatal("final line did not restore the prompt")
 	}
 }

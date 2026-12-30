@@ -19,6 +19,22 @@ Use `user@host` to select a remote account explicitly; otherwise NATT uses the
 current OS username. `-l <username>` overrides the username in `user@host`.
 The port and identity can be set with `--port` and `-i, --identity`.
 
+The interactive prompt has a live status line, for example:
+
+```text
+NATT(project-homelab)#
+╰─ admin (SSH) - with anna (SSH-02)
+```
+
+Other command examples below omit the status line for brevity. A local shell
+shows the local account name and `(local)` instead. The infobar appears below
+the prompt by default. Users with configuration access can use
+`configure terminal` followed by `infobar top` or
+`infobar bottom` to set their own position, then
+`end` and `write memory` to save it (saving requires administrator privileges).
+SSH users have individual preferences; the local console has its own separate
+preference.
+
 In the prompt, use Tab for completion, `?` for available keywords and their
 descriptions, Up/Down for history, and Ctrl+L to clear the screen. Tab fills the
 common prefix when choices are ambiguous. Commands can be abbreviated when
@@ -38,6 +54,43 @@ and argument placeholders, while Tab continues to offer existing names and IDs.
 Use the status and summary views to list available resources.
 Application help and usage texts are maintained in
 `internal/interpreter/help_text.go`.
+
+## Simultaneous sessions
+
+The SSH server allows four interactive sessions by default. An administrator
+can change the limit from 1 to 64 and save it:
+
+```text
+NATT# configure terminal
+NATT(config)# ssh max-sessions 8
+NATT(config)*# end
+NATT*# write memory
+```
+
+`no ssh max-sessions` restores the default of four. Changes apply immediately
+to new sessions; lowering the limit does not disconnect existing sessions.
+`show version` reports active sessions and the limit.
+
+Users may open the same project and edit different tasks at the same time.
+Opening a task reserves its edit lock until the session leaves it or
+disconnects. A task already being edited can be viewed but not changed; leave
+and reopen it after the editor releases the lock before making changes.
+Project properties are locked on the first successful edit, not on entry, and
+the lock is released when leaving the project, opening a task from project
+work mode, or disconnecting. Deleting or renaming resources also respects
+these locks. Opening a resource already in use shows a notification. The
+live status line alongside the prompt shows the current user, connection type,
+task being edited, collaborators, and any edit lock; the command prompt shows
+the current context.
+Collaborators' SSH session labels distinguish simultaneous sessions, including
+multiple sessions by the same user. A task opened while
+someone else holds its lock shows who holds the lock. SSH labels are
+assigned per server run. On narrow terminals, the status line prioritizes the
+lock holder and the input scrolls horizontally as needed.
+
+Reloading or replacing running or startup configuration from flash is blocked
+while another interactive session is active, including at confirmation time.
+Saving the current running configuration remains available.
 
 ## Terminal colors
 
@@ -89,13 +142,19 @@ Values can be `#RRGGBB`, a basic color (`black`, `red`, `green`, `yellow`,
 remain uncolored except for the file-listing fallbacks above. Supported roles are:
 
 - Prompt: `prompt`, `prompt-context`, `prompt-separator`,
-  `prompt-project-name`, `prompt-parentheses`, `prompt-dirty`, `prompt-symbol`.
+  `prompt-project-name`, `prompt-parentheses`, `prompt-dirty`, `prompt-shared`,
+  `prompt-symbol`.
 - Interface: `keyword`, `heading`, `label`, `error`, `success`.
 - Flash listings: `file-size`, `file-date`, `file-time`, `file-name`, `directory-name`.
 - Status: `status-active`, `status-archived`, `status-completed`,
   `status-in-progress`, `status-pending`.
 - Tasks: `task-id`, `priority-high`, `priority-normal`, `priority-low`,
   `due-overdue`, `due-today`, `due-future`.
+
+The `prompt-shared` color controls collaborator names and session labels in
+the status line. It falls back to `prompt-dirty` when omitted, so existing
+themes keep working. Use `color prompt-shared <value>` to preview a different
+color.
 
 Due-date roles use the server's local calendar day (or the local machine's in
 `natt shell`). Completed tasks use `due-future` when completed on or before
@@ -178,7 +237,7 @@ Use `show run task 9`, `show run project networking`, `show run tag automation`,
 or `show run user admin` to display an individual running-configuration section.
 Omit the name or ID to display all sections of that type. Global settings can
 also be shown with `show run <section>`, using `hostname`, `version`, `logging`,
-`theme`, or `next-task-id`. Filtered output contains only the matching lines;
+`infobar` (the local console), `ssh`, `theme`, or `next-task-id`. Filtered output contains only the matching lines;
 read-only users see user credentials redacted as in the full configuration.
 
 In configuration or project work modes (including their submodes), prefix a

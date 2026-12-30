@@ -120,6 +120,10 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 	}
 	words := strings.Fields(line)
 	if len(words) == 2 && s.mode == configMode &&
+		matchesKeyword(words[0], "ssh") && matchesKeyword(words[1], "max-sessions") {
+		return []Completion{{"<1-64>", "Maximum simultaneous SSH sessions"}}
+	}
+	if len(words) == 2 && s.mode == configMode &&
 		matchesKeyword(words[0], "color") {
 		return []Completion{{"<#RRGGBB>", "Preview a custom hexadecimal color"}}
 	}
@@ -267,6 +271,7 @@ func (s *Session) CanExecute(line string) bool {
 	preview := *s
 	preview.runtime = nruntime.New(s.runtime.Running())
 	preview.store = completionStore{startup: s.runtime.Startup()}
+	preview.preview = true
 	_, err := preview.Execute(line)
 	return err == nil
 }
@@ -341,6 +346,10 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			choices = configureChoices
 		case len(words) == 2 && command == "logging" && s.mode == configMode:
 			choices = []Completion{{"on", "Enable logging"}, {"buffered", "Configure the log buffer"}}
+		case len(words) == 2 && command == "ssh" && s.mode == configMode:
+			choices = []Completion{{"max-sessions", "Set the simultaneous SSH session limit"}}
+		case len(words) == 2 && command == "infobar" && (s.mode == configMode || s.mode == userMode):
+			choices = []Completion{{"top", "Show the infobar above the prompt"}, {"bottom", "Show the infobar below the prompt"}}
 		case len(words) == 3 && command == "logging" && s.mode == configMode && matchesKeyword(words[1], "buffered"):
 			choices = []Completion{{"size", "Set buffer size in bytes"}}
 			for _, level := range model.LoggingLevels() {
@@ -393,7 +402,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && command == "no":
 			switch s.mode {
 			case configMode:
-				choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"theme", "Disable the color theme"}, Completion{"color", "Clear temporary color previews"})
+				choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"ssh", "Reset SSH settings"}, Completion{"theme", "Disable the color theme"}, Completion{"color", "Clear temporary color previews"})
 			case projectMode, workProjectMode:
 				choices = removeProjectFieldChoices
 			case tagMode:
@@ -414,11 +423,13 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && s.mode == configMode && (command == "tag" || command == "user"):
 			choices = s.resourceChoices(command, editResourceDescriptions[command])
 		case len(words) == 3 && command == "no" && s.mode == configMode:
-			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "theme", "color"})
+			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "ssh", "theme", "color"})
 			if kind == "task" {
 				choices = s.taskChoices(taskDeleteDescription)
 			} else if kind == "logging" {
 				choices = []Completion{{"on", "Disable logging"}}
+			} else if kind == "ssh" {
+				choices = []Completion{{"max-sessions", "Reset the SSH session limit"}}
 			} else if kind == "color" {
 				for _, role := range model.ColorRoles() {
 					choices = append(choices, Completion{role, "Clear this temporary color preview"})

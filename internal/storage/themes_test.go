@@ -48,6 +48,9 @@ func TestThemeSeedingAndUserFiles(t *testing.T) {
 				t.Errorf("%s is missing %s", name, role)
 			}
 		}
+		if palette["prompt-shared"] != palette["prompt-dirty"] {
+			t.Errorf("%s shared marker and dirty colors differ", name)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "mine.theme"), []byte("color error bright-red\n"), 0o600); err != nil {
 		t.Fatal(err)

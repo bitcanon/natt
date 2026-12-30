@@ -12,6 +12,11 @@ import (
 
 // Runtime holds independent startup and running configurations in memory.
 type Runtime struct {
+	commandMu   sync.Mutex
+	sessionMu   sync.Mutex
+	interactive map[uint64]struct{}
+	visitors    map[string]map[uint64]ResourceVisitor
+	editLocks   map[string]sessionOwner
 	// saveMu serializes startup-config writes so an older snapshot can never
 	// replace a newer one. It is independent of mu, so readers and updaters
 	// never wait for disk I/O.

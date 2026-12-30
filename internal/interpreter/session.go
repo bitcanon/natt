@@ -3,7 +3,9 @@ package interpreter
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/bitcanon/natt/internal/auth"
@@ -49,25 +51,33 @@ type ServerStatus struct {
 
 // Session executes commands against an in-memory runtime.
 type Session struct {
-	runtime     *nruntime.Runtime
-	mode        mode
-	name        string
-	taskID      int
-	version     string
-	build       string
-	started     time.Time
-	principal   string
-	userTheme   string
-	userPalette map[string]string
-	store       Store
-	flash       FlashStore
-	loading     bool
-	server      func() ServerStatus
+	id             uint64
+	runtime        *nruntime.Runtime
+	mode           mode
+	name           string
+	taskID         int
+	version        string
+	build          string
+	started        time.Time
+	principal      string
+	localUser      string
+	sessionLabel   string
+	userTheme      string
+	userPalette    map[string]string
+	store          Store
+	flash          FlashStore
+	loading        bool
+	server         func() ServerStatus
+	presentProject string
+	presentTask    int
+	preview        bool
 }
+
+var nextSessionID atomic.Uint64
 
 // New creates a command session.
 func New(r *nruntime.Runtime, version string) *Session {
-	return &Session{runtime: r, version: version, started: time.Now()}
+	return &Session{id: nextSessionID.Add(1), runtime: r, version: version, started: time.Now()}
 }
 
 // SetBuildNumber supplies the build identifier displayed by show version.
@@ -79,8 +89,32 @@ func (s *Session) SetStore(store Store) { s.store = store }
 // SetFlashStore supplies virtual flash storage for configuration backups.
 func (s *Session) SetFlashStore(flash FlashStore) { s.flash = flash }
 
-// Close clears shared temporary color previews when an interactive session ends.
-func (s *Session) Close() { s.runtime.ClearColorOverrides("") }
+// StartInteractive reserves a slot for an interactive shell.
+func (s *Session) StartInteractive() error {
+	return s.StartInteractiveAuthorized(nil)
+}
+
+// StartInteractiveAuthorized validates admission while holding the command lock.
+func (s *Session) StartInteractiveAuthorized(authorize func() bool) error {
+	defer s.runtime.LockCommands()()
+	if authorize != nil && !authorize() {
+		return fmt.Errorf("SSH credentials are no longer valid")
+	}
+	return s.runtime.RegisterInteractive(s.id)
+}
+
+// AbortInteractive releases a slot that did not become an active shell.
+func (s *Session) AbortInteractive() {
+	defer s.runtime.LockCommands()()
+	s.runtime.UnregisterSession(s.id)
+}
+
+// Close releases the session's resources and clears shared color previews.
+func (s *Session) Close() {
+	defer s.runtime.LockCommands()()
+	s.runtime.UnregisterSession(s.id)
+	s.runtime.ClearColorOverrides("")
+}
 
 // SetServerStatus supplies live SSH server information for show version.
 func (s *Session) SetServerStatus(status func() ServerStatus) { s.server = status }
@@ -93,6 +127,12 @@ func (s *Session) SetRemoteUser(name string) error {
 	s.principal = name
 	return nil
 }
+
+// SetLocalUser supplies the local account name for display without changing authorization.
+func (s *Session) SetLocalUser(name string) { s.localUser = name }
+
+// SetSessionLabel identifies this session to other resource visitors.
+func (s *Session) SetSessionLabel(label string) { s.sessionLabel = label }
 
 var errPermission = errors.New("permission denied")
 
@@ -213,9 +253,14 @@ type Result struct {
 
 // Execute parses and executes one command.
 func (s *Session) Execute(line string) (result Result, resultErr error) {
+	defer s.runtime.LockCommands()()
 	before := s.runtime.Running()
 	skipChanges := false
+	previousMode := s.mode
 	defer func() {
+		if resultErr == nil && !s.loading && !s.preview {
+			result.Output += s.syncResources(previousMode)
+		}
 		if resultErr == nil && !s.loading && !skipChanges {
 			resultErr = s.changed(before, line)
 		}
@@ -326,18 +371,21 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		if len(words) != 1 {
 			return Result{}, fmt.Errorf(usageReload)
 		}
+		if s.runtime.OtherInteractive(s.id) {
+			return Result{}, fmt.Errorf("reload is unavailable while other sessions are active")
+		}
 		if s.runtime.Dirty() {
 			return Result{ConfirmReload: true}, nil
 		}
 		skipChanges = true
-		return s.ConfirmReload()
+		return s.confirmReload()
 	case "task":
 		if s.mode == configMode || s.mode == workProjectMode {
 			return s.taskCommand(words[1:])
 		}
 	case "no":
 		if s.mode == configMode && len(words) >= 2 {
-			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "theme", "color"})
+			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "ssh", "theme", "color"})
 			if err != nil {
 				return Result{}, err
 			}
@@ -349,6 +397,15 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 			}
 			if kind == "project" {
 				return s.requestDeleteProject(words[2:])
+			}
+			if kind == "ssh" {
+				if len(words) != 3 {
+					return Result{}, fmt.Errorf("usage: no ssh max-sessions")
+				}
+				if _, err := resolve(words[2], []string{"max-sessions"}); err != nil {
+					return Result{}, err
+				}
+				return Result{}, s.runtime.Update(func(c *model.Config) error { c.SSHMaxSessions = model.DefaultSSHMaxSessions; return nil })
 			}
 			if kind == "logging" {
 				if len(words) != 3 {
@@ -372,6 +429,18 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		}
 	case "logging":
 		return Result{}, s.configureLogging(words[1:])
+	case "ssh":
+		if len(words) != 3 {
+			return Result{}, fmt.Errorf("usage: ssh max-sessions <1-64>")
+		}
+		if _, err := resolve(words[1], []string{"max-sessions"}); err != nil {
+			return Result{}, err
+		}
+		limit, err := strconv.Atoi(words[2])
+		if err != nil || limit < 1 || limit > model.MaxSSHMaxSessions {
+			return Result{}, fmt.Errorf("SSH max-sessions must be between 1 and %d", model.MaxSSHMaxSessions)
+		}
+		return Result{}, s.runtime.Update(func(c *model.Config) error { c.SSHMaxSessions = limit; return nil })
 	case "theme":
 		if s.mode == configMode {
 			return Result{}, s.configureTheme(words[1:])
@@ -389,6 +458,9 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 			if len(words) != 2 {
 				return Result{}, fmt.Errorf("usage: notes edit")
 			}
+			if err := s.requireTaskEdit(s.taskID); err != nil {
+				return Result{}, err
+			}
 			cfg := s.runtime.Running()
 			if findTask(&cfg, s.taskID) == nil {
 				return Result{}, fmt.Errorf("task %d not found", s.taskID)
@@ -403,21 +475,35 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 
 // ConfirmReload reloads startup-config after the caller has confirmed.
 func (s *Session) ConfirmReload() (Result, error) {
+	defer s.runtime.LockCommands()()
+	return s.confirmReload()
+}
+
+func (s *Session) confirmReload() (Result, error) {
 	if s.readOnly() {
 		return Result{}, fmt.Errorf("permission denied")
 	}
 	if s.store == nil {
 		return Result{}, fmt.Errorf("startup-config storage is unavailable")
 	}
-	cfg, err := s.store.Load()
+	if s.runtime.OtherInteractive(s.id) {
+		return Result{}, fmt.Errorf("reload is unavailable while other sessions are active")
+	}
+	err := s.runtime.WithSaveLock(func() error {
+		cfg, err := s.store.Load()
+		if err != nil {
+			return err
+		}
+		palette, err := s.themePalette(cfg.Theme)
+		if err != nil {
+			return err
+		}
+		s.runtime.Reload(cfg, palette)
+		return nil
+	})
 	if err != nil {
 		return Result{}, err
 	}
-	palette, err := s.themePalette(cfg.Theme)
-	if err != nil {
-		return Result{}, err
-	}
-	s.runtime.Reload(cfg, palette)
 	if err := s.runtime.ResizeLog(s.runtime.Running().Logging.Size); err != nil {
 		return Result{}, fmt.Errorf("configuration reloaded but resizing the log failed: %w", err)
 	}
@@ -465,7 +551,7 @@ func (s *Session) keywords() []string {
 		if !s.loading {
 			common = append(common, "color")
 		}
-		return append(common, "project", "tag", "task", "user", "rename", "hostname", "logging", "theme", "no")
+		return append(common, "project", "tag", "task", "user", "rename", "hostname", "logging", "ssh", "theme", "infobar", "no")
 	case projectMode:
 		if !s.loading {
 			common = append(common, "show")
@@ -474,7 +560,7 @@ func (s *Session) keywords() []string {
 	case tagMode:
 		return append(common, "description", "no")
 	case userMode:
-		return append(common, "privilege", "password", "ssh-key", "theme", "no")
+		return append(common, "privilege", "password", "ssh-key", "theme", "infobar", "no")
 	case taskMode, workTaskMode:
 		if !s.loading {
 			common = append(common, "show")
@@ -499,7 +585,7 @@ func (s *Session) userKeywords() []string {
 	case execMode:
 		return append(common, "show", "configure", "use", "quit")
 	case configMode:
-		return append(common, "task", "user", "no")
+		return append(common, "task", "user", "infobar", "no")
 	case userMode:
 		return append(common, "theme", "no")
 	case taskMode, workTaskMode:

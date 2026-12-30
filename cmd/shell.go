@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"io"
 	"os"
+	"os/user"
 	"strconv"
 	"strings"
 	"unicode"
@@ -104,6 +105,17 @@ const (
 )
 
 func runShell(session *interpreter.Session) error {
+	currentUser, err := user.Current()
+	if err != nil {
+		return fmt.Errorf("find current user for local shell: %w", err)
+	}
+	if currentUser.Username == "" {
+		return fmt.Errorf("find current user for local shell: username is empty")
+	}
+	session.SetLocalUser(currentUser.Username)
+	if err := session.StartInteractive(); err != nil {
+		return err
+	}
 	defer session.Close()
 	input := newShellInput(session)
 	output, writer := newShellOutput(os.Stdout)
@@ -167,6 +179,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if size, ok := msg.(tea.WindowSizeMsg); ok {
 		if size.Width > 0 {
 			m.width = size.Width
+			m.syncInputWidth()
 		}
 		if size.Height > 0 {
 			m.height = size.Height
@@ -687,8 +700,29 @@ func (m shellModel) View() tea.View {
 		return tea.NewView("--More--")
 	}
 	input := m.input
-	input.Prompt = m.render(input.Prompt, m.currentPromptSpans())
-	return tea.NewView(input.View())
+	input.Prompt = m.displayPrompt()
+	if m.width > 0 {
+		input.SetWidth(max(1, m.width-ansi.StringWidth(input.Prompt)-1))
+		input.SetCursor(input.Position())
+	}
+	status := m.session.Status()
+	top := m.session.InfobarTop()
+	borderText := "╰─ "
+	if top {
+		borderText = "╭─ "
+	}
+	border := m.colorText(borderText, "prompt-parentheses")
+	header := border + m.render(status.Text, status.Spans)
+	if m.width > 0 && ansi.StringWidth(header) > m.width && status.LockHolder != "" {
+		header = border + m.colorText("locked by "+status.LockHolder, "label")
+	}
+	if m.width > 0 {
+		header = ansi.Truncate(header, m.width, "…")
+	}
+	if top {
+		return tea.NewView(header + "\n" + input.View())
+	}
+	return tea.NewView(input.View() + "\n" + header)
 }
 
 func (m *shellModel) setSessionPrompt() {
@@ -705,12 +739,14 @@ func (m shellModel) currentPromptSpans() []interpreter.OutputSpan {
 
 func (m *shellModel) syncPromptStyle() {
 	colors := m.session.Colors()
-	if !m.confirm && m.passwordStage == 0 && !m.notesEditing && m.promptText != m.input.Prompt {
+	if !m.confirm && m.passwordStage == 0 && !m.notesEditing {
 		prompt, spans := m.session.PromptWithSpans()
-		if prompt == m.input.Prompt {
+		if m.input.Prompt == m.promptText || prompt == m.input.Prompt {
 			m.promptText, m.promptSpans = prompt, spans
+			m.input.Prompt = prompt
 		}
 	}
+	m.syncInputWidth()
 	enabled := m.colorProfile >= colorprofile.ANSI && len(colors.Palette) > 0
 	if m.promptStyled && m.promptColorOn == enabled {
 		return
@@ -728,6 +764,32 @@ func (m *shellModel) syncPromptStyle() {
 		styles.Cursor.Color = m.cursorColor
 	}
 	m.input.SetStyles(styles)
+}
+
+func (m shellModel) displayPrompt() string {
+	prompt := m.render(m.input.Prompt, m.currentPromptSpans())
+	if m.width > 0 {
+		available := max(0, m.width-2)
+		if width := ansi.StringWidth(prompt); width > available {
+			if available == 0 {
+				prompt = ""
+			} else {
+				prompt = ansi.TruncateLeft(prompt, width-available+1, "…")
+			}
+		}
+	}
+	return prompt
+}
+
+func (m *shellModel) syncInputWidth() {
+	if m.width <= 0 {
+		return
+	}
+	width := max(1, m.width-ansi.StringWidth(m.displayPrompt())-1)
+	if m.input.Width() != width {
+		m.input.SetWidth(width)
+		m.input.SetCursor(m.input.Position())
+	}
 }
 
 func (m shellModel) colorText(text, role string) string {

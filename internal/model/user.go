@@ -14,5 +14,6 @@ type User struct {
 	PasswordHash string
 	SSHKeys      []string
 	// Theme is a personal flash theme path; empty uses the shared theme.
-	Theme string
+	Theme      string
+	InfobarTop bool
 }

@@ -112,3 +112,60 @@ func TestUserConfigurationValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonalInfobarPosition(t *testing.T) {
+	cfg := model.Default()
+	cfg.Users = []model.User{
+		{Name: "admin", Privilege: model.PrivilegeAdmin},
+		{Name: "operator", Privilege: model.PrivilegeUser},
+		{Name: "viewer", Privilege: model.PrivilegeReadOnly},
+	}
+	r := nruntime.New(cfg)
+	console, admin, operator, viewer := New(r, "v1"), New(r, "v1"), New(r, "v1"), New(r, "v1")
+	for _, entry := range []struct {
+		session *Session
+		name    string
+	}{{admin, "admin"}, {operator, "operator"}, {viewer, "viewer"}} {
+		if err := entry.session.SetRemoteUser(entry.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if console.InfobarTop() || admin.InfobarTop() || operator.InfobarTop() || viewer.InfobarTop() {
+		t.Fatal("infobar should default to bottom for every session")
+	}
+	execute(t, operator, "conf t", "infobar top")
+	if !operator.InfobarTop() || admin.InfobarTop() || console.InfobarTop() {
+		t.Fatal("operator preference affected another session")
+	}
+	execute(t, console, "conf t", "infobar top")
+	execute(t, admin, "conf t", "infobar top")
+	if !console.InfobarTop() || !admin.InfobarTop() || !operator.InfobarTop() || viewer.InfobarTop() {
+		t.Fatal("preferences were not isolated")
+	}
+	if _, err := viewer.Execute("conf t"); err == nil {
+		t.Fatal("read-only user entered configuration mode")
+	}
+	if _, err := operator.Execute("infobar invalid"); err == nil || !operator.InfobarTop() {
+		t.Fatal("invalid position changed the preference")
+	}
+	if got := operator.Complete("infobar "); !reflect.DeepEqual(got, []string{"bottom", "top"}) {
+		t.Fatalf("position completions: %v", got)
+	}
+	store := &testStore{}
+	console.SetStore(store)
+	execute(t, console, "end", "write memory")
+	result, err := console.Execute("show running-config infobar")
+	if err != nil || result.Output != "infobar top\n" {
+		t.Fatalf("console prompt configuration: %q, %v", result.Output, err)
+	}
+	saved := store.cfg
+	body := Format(saved)
+	loaded, err := ParseConfig(strings.NewReader(body))
+	if err != nil || !reflect.DeepEqual(saved, loaded) {
+		t.Fatalf("infobar preferences did not round-trip: %v\n%s", err, body)
+	}
+	execute(t, operator, "infobar bottom")
+	if operator.InfobarTop() || !admin.InfobarTop() || !console.InfobarTop() {
+		t.Fatal("reset changed another preference")
+	}
+}

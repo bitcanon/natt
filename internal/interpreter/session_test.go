@@ -330,7 +330,7 @@ func TestConfigurationDisplayAndByteCount(t *testing.T) {
 		Tags: []model.Tag{{Name: "networking", Description: "Networking Stuff"}},
 	}
 	cfg.Normalize()
-	body := "!\nversion v1\nhostname NATT\nlogging on\nlogging buffered informational\nlogging buffered size 1048576\n!\n" +
+	body := "!\nversion v1\nhostname NATT\nssh max-sessions 4\nlogging on\nlogging buffered informational\nlogging buffered size 1048576\n!\n" +
 		"project homelab\n description \"This is a home lab project\"\n status active\n!\n" +
 		"project test\n description \"This is a test project\"\n status active\n color red\n!\n" +
 		"tag networking\n description \"Networking Stuff\"\n!\nend\n"
@@ -396,6 +396,7 @@ func TestShowRunningConfigSections(t *testing.T) {
 		{"show run version", "version v1\n"},
 		{"show run next-task-id", "next-task-id 3\n"},
 		{"show run logging", "no logging on\nlogging buffered informational\nlogging buffered size 1048576\n"},
+		{"show run ssh", "ssh max-sessions 4\n"},
 		{"show run theme", "theme flash:themes/natt.theme\n"},
 	} {
 		result, err := s.Execute(tc.command)
@@ -416,7 +417,7 @@ func TestShowRunningConfigSections(t *testing.T) {
 		input string
 		want  []string
 	}{
-		{"show run ", []string{"hostname", "logging", "next-task-id", "project", "tag", "task", "theme", "user", "version"}},
+		{"show run ", []string{"hostname", "infobar", "logging", "next-task-id", "project", "ssh", "tag", "task", "theme", "user", "version"}},
 		{"show run ta", []string{"tag", "task"}},
 		{"show run task ", []string{"1", "2"}},
 		{"show run proj ", []string{"Home Lab", "other"}},

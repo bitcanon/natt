@@ -52,6 +52,8 @@ func (s *Session) configureUser(words []string) error {
 		return fmt.Errorf("%w: administrator privilege required", errPermission)
 	}
 	switch words[0] {
+	case "infobar":
+		return s.configureInfobar(words[1:], s.name)
 	case "theme":
 		if len(words) != 2 {
 			return fmt.Errorf("usage: theme flash:themes/<name>.theme")
@@ -117,6 +119,38 @@ func (s *Session) configureUser(words []string) error {
 		})
 	}
 	return fmt.Errorf("unknown user setting %q", words[0])
+}
+
+// InfobarTop reports whether this session displays its infobar above the prompt.
+func (s *Session) InfobarTop() bool {
+	cfg := s.runtime.Running()
+	if s.principal == "" {
+		return cfg.ConsoleInfobarTop
+	}
+	user := auth.FindUser(cfg, s.principal)
+	return user != nil && user.InfobarTop
+}
+
+func (s *Session) configureInfobar(args []string, name string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: infobar top|bottom")
+	}
+	position, err := resolve(args[0], []string{"top", "bottom"})
+	if err != nil {
+		return fmt.Errorf("usage: infobar top|bottom")
+	}
+	return s.runtime.Update(func(cfg *model.Config) error {
+		if name == "" {
+			cfg.ConsoleInfobarTop = position == "top"
+			return nil
+		}
+		user := auth.FindUser(*cfg, name)
+		if user == nil {
+			return fmt.Errorf("user %q not found", name)
+		}
+		user.InfobarTop = position == "top"
+		return nil
+	})
 }
 
 // SetPassword hashes a password entered through the interactive hidden prompt.

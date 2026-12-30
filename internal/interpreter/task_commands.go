@@ -154,6 +154,9 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 }
 
 func (s *Session) configureTask(words []string) error {
+	if err := s.requireTaskEdit(s.taskID); err != nil {
+		return err
+	}
 	numberedNote := words[0] == "notes" && len(words) >= 3 && isNoteNumber(words[1])
 	if len(words) < 2 || !numberedNote && strings.TrimSpace(strings.Join(words[1:], " ")) == "" {
 		if words[0] == "tag" {
@@ -184,8 +187,11 @@ func (s *Session) configureTask(words []string) error {
 		}
 		switch words[0] {
 		case "assign", "owner":
-			if words[0] == "owner" && s.readOnly() {
-				return fmt.Errorf("%w: administrator privilege required", errPermission)
+			if words[0] == "owner" && s.principal != "" {
+				user := auth.FindUser(*cfg, s.principal)
+				if user == nil || user.Privilege != model.PrivilegeAdmin {
+					return fmt.Errorf("%w: administrator privilege required", errPermission)
+				}
 			}
 			name := value
 			if user := auth.FindUser(*cfg, value); user != nil {
@@ -310,6 +316,9 @@ func (s *Session) configureTask(words []string) error {
 }
 
 func (s *Session) removeTaskField(words []string) error {
+	if err := s.requireTaskEdit(s.taskID); err != nil {
+		return err
+	}
 	if len(words) == 0 {
 		return fmt.Errorf(usageNoTaskField)
 	}
@@ -369,9 +378,13 @@ func (s *Session) removeTaskField(words []string) error {
 
 // SetTaskNotes replaces the current task's notes after multiline input.
 func (s *Session) SetTaskNotes(lines []string) (resultErr error) {
+	defer s.runtime.LockCommands()()
 	defer func() { s.logDenied(resultErr) }()
 	if s.mode != taskMode && s.mode != workTaskMode || !s.canWorkOnTasks() {
 		return fmt.Errorf("%w", errPermission)
+	}
+	if err := s.requireTaskEdit(s.taskID); err != nil {
+		return err
 	}
 	for _, line := range lines {
 		if strings.Contains(line, "\n") {
@@ -403,6 +416,9 @@ func (s *Session) requestDeleteTask(words []string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := s.requireUnlocked(taskResource(id), fmt.Sprintf("task %d", id)); err != nil {
+		return Result{}, err
+	}
 	cfg := s.runtime.Running()
 	task := findTask(&cfg, id)
 	if task == nil {
@@ -416,6 +432,7 @@ func (s *Session) requestDeleteTask(words []string) (Result, error) {
 
 // ConfirmDeleteTask deletes a task after the caller has confirmed.
 func (s *Session) ConfirmDeleteTask(id int) (result Result, resultErr error) {
+	defer s.runtime.LockCommands()()
 	before := s.runtime.Running()
 	defer func() {
 		if resultErr == nil {
@@ -428,6 +445,9 @@ func (s *Session) ConfirmDeleteTask(id int) (result Result, resultErr error) {
 	}
 	if s.mode != configMode {
 		return Result{}, fmt.Errorf("tasks can only be deleted in configuration mode")
+	}
+	if err := s.requireUnlocked(taskResource(id), fmt.Sprintf("task %d", id)); err != nil {
+		return Result{}, err
 	}
 	err := s.runtime.Update(func(cfg *model.Config) error {
 		for i := range cfg.Tasks {

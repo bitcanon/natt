@@ -122,6 +122,7 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 			return model.Config{}, fmt.Errorf("line %d: %w", line, err)
 		}
 		validNo := s.mode == configMode && (len(words) == 3 && strings.EqualFold(words[1], "logging") && strings.EqualFold(words[2], "on") ||
+			len(words) == 3 && strings.EqualFold(words[1], "ssh") && strings.EqualFold(words[2], "max-sessions") ||
 			len(words) == 2 && strings.EqualFold(words[1], "theme"))
 		if command == "exit" || command == "no" && !validNo || command == "rename" || command == "task" {
 			return model.Config{}, fmt.Errorf("line %d: command %q is not valid in a configuration file", line, words[0])
@@ -189,6 +190,10 @@ func Format(cfg model.Config) string {
 	cfg.Normalize()
 	var out strings.Builder
 	fmt.Fprintf(&out, "!\nversion %s\nhostname %s\n", configWord(cfg.Version), configWord(cfg.Hostname))
+	fmt.Fprintf(&out, "ssh max-sessions %d\n", cfg.SSHMaxSessions)
+	if cfg.ConsoleInfobarTop {
+		out.WriteString("infobar top\n")
+	}
 	if cfg.Theme != "" {
 		fmt.Fprintf(&out, "theme %s\n", configWord(cfg.Theme))
 	}
@@ -206,6 +211,9 @@ func Format(cfg model.Config) string {
 		fmt.Fprintf(&out, "user %s\n privilege %s\n", configWord(user.Name), user.Privilege)
 		if user.Theme != "" {
 			fmt.Fprintf(&out, " theme %s\n", configWord(user.Theme))
+		}
+		if user.InfobarTop {
+			out.WriteString(" infobar top\n")
 		}
 		if user.PasswordHash != "" {
 			fmt.Fprintf(&out, " password encrypted %s\n", user.PasswordHash)

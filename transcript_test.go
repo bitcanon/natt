@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -129,7 +130,8 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 				if strings.TrimSpace(rows[i]) == "" {
 					continue
 				}
-				if strings.TrimSpace(rows[i]) == strings.TrimSpace(prompt) {
+				if strings.HasPrefix(strings.TrimSpace(rows[i]), "╰─ ") && i > 0 &&
+					strings.TrimSpace(rows[i-1]) == strings.TrimSpace(prompt) {
 					return
 				}
 				break
@@ -147,7 +149,9 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 		defer ticker.Stop()
 		for {
 			display := ansi.Strip(screen.Render())
-			if strings.HasPrefix(display, want) && strings.TrimSpace(display) == want {
+			rows := strings.Split(strings.TrimSpace(display), "\n")
+			if len(rows) == 2 && strings.TrimSpace(rows[0]) == want &&
+				strings.HasPrefix(strings.TrimSpace(rows[1]), "╰─ ") {
 				return
 			}
 			select {
@@ -163,6 +167,11 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 		}
 	}
 
+	currentUser, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitScreen("╰─ " + currentUser.Username + " (local)")
 	await("NATT# ")
 	send("conf t")
 	await("NATT# conf t\r\n")
