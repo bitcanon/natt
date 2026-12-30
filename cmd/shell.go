@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image/color"
 	"io"
@@ -15,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/bitcanon/natt/internal/interpreter"
+	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/theme"
 	"github.com/charmbracelet/colorprofile"
@@ -452,7 +454,12 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.input.CursorEnd()
 				}
 				m.commandFailed = true
-				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + m.colorText("% "+err.Error(), "error"))
+				errorText := m.colorText("% "+err.Error(), "error")
+				if errors.Is(err, nruntime.ErrChatMuted) {
+					errorText = colorText("% "+err.Error(), "error",
+						model.Colors{Palette: map[string]string{"error": "red"}}, m.colorProfile)
+				}
+				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + errorText)
 			}
 			if result.RequestPassword {
 				m.passwordStage = 1

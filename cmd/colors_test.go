@@ -163,6 +163,40 @@ func TestFlashListingColorRendering(t *testing.T) {
 	}
 }
 
+func TestChatMuteNoticeColors(t *testing.T) {
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "alice", Privilege: model.PrivilegeAdmin}}
+	state := nruntime.New(cfg)
+	sender, recipient := interpreter.New(state, "v1"), interpreter.New(state, "v1")
+	if err := recipient.SetRemoteUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []*interpreter.Session{sender, recipient} {
+		if err := session.StartInteractive(); err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+	}
+	if _, err := recipient.Execute("chat mute console"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		profile colorprofile.Profile
+		notice  string
+	}{
+		{colorprofile.ANSI, "\x1b[31m% alice has muted you; message not sent\x1b[0m"},
+		{colorprofile.NoTTY, "% alice has muted you; message not sent"},
+	} {
+		m := shellModel{session: sender, input: newShellInput(sender), colorProfile: tc.profile}
+		m.input.SetValue("chat alice hello")
+		_, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		want := tea.Println("NATT# chat alice hello\n" + tc.notice)
+		if command == nil || !reflect.DeepEqual(command(), want()) {
+			t.Fatalf("mute notice for %v: want %q", tc.profile, tc.notice)
+		}
+	}
+}
+
 func TestChatMessageColors(t *testing.T) {
 	state := nruntime.New(model.Default())
 	session := interpreter.New(state, "v1")

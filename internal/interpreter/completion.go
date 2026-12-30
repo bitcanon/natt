@@ -121,6 +121,9 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 	words := strings.Fields(line)
 	if len(words) == 2 && matchesKeyword(words[0], "chat") {
 		if _, err := resolve(words[0], s.keywords()); err == nil {
+			if !chatQuotedRecipient(line) && (strings.EqualFold(words[1], "mute") || strings.EqualFold(words[1], "unmute")) {
+				return []Completion{{"<user>", "User to mute or unmute"}}
+			}
 			return []Completion{{"<message>", "Message to send (omit to enter chat mode)"}}
 		}
 	}
@@ -237,6 +240,10 @@ func (s *Session) CanExecute(line string) bool {
 			if err != nil {
 				return false
 			}
+			_, _, action, err := parseChatMute(parsed[1:], chatQuotedRecipient(line))
+			if action || err != nil {
+				return err == nil
+			}
 			_, _, _, err = parseChat(parsed[1:], chatQuotedRecipient(line))
 			return err == nil
 		case "write":
@@ -330,7 +337,8 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		command, _ := resolve(words[0], s.keywords())
 		switch {
 		case len(words) == 2 && command == "chat":
-			choices = append(choices, Completion{"users", "List online sessions"})
+			choices = append(choices, Completion{"users", "List online sessions"},
+				Completion{"mute", "Mute a user"}, Completion{"unmute", "Unmute a user"})
 			for _, user := range s.runtime.ChatUsers() {
 				exists := false
 				for _, choice := range choices {
@@ -341,6 +349,21 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				}
 				if !exists {
 					choices = append(choices, Completion{user.Name, "Chat with this user"})
+				}
+			}
+		case len(words) == 3 && command == "chat" && !chatQuotedRecipient(line) &&
+			(strings.EqualFold(words[1], "mute") || strings.EqualFold(words[1], "unmute")):
+			choices = s.resourceChoices("user", "Select this user")
+			for _, user := range s.runtime.ChatUsers() {
+				found := false
+				for _, choice := range choices {
+					if strings.EqualFold(choice.Value, user.Name) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					choices = append(choices, Completion{user.Name, "Select this user"})
 				}
 			}
 		case len(words) == 2 && command == "do":

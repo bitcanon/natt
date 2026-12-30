@@ -15,6 +15,7 @@ type Runtime struct {
 	commandMu   sync.Mutex
 	sessionMu   sync.Mutex
 	interactive map[uint64]*interactiveSession
+	chatMutes   map[string]map[string]struct{}
 	visitors    map[string]map[uint64]ResourceVisitor
 	editLocks   map[string]sessionOwner
 	// saveMu serializes startup-config writes so an older snapshot can never

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -32,6 +33,9 @@ type interactiveSession struct {
 }
 
 const chatQueueSize = 64
+
+// ErrChatMuted identifies a message blocked by the recipient's mute.
+var ErrChatMuted = errors.New("has muted you; message not sent")
 
 // ResourceDetails describes the other visitors and edit lock for a resource.
 type ResourceDetails struct {
@@ -97,6 +101,61 @@ func (r *Runtime) ChatRecipient(sender uint64, recipient string) (string, error)
 	return "", fmt.Errorf("user %q is not online", recipient)
 }
 
+// SetChatMute changes the caller's account-wide, in-memory mute list.
+func (r *Runtime) SetChatMute(id uint64, target string, mute bool) (bool, error) {
+	r.sessionMu.Lock()
+	defer r.sessionMu.Unlock()
+	session, ok := r.interactive[id]
+	if !ok {
+		return false, fmt.Errorf("chat requires an active interactive session")
+	}
+	owner := session.visitor.Name
+	for name := range r.chatMutes {
+		if strings.EqualFold(name, owner) {
+			owner = name
+			break
+		}
+	}
+	targets := r.chatMutes[owner]
+	for name := range targets {
+		if strings.EqualFold(name, target) {
+			if mute {
+				return false, nil
+			}
+			delete(targets, name)
+			if len(targets) == 0 {
+				delete(r.chatMutes, owner)
+			}
+			return true, nil
+		}
+	}
+	if !mute {
+		return false, nil
+	}
+	if r.chatMutes == nil {
+		r.chatMutes = make(map[string]map[string]struct{})
+	}
+	if targets == nil {
+		targets = make(map[string]struct{})
+		r.chatMutes[owner] = targets
+	}
+	targets[target] = struct{}{}
+	return true, nil
+}
+
+func (r *Runtime) chatMuted(recipient, sender string) bool {
+	for owner, targets := range r.chatMutes {
+		if strings.EqualFold(owner, recipient) {
+			for target := range targets {
+				if strings.EqualFold(target, sender) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // SendChat queues a message for every online session of a user, or none.
 func (r *Runtime) SendChat(sender uint64, recipient, text string) error {
 	r.sessionMu.Lock()
@@ -112,6 +171,9 @@ func (r *Runtime) SendChat(sender uint64, recipient, text string) error {
 			senderSessions++
 		}
 		if strings.EqualFold(session.visitor.Name, recipient) {
+			if r.chatMuted(session.visitor.Name, from.visitor.Name) {
+				return fmt.Errorf("%s %w", session.visitor.Name, ErrChatMuted)
+			}
 			if len(session.inbox) == cap(session.inbox) {
 				return fmt.Errorf("user %q has a full message queue; message not sent", recipient)
 			}

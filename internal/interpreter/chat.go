@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/bitcanon/natt/internal/auth"
 )
 
 const maxChatMessageBytes = 2048
@@ -46,10 +48,54 @@ func parseChat(args []string, quotedRecipient bool) (recipient, message string, 
 	return recipient, message, false, nil
 }
 
+func parseChatMute(args []string, quotedRecipient bool) (target string, mute, action bool, err error) {
+	if quotedRecipient || len(args) < 2 ||
+		!strings.EqualFold(args[0], "mute") && !strings.EqualFold(args[0], "unmute") {
+		return "", false, false, nil
+	}
+	if len(args) != 2 {
+		return "", false, true, fmt.Errorf("usage: chat %s <user>", strings.ToLower(args[0]))
+	}
+	target, _, _, err = parseChat(args[1:], true)
+	return target, strings.EqualFold(args[0], "mute"), true, err
+}
+
 // InChat reports whether input is being sent to a chat recipient.
 func (s *Session) InChat() bool { return s.chatRecipient != "" }
 
 func (s *Session) chat(args []string, quotedRecipient bool) (Result, error) {
+	target, mute, action, err := parseChatMute(args, quotedRecipient)
+	if err != nil {
+		return Result{}, err
+	}
+	if action {
+		if mute && auth.FindUser(s.runtime.Running(), target) == nil {
+			online := false
+			for _, user := range s.runtime.ChatUsers() {
+				if strings.EqualFold(user.Name, target) {
+					online = true
+					break
+				}
+			}
+			if !online {
+				return Result{}, fmt.Errorf("user %q not found", target)
+			}
+		}
+		changed, err := s.runtime.SetChatMute(s.id, target, mute)
+		if err != nil {
+			return Result{}, err
+		}
+		if mute && changed {
+			return messageResult(fmt.Sprintf("Muted %s.\n", target), "success"), nil
+		}
+		if mute {
+			return Result{Output: fmt.Sprintf("%s is already muted.\n", target)}, nil
+		}
+		if changed {
+			return messageResult(fmt.Sprintf("Unmuted %s.\n", target), "success"), nil
+		}
+		return Result{Output: fmt.Sprintf("%s is not muted.\n", target)}, nil
+	}
 	recipient, message, list, err := parseChat(args, quotedRecipient)
 	if err != nil {
 		return Result{}, err

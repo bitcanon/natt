@@ -611,6 +611,126 @@ func TestChatModePreservesTaskContext(t *testing.T) {
 	execute(t, admin, "exit")
 }
 
+func TestChatMuteAcrossSessions(t *testing.T) {
+	r := multiUserRuntime(t)
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.SSHMaxSessions = 5
+		cfg.Users = append(cfg.Users, model.User{Name: "mute", Privilege: model.PrivilegeReadOnly})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admin := remoteSession(t, r, "admin")
+	secondAdmin := remoteSession(t, r, "admin")
+	alice := remoteSession(t, r, "alice")
+	secondAlice := remoteSession(t, r, "alice")
+	bob := remoteSession(t, r, "bob")
+	for _, s := range []*Session{admin, secondAdmin, alice, secondAlice, bob} {
+		if err := s.StartInteractive(); err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+	}
+	if !alice.CanExecute("chat mute admin ") || alice.CanExecute("chat mute admin extra ") {
+		t.Fatal("mute command preview has incorrect syntax")
+	}
+	execute(t, admin, "chat alice before mute")
+	for _, s := range []*Session{alice, secondAlice} {
+		select {
+		case <-s.ChatMessages():
+		default:
+			t.Fatal("command preview changed the mute list")
+		}
+	}
+	if _, err := alice.Execute("chat mute missing"); err == nil {
+		t.Fatal("muted a nonexistent user")
+	}
+	execute(t, alice, "chat mute ADMIN")
+	execute(t, secondAlice, "chat mute admin")
+	for _, s := range []*Session{admin, secondAdmin} {
+		if _, err := s.Execute("chat alice blocked"); !errors.Is(err, nruntime.ErrChatMuted) ||
+			!strings.Contains(err.Error(), "alice has muted you") {
+			t.Fatalf("sender was not notified of mute: %v", err)
+		}
+	}
+	execute(t, admin, "chat alice")
+	if _, err := admin.Execute("blocked in chat mode"); !errors.Is(err, nruntime.ErrChatMuted) || !admin.InChat() {
+		t.Fatalf("chat-mode mute: %v", err)
+	}
+	execute(t, admin, "exit")
+	for _, s := range []*Session{alice, secondAlice} {
+		select {
+		case message := <-s.ChatMessages():
+			t.Fatalf("muted message delivered: %+v", message)
+		default:
+		}
+	}
+	execute(t, bob, "chat alice not muted")
+	for _, s := range []*Session{alice, secondAlice} {
+		select {
+		case message := <-s.ChatMessages():
+			if message.Text != "not muted" {
+				t.Fatalf("wrong message: %+v", message)
+			}
+		default:
+			t.Fatal("unmuted sender's message not delivered")
+		}
+	}
+	alice.Close()
+	secondAlice.Close()
+	alice = remoteSession(t, r, "alice")
+	secondAlice = remoteSession(t, r, "alice")
+	for _, s := range []*Session{alice, secondAlice} {
+		if err := s.StartInteractive(); err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+	}
+	if _, err := admin.Execute("chat alice still muted"); !errors.Is(err, nruntime.ErrChatMuted) {
+		t.Fatalf("mute did not apply to a new session: %v", err)
+	}
+	execute(t, secondAlice, "chat unmute AdMiN")
+	execute(t, admin, "chat alice restored")
+	for _, s := range []*Session{alice, secondAlice} {
+		select {
+		case message := <-s.ChatMessages():
+			if message.Text != "restored" {
+				t.Fatalf("wrong message after unmute: %+v", message)
+			}
+		default:
+			t.Fatal("message not delivered after unmute")
+		}
+	}
+	if _, err := alice.Execute("chat mute admin extra"); err == nil {
+		t.Fatal("mute accepted extra arguments")
+	}
+	execute(t, alice, "chat mute carol")
+	bob.Close()
+	carol := remoteSession(t, r, "carol")
+	if err := carol.StartInteractive(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := carol.Execute("chat alice hello"); !errors.Is(err, nruntime.ErrChatMuted) {
+		t.Fatalf("mute did not apply to previously offline user: %v", err)
+	}
+	carol.Close()
+	execute(t, alice, "chat unmute carol")
+	namedMute := remoteSession(t, r, "mute")
+	if err := namedMute.StartInteractive(); err != nil {
+		t.Fatal(err)
+	}
+	defer namedMute.Close()
+	execute(t, admin, `chat "mute" hello`)
+	select {
+	case message := <-namedMute.ChatMessages():
+		if message.Text != "hello" {
+			t.Fatalf("message to mute: %+v", message)
+		}
+	default:
+		t.Fatal("quoted user mute did not receive message")
+	}
+}
+
 func TestChatOnlineSessions(t *testing.T) {
 	r := multiUserRuntime(t)
 	if err := r.Update(func(cfg *model.Config) error {

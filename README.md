@@ -108,6 +108,14 @@ requires the recipient to be online, and an unsent line remains in the input
 if delivery fails. To open chat with a user literally named `users`, use
 `chat "users"`.
 
+Use `chat mute <user>` to block messages from a user and `chat unmute <user>`
+to allow them again. A mute applies to all of your sessions, including new
+ones, until you unmute the user or the server restarts. The sender is notified
+when a message is blocked; the notice appears red on color-capable terminals.
+Exit chat mode before managing mutes. To send a one-off message to a user
+literally named `mute` or `unmute`, quote their name, for example
+`chat "mute" hello`.
+
 Messages go to all of the recipient's active sessions. They are not stored for
 offline users; if a recipient is offline or a session's message queue is full,
 the sender receives an error and no session receives that message. Incoming
