@@ -52,6 +52,28 @@ func colorText(text, role string, colors model.Colors, profile colorprofile.Prof
 	return ansi.NewStyle().ForegroundColor(color).String() + text + "\x1b[0m"
 }
 
+func colorFlashCompletion(path string, colors model.Colors, profile colorprofile.Profile) string {
+	const prefix = "flash:"
+	rest, ok := strings.CutPrefix(path, prefix)
+	if !ok {
+		return colorText(path, "keyword", colors, profile)
+	}
+	var out strings.Builder
+	out.WriteString(colorText(prefix, "keyword", colors, profile))
+	parts := strings.Split(rest, "/")
+	for i, part := range parts {
+		if i > 0 {
+			out.WriteString(colorText("/", "prompt-separator", colors, profile))
+		}
+		role := "directory-name"
+		if i == len(parts)-1 && part != "" {
+			role = "file-name"
+		}
+		out.WriteString(colorText(part, role, colors, profile))
+	}
+	return out.String()
+}
+
 func renderSpans(text string, spans []interpreter.OutputSpan, colors model.Colors, profile colorprofile.Profile) string {
 	if profile < colorprofile.ANSI || len(spans) == 0 {
 		return text

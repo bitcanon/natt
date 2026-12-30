@@ -162,6 +162,52 @@ func TestFlashListingColorRendering(t *testing.T) {
 	}
 }
 
+func TestFlashCompletionPathColors(t *testing.T) {
+	flash := testThemeFlash(t)
+	state := nruntime.New(model.Default())
+	state.SetTheme("", map[string]string{
+		"keyword": "blue", "directory-name": "cyan", "prompt-separator": "red", "file-name": "green",
+	})
+	session := interpreter.New(state, "v1")
+	session.SetFlashStore(flash)
+	input := "more flash:themes/"
+	choices, err := session.FlashCompletion(input)
+	if err != nil || len(choices) == 0 {
+		t.Fatalf("theme completions: %v, %v", choices, err)
+	}
+	width := 0
+	for _, choice := range choices {
+		width = max(width, len(choice.Value))
+	}
+	var expected strings.Builder
+	expected.WriteString(session.Prompt() + input + "?")
+	for _, choice := range choices {
+		name := strings.TrimPrefix(choice.Value, "flash:themes/")
+		fmt.Fprintf(&expected, "\n  \x1b[34mflash:\x1b[0m\x1b[36mthemes\x1b[0m\x1b[31m/\x1b[0m\x1b[32m%s\x1b[0m%sTheme file",
+			name, strings.Repeat(" ", width-len(choice.Value)+2))
+	}
+	for _, profile := range []colorprofile.Profile{colorprofile.ANSI, colorprofile.NoTTY} {
+		m := shellModel{session: session, input: newShellInput(session), colorProfile: profile}
+		m.input.SetValue(input)
+		m.input.CursorEnd()
+		updated, command := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+		if command == nil || updated.(shellModel).input.Value() != input {
+			t.Fatal("completion help changed the input")
+		}
+		want := expected.String()
+		if profile == colorprofile.NoTTY {
+			want = ansi.Strip(want)
+		}
+		if got := command(); !reflect.DeepEqual(got, tea.Println(want)()) {
+			t.Fatalf("completion output = %#v, want %q", got, want)
+		}
+	}
+	directory := colorFlashCompletion("flash:themes/nested/", session.Colors(), colorprofile.ANSI)
+	if directory != "\x1b[34mflash:\x1b[0m\x1b[36mthemes\x1b[0m\x1b[31m/\x1b[0m\x1b[36mnested\x1b[0m\x1b[31m/\x1b[0m" {
+		t.Fatalf("directory completion = %q", directory)
+	}
+}
+
 func TestColoredPaginationRestartsStyles(t *testing.T) {
 	firstPrint := func(command tea.Cmd) tea.Msg {
 		return reflect.ValueOf(command()).Index(0).Interface().(tea.Cmd)()

@@ -593,6 +593,7 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 	if help {
 		display = m.render(m.input.Prompt+before+"?"+string(line[position:]), m.currentPromptSpans())
 		choices := m.session.ContextHelp(before)
+		ordinaryChoices := len(choices)
 		choices = append(choices, flashChoices...)
 		usage := m.session.CompletionUsage(before)
 		canExecute := position == len(line) && (strings.HasSuffix(before, " ") || strings.HasSuffix(before, "\t")) && m.session.CanExecute(before)
@@ -607,8 +608,12 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 		if usage != "" {
 			fmt.Fprintf(&output, "\n%% %s", usage)
 		}
-		for _, choice := range choices {
-			fmt.Fprintf(&output, "\n  %s%s%s", m.colorText(choice.Value, "keyword"), strings.Repeat(" ", width-lipgloss.Width(choice.Value)+2), choice.Description)
+		for i, choice := range choices {
+			value := m.colorText(choice.Value, "keyword")
+			if i >= ordinaryChoices {
+				value = colorFlashCompletion(choice.Value, m.session.Colors(), m.colorProfile)
+			}
+			fmt.Fprintf(&output, "\n  %s%s%s", value, strings.Repeat(" ", width-lipgloss.Width(choice.Value)+2), choice.Description)
 		}
 		if canExecute {
 			output.WriteString("\n  " + interpreter.ExecutableHint)

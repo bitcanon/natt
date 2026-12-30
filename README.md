@@ -116,6 +116,10 @@ the size color applies to the total. For compatibility, themes missing these
 roles use `label` for size, date, and time, `keyword` for filenames, and
 `heading` for directory names.
 
+Flash paths in `?` completion results use `keyword` for `flash:`,
+`directory-name` for directories, `prompt-separator` for slashes, and
+`file-name` for filenames. Descriptions remain uncolored.
+
 For example, preview independent listing colors in configuration mode:
 
 ```text
