@@ -406,12 +406,15 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		if len(words) < 2 {
 			return Result{}, fmt.Errorf(usageWrite)
 		}
-		kind, err := resolve(words[1], []string{"memory", "theme"})
+		kind, err := resolve(words[1], []string{"memory", "erase", "theme"})
 		if err != nil {
 			return Result{}, err
 		}
 		if kind == "theme" {
 			return s.writeTheme(words[2:])
+		}
+		if kind == "erase" {
+			return s.eraseStartup(words[2:])
 		}
 		if len(words) != 2 {
 			return Result{}, fmt.Errorf(usageWrite)

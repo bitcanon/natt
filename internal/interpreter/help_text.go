@@ -12,7 +12,7 @@ const (
 	usageChat           = "usage: chat users | chat <user> [<message>] | chat mute|unmute <user>"
 	usageExit           = "usage: exit"
 	usageEnd            = "usage: end"
-	usageWrite          = "usage: write memory | write theme flash:themes/<name>.theme"
+	usageWrite          = "usage: write memory | write erase [example|full] | write theme flash:themes/<name>.theme"
 	usageReload         = "usage: reload"
 	usageName           = "usage: %s <name>"
 	usageValue          = "usage: %s <value>"
@@ -57,7 +57,7 @@ var showChoices = []Completion{
 }
 
 var configureChoices = []Completion{{"terminal", "Enter configuration mode"}}
-var writeChoices = []Completion{{"memory", "Save the running configuration"}, {"theme", "Save and select a new theme"}}
+var writeChoices = []Completion{{"memory", "Save the running configuration"}, {"erase", "Reset the configuration"}, {"theme", "Save and select a new theme"}}
 var flashChoice = Completion{"flash:", "Configuration storage"}
 var copySourceChoices = []Completion{{"running-config", "Running configuration"}, flashChoice}
 var copyDestinationChoices = []Completion{{"startup-config", "Startup configuration"}, flashChoice}

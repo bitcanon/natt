@@ -385,6 +385,13 @@ func (s *Session) CanExecute(line string) bool {
 			_, err = s.runtime.ChatRecipient(s.id, recipient)
 			return !errors.Is(err, nruntime.ErrChatSelf)
 		case "write":
+			if len(words) == 2 && matchesKeyword(words[1], "erase") {
+				return s.principal == ""
+			}
+			if len(words) == 3 && matchesKeyword(words[1], "erase") {
+				_, err := resolve(words[2], []string{"example", "full"})
+				return err == nil && s.principal == ""
+			}
 			if len(words) >= 2 && matchesKeyword(words[1], "theme") {
 				if len(words) != 3 {
 					return false
@@ -553,9 +560,15 @@ func (s *Session) CompletionHelp(line string) []Completion {
 					choices = []Completion{{"reverse", "Show newest entries first"}}
 				}
 			case len(words) == 2 && command == "write":
-				choices = writeChoices
+				for _, choice := range writeChoices {
+					if choice.Value != "erase" || s.principal == "" {
+						choices = append(choices, choice)
+					}
+				}
 			case len(words) == 3 && command == "write" && matchesKeyword(words[1], "theme"):
 				choices = []Completion{{theme.Prefix, "New theme in flash"}}
+			case len(words) == 3 && command == "write" && matchesKeyword(words[1], "erase") && s.principal == "":
+				choices = []Completion{{"example", "Restore the example configuration"}, {"full", "Remove backups, themes, logs, examples, and the SSH host key"}}
 			case len(words) == 2 && command == "color" && s.mode == configMode:
 				for _, role := range model.ColorRoles() {
 					choices = append(choices, Completion{role, "Color role to preview"})

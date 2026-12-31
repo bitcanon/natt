@@ -99,6 +99,7 @@ const (
 	flashCopyOverwrite
 	flashDelete
 	flashDeleteTheme
+	flashEraseStartup
 	flashRestore
 	flashLoadRunning
 )
@@ -117,6 +118,42 @@ type configCopy struct {
 	running bool
 	name    string
 	source  string
+}
+
+type startupResetter interface {
+	Reset(string) (model.Config, map[string]string, error)
+}
+
+func (s *Session) eraseStartup(args []string) (Result, error) {
+	if s.principal != "" {
+		return Result{}, fmt.Errorf("write erase is available only from the local console")
+	}
+	if s.runtime.OtherInteractive(s.id) {
+		return Result{}, fmt.Errorf("write erase is unavailable while other sessions are active")
+	}
+	if _, ok := s.store.(startupResetter); !ok {
+		return Result{}, fmt.Errorf("configuration reset is unavailable")
+	}
+	if len(args) > 1 {
+		return Result{}, fmt.Errorf(usageWrite)
+	}
+	kind := ""
+	if len(args) == 1 {
+		var err error
+		kind, err = resolve(args[0], []string{"example", "full"})
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	prompt := "Reset running and startup configuration to clean defaults? [y/N] "
+	if kind == "example" {
+		prompt = "Replace running and startup configuration with the example? [y/N] "
+	} else if kind == "full" {
+		prompt = "Reset configuration and delete flash backups, themes, logs, examples, and the SSH host key? [y/N] "
+	}
+	return Result{ConfirmFlash: &FlashConfirmation{
+		Prompt: prompt, action: flashEraseStartup, name: kind,
+	}}, nil
 }
 
 func flashArgument(value string, requirePrefix bool) (string, error) {
@@ -448,8 +485,9 @@ func (s *Session) checkThemeNotSelected(path string) error {
 func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, resultErr error) {
 	defer s.runtime.LockCommands()()
 	before := s.runtime.Running()
+	skipChanges := false
 	defer func() {
-		if resultErr == nil {
+		if resultErr == nil && !skipChanges {
 			resultErr = s.changed(before, "")
 		}
 	}()
@@ -463,6 +501,35 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 		return Result{}, fmt.Errorf("configuration replacement is unavailable while other sessions are active")
 	}
 	switch confirmation.action {
+	case flashEraseStartup:
+		if s.principal != "" {
+			return Result{}, fmt.Errorf("write erase is available only from the local console")
+		}
+		if s.runtime.OtherInteractive(s.id) {
+			return Result{}, fmt.Errorf("write erase is unavailable while other sessions are active")
+		}
+		store, ok := s.store.(startupResetter)
+		if !ok {
+			return Result{}, fmt.Errorf("configuration reset is unavailable")
+		}
+		if err := s.runtime.WithSaveLock(func() error {
+			cfg, palette, err := store.Reset(confirmation.name)
+			if err != nil {
+				return err
+			}
+			s.runtime.Reload(cfg, palette)
+			return nil
+		}); err != nil {
+			return Result{}, err
+		}
+		skipChanges = true
+		if err := s.runtime.ResizeLog(s.runtime.Running().Logging.Size); err != nil {
+			return Result{}, fmt.Errorf("configuration reset but resizing the log failed: %w", err)
+		}
+		if err := s.event("ERASE", "Configuration reset"); err != nil {
+			return Result{}, fmt.Errorf("configuration reset but logging failed: %w", err)
+		}
+		return messageResult("Configuration reset. Change and save the initial admin password before starting SSH.\n", model.RoleMessageSuccess), nil
 	case flashOverwrite:
 		return s.saveFlash(confirmation.name, true)
 	case flashCopyOverwrite:

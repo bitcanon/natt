@@ -731,6 +731,67 @@ func TestFlashCompletionAndConfirmation(t *testing.T) {
 	}
 }
 
+func TestWriteEraseCancellation(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "test"
+	cfg.Projects = []model.Project{{Name: "old", Status: model.ProjectActive}}
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	store := provisionedStartup{FlashStartup: storage.FlashStartup{Flash: flash}}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(cfg)
+	session := interpreter.New(state, "test")
+	session.SetStore(store)
+	session.SetFlashStore(flash)
+	m := shellModel{session: session, input: newShellInput(session)}
+	m.input.SetValue("write er")
+	m.input.CursorEnd()
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	if got := m.input.Value(); got != "write erase " {
+		t.Fatalf("erase completion: %q", got)
+	}
+	updated, output := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	if output == nil {
+		t.Fatal("erase help was not shown")
+	}
+	help := fmt.Sprint(output())
+	for _, want := range []string{"example", "full", "<cr>"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("erase help %q is missing %q", help, want)
+		}
+	}
+	for _, line := range []string{"write erase", "n"} {
+		m.input.SetValue(line)
+		m.input.CursorEnd()
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+	}
+	if m.confirm {
+		t.Fatal("declining erase did not clear confirmation")
+	}
+	if exists, err := flash.Exists("startup-config"); err != nil || !exists {
+		t.Fatalf("declining erase removed startup-config: %v, %v", exists, err)
+	}
+	if len(state.Running().Projects) != 1 {
+		t.Fatal("declining erase changed the running configuration")
+	}
+	for _, line := range []string{"write erase", "y"} {
+		m.input.SetValue(line)
+		m.input.CursorEnd()
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+	}
+	if m.confirm || len(state.Running().Projects) != 0 || state.Dirty() {
+		t.Fatal("confirmed erase did not immediately reset both configurations")
+	}
+}
+
 func TestThemeDeleteCompletionAndCancellation(t *testing.T) {
 	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
 	if err := flash.EnsureThemes(); err != nil {

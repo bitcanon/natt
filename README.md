@@ -19,6 +19,20 @@ Use `user@host` to select a remote account explicitly; otherwise NATT uses the
 current OS username. `-l <username>` overrides the username in `user@host`.
 The port and identity can be set with `--port` and `-i, --identity`.
 
+A clean installation starts with example projects and tasks, the `natt` theme,
+and an `admin` account with the initial password `natt`. Before starting the
+SSH server, change and save that password using the local console:
+
+```text
+NATT# configure terminal
+NATT(config)# user admin
+NATT(config-user)# password
+Password: <enter a new password>
+Confirm password: <repeat it>
+NATT(config-user)*# end
+NATT*# write memory
+```
+
 The interactive prompt has a live status line, for example:
 
 ```text
@@ -872,6 +886,21 @@ to the server account and configuration can administer the installation.
 Changes apply to running-config in memory. `*` indicates unsaved changes.
 `write memory` (or `copy run start`) atomically saves running-config; `reload` restores the
 startup-config, asking for confirmation before discarding unsaved changes.
+
+From the local console, `write erase` asks for confirmation and immediately
+replaces both configurations with minimal defaults: no projects or tasks,
+the `natt` theme, and `admin` / `natt`. Flash backups, themes, logs, and the
+SSH host key are preserved. `write erase example` instead restores the editable
+configuration stored at `flash:example/startup.config`; edit that file in the
+flash directory using an OS editor. Its admin account is reset to `admin` /
+`natt` regardless of the file contents.
+
+`write erase full` also removes flash configuration backups, the themes and
+example directories, logs, and the SSH host key, then recreates bundled themes
+and the bundled example. Other unrelated flash files are left untouched. SSH
+clients will report a changed host key after the server is started again. All
+erase variants require the initial admin password to be changed and saved
+locally before starting SSH.
 
 ### Flash storage
 

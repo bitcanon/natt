@@ -108,7 +108,7 @@ func TestTaskOwnershipAndPermissions(t *testing.T) {
 	if _, err := bob.Execute("end"); err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"write memory", "reload", "copy running-config startup-config", "dir flash:"} {
+	for _, line := range []string{"write memory", "write erase", "reload", "copy running-config startup-config", "dir flash:"} {
 		if _, err := bob.Execute(line); err == nil {
 			t.Errorf("user could execute %q", line)
 		}

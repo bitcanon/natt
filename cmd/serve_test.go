@@ -40,6 +40,64 @@ func testSigner(t *testing.T) ssh.Signer {
 	return signer
 }
 
+func TestSSHBlocksInitialAdminPassword(t *testing.T) {
+	hostKey, userKey := testSigner(t), testSigner(t)
+	initial, err := auth.HashPassword(initialAdminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := auth.HashPassword("changed locally")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := model.Default()
+	cfg.Users = []model.User{{
+		Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: initial,
+		SSHKeys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(userKey.PublicKey())))},
+	}}
+	state := nruntime.New(cfg)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	go func() {
+		done <- serveSSH(ctx, listener, state, nil, flash, hostKey)
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	dial := func(method ssh.AuthMethod) (*ssh.Client, error) {
+		return ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+			User: "admin", Auth: []ssh.AuthMethod{method}, Timeout: 5 * time.Second,
+			HostKeyCallback: ssh.FixedHostKey(hostKey.PublicKey()),
+		})
+	}
+	for _, method := range []ssh.AuthMethod{ssh.Password(initialAdminPassword), ssh.PublicKeys(userKey)} {
+		client, err := dial(method)
+		if err == nil {
+			client.Close()
+			t.Fatal("SSH accepted the initial administrator password")
+		}
+	}
+	if err := state.Update(func(cfg *model.Config) error {
+		cfg.Users[0].PasswordHash = changed
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client, err := dial(ssh.PublicKeys(userKey))
+	if err != nil {
+		t.Fatalf("SSH rejected a changed password: %v", err)
+	}
+	client.Close()
+}
+
 func TestHostKeysArePersistentAndVerified(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "host_key")

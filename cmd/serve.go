@@ -35,6 +35,13 @@ func serveCommand(listen string, paths config.Paths, state *nruntime.Runtime, st
 	if !auth.HasAdmin(state.Running()) {
 		return fmt.Errorf("configure and save an administrator with a password or SSH key before starting the server")
 	}
+	unchanged, err := initialPasswordInUse(state.Running())
+	if err != nil {
+		return err
+	}
+	if unchanged {
+		return fmt.Errorf("change the initial admin password in natt shell and save it before starting the SSH server")
+	}
 	signer, err := loadHostKey(filepath.Join(paths.Directory, "ssh_host_ed25519_key"))
 	if err != nil {
 		return err
@@ -50,6 +57,41 @@ func serveCommand(listen string, paths config.Paths, state *nruntime.Runtime, st
 		return errors.Join(fmt.Errorf("report SSH server address: %w", err), listener.Close())
 	}
 	return serveSSH(ctx, listener, state, store, flash, signer)
+}
+
+func initialPasswordInUse(cfg model.Config) (bool, error) {
+	admin := auth.FindUser(cfg, "admin")
+	if admin == nil || admin.PasswordHash == "" {
+		return false, nil
+	}
+	match, err := auth.VerifyPassword(admin.PasswordHash, initialAdminPassword)
+	if err != nil {
+		return false, fmt.Errorf("verify initial administrator password: %w", err)
+	}
+	return match, nil
+}
+
+type initialPasswordGuard struct {
+	mu      sync.Mutex
+	hash    string
+	checked bool
+	blocked bool
+	err     error
+}
+
+func (g *initialPasswordGuard) check(cfg model.Config) (bool, error) {
+	admin := auth.FindUser(cfg, "admin")
+	if admin == nil || admin.PasswordHash == "" {
+		return false, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.checked || g.hash != admin.PasswordHash {
+		g.hash = admin.PasswordHash
+		g.blocked, g.err = initialPasswordInUse(cfg)
+		g.checked = true
+	}
+	return g.blocked, g.err
 }
 
 func loadHostKey(path string) (ssh.Signer, error) {
@@ -205,6 +247,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 	}
 	clear(secret)
 	attempts := &authAttempts{failures: make(map[string][]time.Time)}
+	initialPassword := &initialPasswordGuard{}
 	denied := errors.New("authentication failed")
 	recordFailure := func(conn ssh.ConnMetadata) {
 		if err := state.Log(4, "SEC_LOGIN", "LOGIN_FAILED", fmt.Sprintf("Login failed [user: %q] [source: %q]", conn.User(), conn.RemoteAddr().String())); err != nil {
@@ -218,7 +261,16 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 				recordFailure(conn)
 				return nil, denied
 			}
-			user := auth.FindUser(state.Running(), conn.User())
+			current := state.Running()
+			blocked, err := initialPassword.check(current)
+			if err != nil {
+				log.Printf("SSH initial password check: %v", err)
+			}
+			if err != nil || blocked {
+				recordFailure(conn)
+				return nil, denied
+			}
+			user := auth.FindUser(current, conn.User())
 			hash := dummyHash
 			if user != nil && user.PasswordHash != "" {
 				hash = user.PasswordHash
@@ -235,7 +287,16 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 			return &ssh.Permissions{Extensions: map[string]string{"method": "password", "credential": hash}}, nil
 		},
 		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			user := auth.FindUser(state.Running(), conn.User())
+			current := state.Running()
+			blocked, err := initialPassword.check(current)
+			if err != nil {
+				log.Printf("SSH initial password check: %v", err)
+			}
+			if err != nil || blocked {
+				recordFailure(conn)
+				return nil, denied
+			}
+			user := auth.FindUser(current, conn.User())
 			if user != nil {
 				for _, value := range user.SSHKeys {
 					stored, _, _, _, err := ssh.ParseAuthorizedKey([]byte(value))
@@ -281,13 +342,21 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 		go func() {
 			defer wg.Done()
 			defer status.releaseConnection()
-			handleSSHConnection(ctx, conn, cfg, state, store, flash, status)
+			handleSSHConnection(ctx, conn, cfg, state, store, flash, status, initialPassword)
 		}()
 	}
 }
 
-func credentialStillValid(state *nruntime.Runtime, conn *ssh.ServerConn) bool {
-	user := auth.FindUser(state.Running(), conn.User())
+func credentialStillValid(state *nruntime.Runtime, conn *ssh.ServerConn, initialPassword *initialPasswordGuard) bool {
+	current := state.Running()
+	blocked, err := initialPassword.check(current)
+	if err != nil {
+		log.Printf("SSH initial password check: %v", err)
+	}
+	if err != nil || blocked {
+		return false
+	}
+	user := auth.FindUser(current, conn.User())
 	if user == nil || conn.Permissions == nil {
 		return false
 	}
@@ -305,7 +374,7 @@ func credentialStillValid(state *nruntime.Runtime, conn *ssh.ServerConn) bool {
 	return false
 }
 
-func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerConfig, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, status *sshServerStatus) {
+func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerConfig, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, status *sshServerStatus, initialPassword *initialPasswordGuard) {
 	defer netConn.Close()
 	done := make(chan struct{})
 	defer close(done)
@@ -362,7 +431,7 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 		go func() {
 			defer sessions.Done()
 			defer func() { <-slots }()
-			handleSSHSession(ctx, conn, channel, state, store, flash, status)
+			handleSSHSession(ctx, conn, channel, state, store, flash, status, initialPassword)
 		}()
 	}
 }
@@ -417,7 +486,7 @@ func validTerminal(term string, width, height uint32) bool {
 	return true
 }
 
-func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.NewChannel, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, status *sshServerStatus) {
+func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.NewChannel, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, status *sshServerStatus, initialPassword *initialPasswordGuard) {
 	channel, requests, err := request.Accept()
 	if err != nil {
 		log.Printf("accept SSH session: %v", err)
@@ -459,7 +528,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 				if err := session.SetRemoteUser(conn.User()); err != nil {
 					ok = false
 					log.Printf("initialize SSH session: %v", err)
-				} else if err := session.StartInteractiveAuthorized(func() bool { return credentialStillValid(state, conn) }); err != nil {
+				} else if err := session.StartInteractiveAuthorized(func() bool { return credentialStillValid(state, conn, initialPassword) }); err != nil {
 					ok = false
 					if _, err := fmt.Fprintf(channel, "NATT SSH session unavailable: %v.\r\n", err); err != nil {
 						log.Printf("write SSH session rejection: %v", err)

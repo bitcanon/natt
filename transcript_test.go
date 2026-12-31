@@ -14,6 +14,7 @@ import (
 
 	"charm.land/cvt"
 	"github.com/bitcanon/natt/internal/config"
+	"github.com/bitcanon/natt/internal/model"
 	"github.com/bitcanon/natt/internal/storage"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -26,6 +27,15 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	script, err := exec.LookPath("script")
 	if err != nil {
 		t.Skip("script command unavailable")
+	}
+	paths, err := config.UserPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := model.Default()
+	cfg.Version = "v1.2.3"
+	if err := (storage.FlashStartup{Flash: storage.Flash{Directory: filepath.Join(paths.Directory, "flash")}}).Save(cfg); err != nil {
+		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -422,10 +432,6 @@ func testInteractiveTranscript(t *testing.T, binary, home string) {
 	waited = true
 	if ctx.Err() != nil {
 		t.Fatalf("interactive transcript timed out: %v", ctx.Err())
-	}
-	paths, err := config.UserPaths()
-	if err != nil {
-		t.Fatal(err)
 	}
 	saved, err := (storage.FlashStartup{Flash: storage.Flash{Directory: filepath.Join(paths.Directory, "flash")}}).Load()
 	if err != nil || saved.Version != "v1.2.3" || len(saved.Projects) != 1 ||

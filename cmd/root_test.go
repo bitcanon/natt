@@ -5,15 +5,188 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/config"
 	"github.com/bitcanon/natt/internal/interpreter"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
 )
+
+func TestCleanStartupAndWriteErase(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.Paths{Directory: filepath.Join(dir, "config")}
+	paths.LegacyStartupConfig = filepath.Join(paths.Directory, "startup.config")
+	flash := storage.Flash{Directory: filepath.Join(dir, "flash")}
+	err := withState(paths, flash.Directory, func(state *nruntime.Runtime, store interpreter.Store, session *interpreter.Session) error {
+		cfg := state.Running()
+		admin := auth.FindUser(cfg, "admin")
+		if admin == nil || admin.Privilege != model.PrivilegeAdmin || len(cfg.Projects) < 2 || len(cfg.Tasks) < 3 ||
+			cfg.Theme != "flash:themes/natt.theme" || len(state.Colors().Palette) == 0 {
+			t.Fatalf("clean startup = %+v", cfg)
+		}
+		if ok, err := auth.VerifyPassword(admin.PasswordHash, "natt"); err != nil || !ok {
+			t.Fatalf("initial password: %v, %v", ok, err)
+		}
+		if _, err := os.Stat(filepath.Join(flash.Directory, "startup-config")); err != nil {
+			t.Fatalf("clean configuration was not saved: %v", err)
+		}
+		if err := serveCommand("", paths, state, store, flash); err == nil || !strings.Contains(err.Error(), "change the initial admin password") {
+			t.Fatalf("server accepted initial password: %v", err)
+		}
+		for _, line := range []string{"conf t", "user admin"} {
+			if _, err := session.Execute(line); err != nil {
+				t.Fatalf("%s: %v", line, err)
+			}
+		}
+		if err := session.SetPassword("a new password"); err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range []string{"end", "write memory"} {
+			if _, err := session.Execute(line); err != nil {
+				t.Fatalf("%s: %v", line, err)
+			}
+		}
+		if blocked, err := initialPasswordInUse(state.Running()); err != nil || blocked {
+			t.Fatalf("changed password remains blocked: %v, %v", blocked, err)
+		}
+		if err := flash.Save("backup", state.Running(), false); err != nil {
+			t.Fatal(err)
+		}
+		custom := filepath.Join(flash.Directory, "themes", "custom.theme")
+		if err := os.WriteFile(custom, []byte("custom"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hostKey := filepath.Join(paths.Directory, "ssh_host_ed25519_key")
+		if err := os.WriteFile(hostKey, []byte("host key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		examplePath := filepath.Join(flash.Directory, "example", "startup.config")
+		example, err := os.ReadFile(examplePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edited := strings.Replace(string(example), "Explore your projects", "Explore the edited example", 1)
+		if edited == string(example) {
+			t.Fatal("example task was not present")
+		}
+		if err := os.WriteFile(examplePath, []byte(edited), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		erase := func(command string) {
+			t.Helper()
+			before := state.Running()
+			result, err := session.Execute(command)
+			if err != nil || result.ConfirmFlash == nil {
+				t.Fatalf("%s: %+v, %v", command, result, err)
+			}
+			if !reflect.DeepEqual(before, state.Running()) {
+				t.Fatal("configuration changed before confirmation")
+			}
+			if _, err := session.ConfirmFlash(result.ConfirmFlash); err != nil {
+				t.Fatal(err)
+			}
+			if state.Dirty() || !reflect.DeepEqual(state.Running(), state.Startup()) {
+				t.Fatal("reset did not immediately save and apply configuration")
+			}
+		}
+		remote := interpreter.New(state, "v1")
+		remote.SetStore(store)
+		remote.SetFlashStore(flash)
+		if err := remote.SetRemoteUser("admin"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := remote.Execute("write erase"); err == nil || !strings.Contains(err.Error(), "local console") {
+			t.Fatalf("remote reset: %v", err)
+		}
+		pending, err := session.Execute("write erase")
+		if err != nil || pending.ConfirmFlash == nil {
+			t.Fatalf("reset confirmation: %+v, %v", pending, err)
+		}
+		if err := remote.StartInteractive(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := session.ConfirmFlash(pending.ConfirmFlash); err == nil || !strings.Contains(err.Error(), "other sessions") {
+			t.Fatalf("reset with another session: %v", err)
+		}
+		remote.Close()
+		if err := flash.DeleteTheme("flash:themes/natt.theme"); err != nil {
+			t.Fatal(err)
+		}
+		erase("write erase")
+		reset := state.Running()
+		admin = auth.FindUser(reset, "admin")
+		if admin == nil || len(reset.Projects) != 0 || len(reset.Tasks) != 0 || reset.Theme != "flash:themes/natt.theme" {
+			t.Fatalf("reset did not restore minimal defaults: %+v", reset)
+		}
+		if ok, err := auth.VerifyPassword(admin.PasswordHash, "natt"); err != nil || !ok {
+			t.Fatalf("reset password: %v, %v", ok, err)
+		}
+		if exists, err := flash.Exists("backup"); err != nil || !exists {
+			t.Fatalf("backup lost: %v, %v", exists, err)
+		}
+		if data, err := os.ReadFile(custom); err != nil || string(data) != "custom" {
+			t.Fatalf("custom theme lost: %q, %v", data, err)
+		}
+		if _, err := os.Stat(hostKey); err != nil {
+			t.Fatalf("ordinary reset removed host key: %v", err)
+		}
+		erase("write erase example")
+		reset = state.Running()
+		if len(reset.Tasks) != 3 || reset.Tasks[0].Title != "Explore the edited example" {
+			t.Fatalf("edited example not restored: %+v", reset.Tasks)
+		}
+		if err := os.WriteFile(examplePath, []byte("invalid configuration\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := session.Execute("write erase example")
+		if err != nil || result.ConfirmFlash == nil {
+			t.Fatalf("invalid example prompt: %+v, %v", result, err)
+		}
+		before := state.Running()
+		if _, err := session.ConfirmFlash(result.ConfirmFlash); err == nil || !reflect.DeepEqual(before, state.Running()) {
+			t.Fatal("invalid example changed running configuration")
+		}
+		if err := state.Log(5, "TEST", "SENTINEL", "old log entry"); err != nil {
+			t.Fatal(err)
+		}
+		erase("write erase full")
+		if len(state.Running().Tasks) != 0 {
+			t.Fatal("full reset did not apply minimal defaults")
+		}
+		if exists, err := flash.Exists("backup"); err != nil || exists {
+			t.Fatalf("full reset retained backup: %v, %v", exists, err)
+		}
+		for _, path := range []string{custom, hostKey} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("full reset retained %s: %v", path, err)
+			}
+		}
+		if _, err := flash.LoadExample(); err != nil {
+			t.Fatalf("full reset did not restore the bundled example: %v", err)
+		}
+		lines, err := state.Logs()
+		if err != nil || strings.Contains(strings.Join(lines, "\n"), "old log entry") {
+			t.Fatalf("full reset retained old logs: %v, %v", lines, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := withState(paths, flash.Directory, func(state *nruntime.Runtime, _ interpreter.Store, _ *interpreter.Session) error {
+		if len(state.Running().Projects) != 0 || len(state.Running().Tasks) != 0 {
+			t.Fatal("minimal reset did not persist across restart")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestStartupLoadsFlashTheme(t *testing.T) {
 	dir := t.TempDir()
@@ -28,8 +201,8 @@ func TestStartupLoadsFlashTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := withState(paths, flashDir, func(state *nruntime.Runtime, _ interpreter.Store, session *interpreter.Session) error {
-		if len(state.Colors().Palette) != 0 {
-			t.Fatal("default startup is not colorless")
+		if state.Running().Theme != "flash:themes/natt.theme" || len(state.Colors().Palette) == 0 {
+			t.Fatal("default startup did not load the natt theme")
 		}
 		for _, command := range []string{"conf t", "theme flash:themes/custom.theme", "end", "write memory"} {
 			if _, err := session.Execute(command); err != nil {

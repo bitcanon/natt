@@ -9,8 +9,10 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/config"
 	"github.com/bitcanon/natt/internal/interpreter"
+	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
 	"github.com/charmbracelet/x/term"
@@ -186,9 +188,13 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 	if err := flash.EnsureThemes(); err != nil {
 		startupErrors = append(startupErrors, fmt.Sprintf("prepare bundled themes: %v", err))
 	}
-	store := storage.FlashStartup{Flash: flash}
-	if err := migrateStartup(paths.LegacyStartupConfig, flashDirectory, store); err != nil {
+	flashStartup := storage.FlashStartup{Flash: flash}
+	if err := migrateStartup(paths.LegacyStartupConfig, flashDirectory, flashStartup); err != nil {
 		return err
+	}
+	store := provisionedStartup{FlashStartup: flashStartup, configDirectory: paths.Directory}
+	if err := store.ensureExample(); err != nil {
+		startupErrors = append(startupErrors, fmt.Sprintf("prepare example configuration: %v", err))
 	}
 	startup, err := store.Load()
 	if err != nil {
@@ -235,6 +241,146 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 	session.SetStore(store)
 	session.SetFlashStore(flash)
 	return run(state, store, session)
+}
+
+const initialAdminPassword = "natt"
+
+type provisionedStartup struct {
+	storage.FlashStartup
+	configDirectory string
+}
+
+func cleanConfig(example bool) (model.Config, error) {
+	hash, err := auth.HashPassword(initialAdminPassword)
+	if err != nil {
+		return model.Config{}, fmt.Errorf("initialize administrator: %w", err)
+	}
+	cfg := model.Default()
+	cfg.Version = appVersion()
+	cfg.Theme = "flash:themes/natt.theme"
+	cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: hash}}
+	cfg.NextTaskID = 1
+	if example {
+		cfg.Projects = []model.Project{
+			{Name: "getting-started", Description: "Learn your way around NATT", Status: model.ProjectActive},
+			{Name: "homelab", Description: "Example home projects", Status: model.ProjectActive},
+		}
+		cfg.Tasks = []model.Task{
+			{ID: 1, Title: "Explore your projects", Project: "getting-started", Status: model.TaskPending, Priority: model.PriorityNormal},
+			{ID: 2, Title: "Create your first task", Project: "getting-started", Status: model.TaskPending, Priority: model.PriorityNormal},
+			{ID: 3, Title: "Plan a home project", Project: "homelab", Status: model.TaskPending, Priority: model.PriorityNormal},
+		}
+		cfg.NextTaskID = 4
+	}
+	cfg.Normalize()
+	return cfg, nil
+}
+
+func (s provisionedStartup) ensureExample() error {
+	cfg, err := cleanConfig(true)
+	if err != nil {
+		return err
+	}
+	return s.Flash.EnsureExample(cfg)
+}
+
+func (s provisionedStartup) Load() (model.Config, error) {
+	exists, err := s.Flash.Exists(interpreter.StartupFlashName)
+	if err != nil {
+		return model.Config{}, err
+	}
+	if exists {
+		return s.FlashStartup.Load()
+	}
+	cfg, err := cleanConfig(true)
+	if err != nil {
+		return model.Config{}, err
+	}
+	if err := s.Initialize(cfg); err != nil {
+		return model.Config{}, fmt.Errorf("initialize startup-config: %w", err)
+	}
+	return cfg, nil
+}
+
+// Reset prepares and saves a clean or editable example configuration.
+func (s provisionedStartup) Reset(kind string) (model.Config, map[string]string, error) {
+	if kind != "" && kind != "example" && kind != "full" {
+		return model.Config{}, nil, fmt.Errorf("unknown reset option %q", kind)
+	}
+	cfg, err := cleanConfig(false)
+	if err != nil {
+		return model.Config{}, nil, err
+	}
+	if kind == "example" {
+		example, err := s.Flash.LoadExample()
+		if err != nil {
+			return model.Config{}, nil, err
+		}
+		admin := auth.FindUser(example, "admin")
+		if admin == nil {
+			example.Users = append(example.Users, cfg.Users[0])
+		} else {
+			*admin = cfg.Users[0]
+		}
+		example.Version = appVersion()
+		example.Normalize()
+		cfg = example
+	}
+	if kind == "full" {
+		if err := s.clearFull(); err != nil {
+			return model.Config{}, nil, fmt.Errorf("full reset may be incomplete: %w", err)
+		}
+	} else if kind == "" {
+		exists, err := s.Flash.ThemeExists(cfg.Theme)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return model.Config{}, nil, err
+		}
+		if !exists {
+			if err := s.Flash.EnsureThemes(); err != nil {
+				return model.Config{}, nil, fmt.Errorf("restore bundled themes: %w", err)
+			}
+		}
+	}
+	var palette map[string]string
+	if cfg.Theme != "" {
+		palette, err = s.Flash.LoadTheme(cfg.Theme)
+		if err != nil {
+			if kind == "full" {
+				return model.Config{}, nil, fmt.Errorf("full reset removed flash files but could not load reset theme: %w", err)
+			}
+			return model.Config{}, nil, fmt.Errorf("load reset theme: %w", err)
+		}
+	}
+	if err := s.Save(cfg); err != nil {
+		if kind == "full" {
+			return model.Config{}, nil, fmt.Errorf("full reset removed flash files but could not save reset configuration: %w", err)
+		}
+		return model.Config{}, nil, fmt.Errorf("save reset configuration: %w", err)
+	}
+	return cfg, palette, nil
+}
+
+func (s provisionedStartup) clearFull() error {
+	hostKey := filepath.Join(s.configDirectory, "ssh_host_ed25519_key")
+	info, err := os.Lstat(hostKey)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check SSH host key: %w", err)
+	}
+	if err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("SSH host key is not a regular file")
+	}
+	if err := s.Flash.ClearManaged(); err != nil {
+		return err
+	}
+	if info != nil {
+		if err := os.Remove(hostKey); err != nil {
+			return fmt.Errorf("remove SSH host key: %w", err)
+		}
+	}
+	if err := s.Flash.EnsureThemes(); err != nil {
+		return err
+	}
+	return s.ensureExample()
 }
 
 func migrateStartup(legacyPath, flashDirectory string, store storage.FlashStartup) error {

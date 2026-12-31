@@ -426,6 +426,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					} else {
 						result, err = m.session.ConfirmReload()
 					}
+					m.syncPromptStyle()
 					m.setSessionPrompt()
 					if err != nil {
 						m.commandFailed = true
