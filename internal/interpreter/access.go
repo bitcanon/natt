@@ -280,15 +280,19 @@ func (s *Session) removeAccessGroup(words []string) error {
 }
 
 func formatACLEntry(entry model.AccessEntry) string {
+	return strings.Join(aclEntryWords(entry), " ")
+}
+
+func aclEntryWords(entry model.AccessEntry) []string {
 	verb := "deny"
 	if entry.Permit {
 		verb = "permit"
 	}
-	text := fmt.Sprintf("%d %s project %s", entry.Seq, verb, configWord(entry.Project))
+	words := []string{strconv.Itoa(entry.Seq), verb, "project", configWord(entry.Project)}
 	if entry.ReadOnly {
-		text += " read-only"
+		words = append(words, "read-only")
 	}
-	return text
+	return words
 }
 
 func (s *Session) showAccessLists(cfg model.Config, args []string) (Result, error) {
@@ -298,6 +302,17 @@ func (s *Session) showAccessLists(cfg model.Config, args []string) (Result, erro
 	if len(args) > 0 && matchesKeyword(args[0], "check") {
 		return s.checkAccess(cfg, args[1:])
 	}
+	return renderAccessLists(cfg, args)
+}
+
+func (s *Session) showCurrentAccessList() (Result, error) {
+	if s.readOnly() {
+		return Result{}, fmt.Errorf("%w: administrator privilege required", errPermission)
+	}
+	return renderAccessLists(s.runtime.Running(), []string{s.name})
+}
+
+func renderAccessLists(cfg model.Config, args []string) (Result, error) {
 	if len(args) > 1 {
 		return Result{}, fmt.Errorf(usageShowACL)
 	}
@@ -318,16 +333,54 @@ func (s *Session) showAccessLists(cfg model.Config, args []string) (Result, erro
 		}
 		out.styled("Access list "+list.Name, model.RoleShowTitle)
 		if len(users) > 0 {
-			out.WriteString(" (used by: " + strings.Join(users, ", ") + ")")
+			out.WriteString(" (")
+			out.styled("used by:", model.RoleShowFieldName)
+			out.WriteByte(' ')
+			for i, user := range users {
+				if i > 0 {
+					out.WriteString(", ")
+				}
+				out.styled(user, model.RoleShowClientUser)
+			}
+			out.WriteByte(')')
 		}
 		out.WriteByte('\n')
 		if list.Remark != "" {
-			out.WriteString("    remark " + list.Remark + "\n")
+			out.WriteString("    ")
+			out.styled("remark", model.RoleConfigCommand)
+			out.WriteByte(' ')
+			out.styled(list.Remark, model.RoleShowFieldValue)
+			out.WriteByte('\n')
 		}
 		for _, entry := range list.Entries {
-			out.WriteString("    " + formatACLEntry(entry) + "\n")
+			words := aclEntryWords(entry)
+			out.WriteString("    ")
+			out.styled(words[0], model.RoleConfigNumber)
+			out.WriteByte(' ')
+			decisionRole := model.RoleMessageError
+			if entry.Permit {
+				decisionRole = model.RoleMessageSuccess
+			}
+			out.styled(words[1], decisionRole)
+			out.WriteByte(' ')
+			out.styled(words[2], model.RoleConfigCommand)
+			out.WriteByte(' ')
+			out.styled(words[3], model.RoleProjectName)
+			if entry.ReadOnly {
+				out.WriteByte(' ')
+				out.styled(words[4], model.RoleMessageWarning)
+			}
+			out.WriteByte('\n')
 		}
-		out.WriteString("    implicit deny project any\n")
+		out.WriteString("    ")
+		out.styled("implicit", model.RoleShowFieldName)
+		out.WriteByte(' ')
+		out.styled("deny", model.RoleMessageError)
+		out.WriteByte(' ')
+		out.styled("project", model.RoleConfigCommand)
+		out.WriteByte(' ')
+		out.styled("any", model.RoleShowFieldValue)
+		out.WriteByte('\n')
 	}
 	if len(args) == 1 && shown == 0 {
 		return Result{}, fmt.Errorf("access list %q not found", args[0])

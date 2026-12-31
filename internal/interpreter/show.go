@@ -89,13 +89,7 @@ func (s *Session) show(args []string) (Result, error) {
 		}
 		for _, project := range cfg.Projects {
 			if strings.EqualFold(project.Name, args[1]) {
-				var out outputBuilder
-				out.field("Project: ", project.Name, model.RoleProjectName)
-				out.WriteByte('\n')
-				out.field("Description: ", project.Description, model.RoleProjectDescription)
-				out.field("Status:      ", string(project.Status), statusRole(string(project.Status)))
-				out.field("Color:       ", project.Color, model.RoleProjectColor)
-				return out.result(), nil
+				return showProject(project), nil
 			}
 		}
 		return Result{}, fmt.Errorf("project %q not found", args[1])
@@ -109,11 +103,7 @@ func (s *Session) show(args []string) (Result, error) {
 				if len(args) != 2 {
 					return Result{}, fmt.Errorf(usageShowTag)
 				}
-				var out outputBuilder
-				out.field("Tag: ", tag.Name, model.RoleTagName)
-				out.WriteByte('\n')
-				out.field("Description: ", tag.Description, model.RoleTagDescription)
-				return out.result(), nil
+				return showTag(tag), nil
 			}
 		}
 		if matchesKeyword(args[1], "summary") {
@@ -151,6 +141,53 @@ func (s *Session) show(args []string) (Result, error) {
 		return out.result(), nil
 	}
 	return Result{}, fmt.Errorf("unknown show command %q", command)
+}
+
+func showProject(project model.Project) Result {
+	var out outputBuilder
+	out.field("Project: ", project.Name, model.RoleProjectName)
+	out.WriteByte('\n')
+	out.field("Description: ", project.Description, model.RoleProjectDescription)
+	out.field("Status:      ", string(project.Status), statusRole(string(project.Status)))
+	out.field("Color:       ", project.Color, model.RoleProjectColor)
+	return out.result()
+}
+
+func showTag(tag model.Tag) Result {
+	var out outputBuilder
+	out.field("Tag: ", tag.Name, model.RoleTagName)
+	out.WriteByte('\n')
+	out.field("Description: ", tag.Description, model.RoleTagDescription)
+	return out.result()
+}
+
+func (s *Session) showCurrentProject() (Result, error) {
+	cfg := s.runtime.Running()
+	if s.mode == workProjectMode && strings.EqualFold(s.name, "default") {
+		if hasDefaultProject(cfg) {
+			return Result{}, fmt.Errorf("rename the existing project %q before working with default tasks", "default")
+		}
+		var out outputBuilder
+		out.field("Project: ", "default", model.RoleProjectName)
+		return out.result(), nil
+	}
+	cfg = s.visible(cfg)
+	for _, project := range cfg.Projects {
+		if strings.EqualFold(project.Name, s.name) {
+			return showProject(project), nil
+		}
+	}
+	return Result{}, fmt.Errorf("project %q not found", s.name)
+}
+
+func (s *Session) showCurrentTag() (Result, error) {
+	cfg := s.visible(s.runtime.Running())
+	for _, tag := range cfg.Tags {
+		if strings.EqualFold(tag.Name, s.name) {
+			return showTag(tag), nil
+		}
+	}
+	return Result{}, fmt.Errorf("tag %q not found", s.name)
 }
 
 func (s *Session) showVersion(cfg model.Config) Result {

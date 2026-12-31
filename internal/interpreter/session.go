@@ -305,11 +305,17 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		return Result{}, nil
 	}
 	if s.mode == aclMode && isNumber(words[0]) {
+		if !s.loading {
+			return aclPermitGrammar.execute(s, words)
+		}
 		return Result{}, s.configureACL(words)
 	}
 	words[0], err = resolve(words[0], s.keywords())
 	if err != nil {
 		return Result{}, err
+	}
+	if grammar := s.interactiveGrammar(words[0]); grammar != nil && grammar.execute != nil {
+		return grammar.execute(s, words)
 	}
 	switch words[0] {
 	case "chat":
@@ -337,17 +343,28 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 	case "show":
 		var result Result
 		switch s.mode {
-		case projectMode, taskMode, workTaskMode:
+		case projectMode, tagMode, userMode, aclMode, taskMode, workTaskMode:
 			if len(words) != 1 {
 				return Result{}, fmt.Errorf("usage: show")
 			}
-			if s.mode == projectMode {
-				result, err = s.show([]string{"project", s.name})
-			} else {
+			switch s.mode {
+			case projectMode:
+				result, err = s.showCurrentProject()
+			case tagMode:
+				result, err = s.showCurrentTag()
+			case userMode:
+				result, err = s.showRunningSection(s.visible(s.runtime.Running()), []string{"user", s.name})
+			case aclMode:
+				result, err = s.showCurrentAccessList()
+			default:
 				result, err = s.show([]string{"task", fmt.Sprint(s.taskID)})
 			}
 		case workProjectMode:
-			result, err = s.showWorkProject(words[1:])
+			if len(words) == 1 {
+				result, err = s.showCurrentProject()
+			} else {
+				result, err = s.showWorkProject(words[1:])
+			}
 		default:
 			result, err = s.show(words[1:])
 		}
@@ -567,71 +584,12 @@ func resolve(word string, choices []string) (string, error) {
 }
 
 func (s *Session) keywords() []string {
-	if s.readOnly() {
-		if s.canWorkOnTasks() {
-			return s.userKeywords()
-		}
-		return []string{"show", "chat", "exit", "quit"}
+	commands := s.availableCommands()
+	words := make([]string, 0, len(commands))
+	for _, command := range commands {
+		words = append(words, command.name)
 	}
-	common := []string{"exit", "end"}
-	if !s.loading {
-		common = append(common, "chat")
-	}
-	if s.mode != execMode && !s.loading {
-		common = append(common, "do")
-	}
-	switch s.mode {
-	case execMode:
-		return append(common, "show", "configure", "use", "write", "reload", "quit", "copy", "dir", "delete", "more")
-	case configMode:
-		if !s.loading {
-			common = append(common, "color")
-		}
-		return append(common, "project", "tag", "task", "user", "access-list", "rename", "hostname", "logging", "ssh", "theme", "infobar", "no")
-	case projectMode:
-		if !s.loading {
-			common = append(common, "show")
-		}
-		return append(common, "description", "status", "color", "no")
-	case tagMode:
-		return append(common, "description", "no")
-	case userMode:
-		return append(common, "privilege", "password", "ssh-key", "access-group", "theme", "infobar", "no")
-	case aclMode:
-		return append(common, "remark", "permit", "deny", "no")
-	case taskMode, workTaskMode:
-		if !s.loading {
-			common = append(common, "show")
-		}
-		return append(common, "title", "project", "tag", "status", "priority", "due", "completed-date", "url", "ticket-id", "notes", "assign", "owner", "no")
-	case workProjectMode:
-		if strings.EqualFold(s.name, "default") {
-			return append(common, "show", "task")
-		}
-		return append(common, "show", "task", "description", "status", "color", "no")
-	}
-	return common
-}
-
-// userKeywords returns the commands for users who may only work on tasks.
-func (s *Session) userKeywords() []string {
-	common := []string{"exit", "end", "chat"}
-	if s.mode != execMode {
-		common = append(common, "do")
-	}
-	switch s.mode {
-	case execMode:
-		return append(common, "show", "configure", "use", "quit")
-	case configMode:
-		return append(common, "task", "user", "infobar", "no")
-	case userMode:
-		return append(common, "theme", "no")
-	case taskMode, workTaskMode:
-		return append(common, "show", "title", "project", "tag", "status", "priority", "due", "completed-date", "url", "ticket-id", "notes", "assign", "no")
-	case workProjectMode:
-		return append(common, "show", "task")
-	}
-	return common
+	return words
 }
 
 // logDenied records permission failures without altering the command result.

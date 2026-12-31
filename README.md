@@ -37,8 +37,9 @@ preference.
 
 In the prompt, use Tab for completion, `?` for available keywords and their
 descriptions, Up/Down for history, and Ctrl+L to clear the screen. Tab fills the
-common prefix when choices are ambiguous. Commands can be abbreviated when
-unambiguous. Commands and output remain in terminal scrollback.
+common prefix when choices are ambiguous and does nothing when there are no
+matching completions. Commands can be abbreviated when unambiguous. Commands
+and output remain in terminal scrollback.
 Multiline bracketed paste runs newline-terminated commands in order; a final
 line without a newline remains at the prompt. A paste stops on errors,
 confirmation or password prompts, paging, or exit, and does not run the
@@ -46,7 +47,7 @@ remaining lines.
 Long interactive output pauses at `--More--`; press Space for the next
 page, Enter for the next line, or `q` to stop. Commands run inside the
 interactive shell; one-shot commands and piped input are not supported.
-In configuration mode, `project ?` and `tag ?` display usage, a command
+In configuration mode, `project ?`, `tag ?`, and `access-list ?` display usage, a command
 description, and existing names. Context help displays `<cr>` when the entered
 command can be executed by pressing Enter.
 For `show project`, `show task`, and `show tag`, `?` shows reserved subcommands
@@ -69,6 +70,7 @@ NATT(config-acl)# 10 permit project web
 NATT(config-acl)# 20 permit project homelab read-only
 NATT(config-acl)# 30 deny project secret
 NATT(config-acl)# 40 permit project any read-only
+NATT(config-acl)# show
 NATT(config-acl)# exit
 NATT(config)# user anna
 NATT(config-user)# access-group WEB-TEAM
@@ -94,6 +96,12 @@ permit (access list WEB-TEAM, sequence 10)
 
 Access lists and groups are saved by `write memory` and appear in
 `show running-config`.
+
+Access-list displays use the existing theme roles: `config-number` for
+sequences, `config-command` for keywords, `project-name` for project
+matches, `message-success` for permits, `message-error` for denies, and
+`message-warning` for `read-only`. The implicit rule uses
+`show-field-name` and `show-field-value` for `implicit` and `any`.
 
 ## Simultaneous sessions
 
@@ -433,9 +441,10 @@ without regard to case. Supported project statuses are `active`, `completed`,
 and `archived`. Use `no description` or `no color` inside the appropriate
 mode, and `no project <name>` or `no tag <name>` in global configuration
 mode to remove a resource. `hostname <name>` changes the prompt.
-Inside project configuration mode, `show` displays the current running values
-without leaving the mode, including any unsaved changes. Use `sh` for `show` or
-`st` for `status`; `s` is ambiguous.
+Inside project, tag, task, user, or access-list configuration mode, `show`
+displays the current item without leaving the mode, including unsaved changes.
+User credentials follow the same redaction rules as `show running-config`.
+In project mode, use `sh` for `show` or `st` for `status`; `s` is ambiguous.
 
 Other show commands include `show`, `show version`, `show status`,
 `show project status [filter]`, `show project <name>`,
@@ -641,7 +650,9 @@ NATT(project-homelab)*# end
 NATT*# write memory
 ```
 
-`show task status` lists the selected project's pending and in-progress tasks; use
+`show` displays the selected project, including unsaved changes. For the
+implicit `default` project it displays the project name. `show task status`
+lists the selected project's pending and in-progress tasks; use
 `all`, `pending`, `in-progress`, or `completed` to
 filter them. `show task status` also supports project and tag filters, but never
 lists tasks outside the selected project.
@@ -1003,6 +1014,13 @@ script/build.sh       # Increment the build number and build locally
 script/release.sh     # Tests, cross-compilation, and releases
 version               # Calendar version and build number
 ```
+
+Interactive command names, descriptions, and mode/role availability are
+registered in `internal/interpreter/commands.go`. Access-list entry,
+access-group, and several configuration commands also use its grammar
+definitions for execution and contextual help; other commands still use the
+existing interpreter handlers and completion code. Configuration loading and
+the outer CLI remain separate.
 
 ## Versioning and releases
 

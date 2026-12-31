@@ -68,6 +68,42 @@ func TestColorRendering(t *testing.T) {
 	}
 }
 
+func TestAccessListShowColors(t *testing.T) {
+	state := nruntime.New(model.Default())
+	state.SetTheme("", map[string]string{
+		"config-number": "yellow", "config-command": "blue", "project-name": "cyan",
+		"message-success": "green", "message-error": "red",
+	})
+	session := interpreter.New(state, "v1")
+	for _, line := range []string{"conf t", "access-list TEAM", "permit project networking", "deny project any"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	result, err := session.Execute("show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := shellModel{session: session, colorProfile: colorprofile.ANSI}
+	colored := m.render(result.Output, result.Spans)
+	for _, want := range []string{
+		"\x1b[33m10\x1b[0m \x1b[32mpermit\x1b[0m \x1b[34mproject\x1b[0m \x1b[36mnetworking\x1b[0m",
+		"\x1b[33m20\x1b[0m \x1b[31mdeny\x1b[0m \x1b[34mproject\x1b[0m \x1b[36many\x1b[0m",
+		"implicit \x1b[31mdeny\x1b[0m \x1b[34mproject\x1b[0m any",
+	} {
+		if !strings.Contains(colored, want) {
+			t.Fatalf("missing colored access-list line %q in %q", want, colored)
+		}
+	}
+	if ansi.Strip(colored) != result.Output {
+		t.Fatal("color rendering changed access-list text")
+	}
+	m.colorProfile = colorprofile.NoTTY
+	if got := m.render(result.Output, result.Spans); got != result.Output {
+		t.Fatalf("colorless output = %q", got)
+	}
+}
+
 func TestCustomFlashListingColors(t *testing.T) {
 	flash := testThemeFlash(t)
 	filename := filepath.Join(flash.Directory, "backup.config")

@@ -666,6 +666,9 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 		usage := m.session.CompletionUsage(before)
 		canExecute := position == len(line) && (strings.HasSuffix(before, " ") || strings.HasSuffix(before, "\t")) && m.session.CanExecute(before)
 		if len(choices) == 0 && usage == "" && !canExecute {
+			usage = m.session.FallbackCompletionUsage(before)
+		}
+		if len(choices) == 0 && usage == "" && !canExecute {
 			return m, nil
 		}
 		width := 0

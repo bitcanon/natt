@@ -291,3 +291,53 @@ func TestShowOutputColorSpans(t *testing.T) {
 		t.Fatalf("configuration display should be styled without ANSI: %+v, %v", result, err)
 	}
 }
+
+func TestAccessListOutputColorSpans(t *testing.T) {
+	s := New(nruntime.New(model.Default()), "v1")
+	execute(t, s, "conf t", `project "café lan"`, "exit", "access-list TEAM",
+		"remark Example list", `10 permit project "café lan" read-only`, "20 deny project any", "exit",
+		"user alice", "access-group TEAM", "end")
+	wantOutput := "Access list TEAM (used by: alice)\n" +
+		"    remark Example list\n" +
+		"    10 permit project \"café lan\" read-only\n" +
+		"    20 deny project any\n" +
+		"    implicit deny project any\n"
+	wantSpans := []struct{ text, role string }{
+		{"Access list TEAM", model.RoleShowTitle},
+		{"used by:", model.RoleShowFieldName},
+		{"alice", model.RoleShowClientUser},
+		{"remark", model.RoleConfigCommand},
+		{"Example list", model.RoleShowFieldValue},
+		{"10", model.RoleConfigNumber},
+		{"permit", model.RoleMessageSuccess},
+		{"project", model.RoleConfigCommand},
+		{`"café lan"`, model.RoleProjectName},
+		{"read-only", model.RoleMessageWarning},
+		{"20", model.RoleConfigNumber},
+		{"deny", model.RoleMessageError},
+		{"project", model.RoleConfigCommand},
+		{"any", model.RoleProjectName},
+		{"implicit", model.RoleShowFieldName},
+		{"deny", model.RoleMessageError},
+		{"project", model.RoleConfigCommand},
+		{"any", model.RoleShowFieldValue},
+	}
+	check := func(command string) {
+		t.Helper()
+		result, err := s.Execute(command)
+		if err != nil || result.Output != wantOutput || len(result.Spans) != len(wantSpans) {
+			t.Fatalf("%s: output %q, spans %+v, error %v", command, result.Output, result.Spans, err)
+		}
+		last := 0
+		for i, span := range result.Spans {
+			if span.Start < last || span.End > len(result.Output) || span.Start >= span.End ||
+				result.Output[span.Start:span.End] != wantSpans[i].text || span.Role != wantSpans[i].role {
+				t.Fatalf("%s: span %d = %+v, want %+v", command, i, span, wantSpans[i])
+			}
+			last = span.End
+		}
+	}
+	check("show access-list TEAM")
+	execute(t, s, "conf t", "access-list TEAM")
+	check("show")
+}

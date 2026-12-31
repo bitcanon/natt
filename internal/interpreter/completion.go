@@ -61,29 +61,14 @@ func (s *Session) CompletionUsage(line string) string {
 		if err != nil {
 			return ""
 		}
-		if s.mode == configMode && (command == "project" || command == "tag" || command == "user") {
-			return fmt.Sprintf(usageName, command)
+		if grammar := s.interactiveGrammar(command); grammar != nil && grammar.argumentHelp && !grammar.suppressUsage {
+			return grammar.usage
 		}
 		if s.mode == configMode && command == "task" {
 			return usageTask
 		}
 		if s.mode == workProjectMode && command == "task" {
 			return usageWorkTask
-		}
-		if (s.mode == taskMode || s.mode == workTaskMode) && command == "tag" {
-			return usageTaskTags
-		}
-		if (s.mode == taskMode || s.mode == workTaskMode) && command == "project" {
-			return fmt.Sprintf(usageName, command)
-		}
-		if (s.mode == taskMode || s.mode == workTaskMode) && command == "due" {
-			return usageDue
-		}
-		if (s.mode == taskMode || s.mode == workTaskMode) && command == "completed-date" {
-			return usageCompletedDate
-		}
-		if (s.mode == taskMode || s.mode == workTaskMode) && (command == "url" || command == "ticket-id") {
-			return fmt.Sprintf(usageValue, command)
 		}
 		if (s.mode == taskMode || s.mode == workTaskMode) && command == "notes" {
 			return usageNotes
@@ -163,11 +148,16 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 		return nil
 	}
 	if command, err := resolve(words[0], s.keywords()); err == nil {
-		if (command == "project" || command == "tag" || command == "task" || command == "user") && s.mode == configMode ||
+		if grammar := s.interactiveGrammar(command); grammar != nil && grammar.argumentHelp {
+			return []Completion{{command, s.commandDescription(command)}}
+		}
+		if command == "no" && s.mode == aclMode {
+			return []Completion{{"<sequence>", "Remove an access list entry"}}
+		}
+		if command == "task" && s.mode == configMode ||
 			command == "task" && s.mode == workProjectMode ||
-			command == "description" && (s.mode == projectMode || s.mode == tagMode || s.mode == workProjectMode) ||
-			(command == "project" || command == "tag" || command == "title" || command == "notes" || command == "due" || command == "completed-date" || command == "url" || command == "ticket-id") && (s.mode == taskMode || s.mode == workTaskMode) {
-			description := keywordDescriptions[command]
+			command == "notes" && (s.mode == taskMode || s.mode == workTaskMode) {
+			description := s.commandDescription(command)
 			if command == "task" && s.mode == workProjectMode {
 				description = workTaskDescription
 			}
@@ -178,6 +168,122 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 		}
 	}
 	return nil
+}
+
+// FallbackCompletionUsage describes a recognized command when no specific
+// completion or executable form is available at the cursor.
+func (s *Session) FallbackCompletionUsage(line string) string {
+	if privileged, rest, ok := s.doShowCompletion(line); ok {
+		return privileged.FallbackCompletionUsage(rest)
+	}
+	if !strings.HasSuffix(line, " ") && !strings.HasSuffix(line, "\t") {
+		return ""
+	}
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return ""
+	}
+	if s.mode == aclMode && isNumber(words[0]) {
+		return usageACLEntry
+	}
+	command, err := resolve(words[0], s.keywords())
+	if err != nil {
+		return ""
+	}
+	if grammar := s.interactiveGrammar(command); grammar != nil {
+		if grammar.fallbackUsage != "" {
+			return grammar.fallbackUsage
+		}
+		return grammar.usage
+	}
+	switch command {
+	case "show":
+		switch s.mode {
+		case projectMode, tagMode, userMode, aclMode, taskMode, workTaskMode:
+			return "usage: show"
+		case workProjectMode:
+			return "usage: show | " + strings.TrimPrefix(usageWorkShowTask, "usage: ")
+		}
+		if len(words) > 1 {
+			switch {
+			case matchesKeyword(words[1], "access-list") && s.mode == execMode && !s.readOnly():
+				return usageShowACL
+			case matchesKeyword(words[1], "project"):
+				return usageShowProject
+			case matchesKeyword(words[1], "tag"):
+				return usageShowTag
+			case matchesKeyword(words[1], "task"):
+				return usageShowTaskStatus
+			case matchesKeyword(words[1], "logging") && !s.readOnly():
+				return "usage: show logging [last <count>] [reverse]"
+			case matchesKeyword(words[1], "running-config") && !s.readOnly():
+				return "usage: show running-config <section> [<name>|<id>]"
+			}
+		}
+		return strings.TrimSuffix(showHelp, "\n")
+	case "do":
+		return "usage: do show [<arguments>]"
+	case "configure":
+		return usageConfigure
+	case "exit", "quit":
+		return usageExit
+	case "end":
+		return usageEnd
+	case "reload":
+		return usageReload
+	case "write":
+		return usageWrite
+	case "copy":
+		return "usage: copy running-config startup-config|[flash:]<name> | copy flash:<name> startup-config|running-config|[flash:]<name>"
+	case "dir":
+		return "usage: dir flash:[<directory>/]"
+	case "more":
+		return "usage: more flash:<name>"
+	case "delete":
+		return "usage: delete flash:<name>"
+	case "logging":
+		return "usage: logging on | logging buffered <level> | logging buffered size <bytes>"
+	case "ssh":
+		return "usage: ssh max-sessions <1-64>"
+	case "infobar":
+		return "usage: infobar top|bottom"
+	case "task":
+		if s.mode == workProjectMode {
+			return usageWorkTask
+		}
+		return usageTask
+	case "notes":
+		return usageNotes
+	case "password":
+		return "usage: password | password encrypted <hash>"
+	case "theme":
+		return "usage: theme flash:themes/<name>.theme"
+	case "color":
+		if s.mode == configMode {
+			return "usage: color <role> <color|#RRGGBB>"
+		}
+		return fmt.Sprintf(usageValue, command)
+	case "rename":
+		return usageRenameProject
+	case "use":
+		return usageUseProject
+	case "chat":
+		return usageChat
+	case "no":
+		switch s.mode {
+		case configMode:
+			return usageNoResource
+		case aclMode:
+			return usageNoACLEntry
+		case userMode:
+			return "usage: no password | ssh-key <public-key> | access-group [<name>] | theme"
+		case taskMode, workTaskMode:
+			return usageNoTaskField
+		default:
+			return usageNoSetting
+		}
+	}
+	return ""
 }
 
 // ContextHelp returns concise syntax help while preserving dynamic Tab completion.
@@ -200,6 +306,9 @@ func (s *Session) ContextHelp(line string) []Completion {
 			return append(choices, Completion{"<name>", "Select a project by name"})
 		}
 		if len(words) == 2 && matchesKeyword(words[0], "show") {
+			if s.mode == execMode && !s.readOnly() && matchesKeyword(words[1], "access-list") {
+				return []Completion{{"check", "Check a user's project access"}, {"<name>", "Show an access list"}}
+			}
 			sub, err := resolve(words[1], []string{"project", "tag", "task"})
 			if err == nil && (s.mode == execMode || s.mode == workProjectMode && sub == "task") {
 				switch sub {
@@ -234,7 +343,19 @@ func (s *Session) CanExecute(line string) bool {
 		return false
 	}
 	words := strings.Fields(line)
+	if !s.loading && s.mode == aclMode && isNumber(words[0]) {
+		parsed, err := tokenize(line)
+		return err == nil && aclPermitGrammar.canExecute(s, parsed)
+	}
 	if command, err := resolve(words[0], s.keywords()); err == nil {
+		if grammar := s.interactiveGrammar(command); grammar != nil && grammar.canExecute != nil {
+			parsed, err := tokenize(line)
+			if err != nil {
+				return false
+			}
+			parsed[0] = command
+			return grammar.canExecute(s, parsed)
+		}
 		switch command {
 		case "chat":
 			parsed, err := tokenize(line)
@@ -312,291 +433,280 @@ func (s *Session) CompletionHelp(line string) []Completion {
 	if len(words) == 0 || strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
 		words = append(words, "")
 	}
+	sequencedACL := s.mode == aclMode && len(words) > 1 && isNumber(words[0])
+	if sequencedACL {
+		words = words[1:]
+	}
 	var choices []Completion
 	if len(words) == 1 {
-		for _, keyword := range s.keywords() {
-			description := keywordDescriptions[keyword]
-			if keyword == "show" {
-				if s.mode == projectMode {
-					description = "Show the current project"
-				} else if s.mode == taskMode || s.mode == workTaskMode {
-					description = "Show the current task"
-				}
-				if keyword == "color" && s.mode == configMode {
-					description = "Preview a shared temporary color"
-				}
-			}
-			if s.mode == workProjectMode && keyword == "task" {
-				description = workTaskDescription
-			}
-			if (s.mode == taskMode || s.mode == workTaskMode) && taskFieldDescriptions[keyword] != "" {
-				description = taskFieldDescriptions[keyword]
-			}
+		keywords := s.keywords()
+		if sequencedACL {
+			keywords = []string{"permit", "deny"}
+		}
+		for _, keyword := range keywords {
+			description := s.commandDescription(keyword)
 			choices = append(choices, Completion{keyword, description})
 		}
 	} else {
 		command, _ := resolve(words[0], s.keywords())
-		switch {
-		case len(words) == 2 && command == "chat":
-			choices = append(choices, Completion{"users", "List online sessions"},
-				Completion{"mute", "Mute a user"}, Completion{"unmute", "Unmute a user"})
-			for _, user := range s.runtime.ChatUsers() {
-				exists := false
-				for _, choice := range choices {
-					if strings.EqualFold(choice.Value, user.Name) {
-						exists = true
-						break
+		if grammar := s.interactiveGrammar(command); grammar != nil {
+			choices = grammar.complete(s, words[1:])
+		} else {
+			switch {
+			case len(words) == 2 && command == "chat":
+				choices = append(choices, Completion{"users", "List online sessions"},
+					Completion{"mute", "Mute a user"}, Completion{"unmute", "Unmute a user"})
+				for _, user := range s.runtime.ChatUsers() {
+					exists := false
+					for _, choice := range choices {
+						if strings.EqualFold(choice.Value, user.Name) {
+							exists = true
+							break
+						}
+					}
+					if !exists {
+						choices = append(choices, Completion{user.Name, "Chat with this user"})
 					}
 				}
-				if !exists {
-					choices = append(choices, Completion{user.Name, "Chat with this user"})
-				}
-			}
-		case len(words) == 3 && command == "chat" && !chatQuotedRecipient(line) &&
-			(strings.EqualFold(words[1], "mute") || strings.EqualFold(words[1], "unmute")):
-			choices = s.resourceChoices("user", "Select this user")
-			for _, user := range s.runtime.ChatUsers() {
-				found := false
-				for _, choice := range choices {
-					if strings.EqualFold(choice.Value, user.Name) {
-						found = true
-						break
+			case len(words) == 3 && command == "chat" && !chatQuotedRecipient(line) &&
+				(strings.EqualFold(words[1], "mute") || strings.EqualFold(words[1], "unmute")):
+				choices = s.resourceChoices("user", "Select this user")
+				for _, user := range s.runtime.ChatUsers() {
+					found := false
+					for _, choice := range choices {
+						if strings.EqualFold(choice.Value, user.Name) {
+							found = true
+							break
+						}
+					}
+					if !found {
+						choices = append(choices, Completion{user.Name, "Select this user"})
 					}
 				}
-				if !found {
-					choices = append(choices, Completion{user.Name, "Select this user"})
+			case len(words) == 2 && command == "do":
+				choices = []Completion{{"show", commandByName("show").description}}
+			case len(words) == 2 && command == "copy":
+				choices = copySourceChoices
+			case len(words) == 2 && command == "dir":
+				choices = []Completion{flashChoice, {theme.Prefix, "List theme files"}}
+			case len(words) == 2 && (command == "delete" || command == "more"):
+				choices = []Completion{flashChoice}
+			case len(words) == 3 && command == "copy":
+				if _, err := resolve(words[1], []string{"running-config"}); err == nil {
+					choices = copyDestinationChoices
+				} else if strings.HasPrefix(strings.ToLower(words[1]), "flash:") {
+					choices = copyRestoreChoices
 				}
-			}
-		case len(words) == 2 && command == "do":
-			choices = []Completion{{"show", keywordDescriptions["show"]}}
-		case len(words) == 2 && command == "copy":
-			choices = copySourceChoices
-		case len(words) == 2 && command == "dir":
-			choices = []Completion{flashChoice, {theme.Prefix, "List theme files"}}
-		case len(words) == 2 && (command == "delete" || command == "more"):
-			choices = []Completion{flashChoice}
-		case len(words) == 3 && command == "copy":
-			if _, err := resolve(words[1], []string{"running-config"}); err == nil {
-				choices = copyDestinationChoices
-			} else if strings.HasPrefix(strings.ToLower(words[1]), "flash:") {
-				choices = copyRestoreChoices
-			}
-		case len(words) == 2 && command == "show":
-			if s.mode == workProjectMode {
-				choices = []Completion{workShowTaskChoice}
-			} else if s.mode == execMode {
-				choices = showChoices
-				if !s.readOnly() {
-					choices = append(append([]Completion(nil), choices...), Completion{"flash:", "List files in flash"}, Completion{theme.Prefix, "List theme files"}, Completion{"logging", "Show event log"})
+			case len(words) == 2 && command == "show":
+				if s.mode == workProjectMode {
+					choices = []Completion{workShowTaskChoice}
+				} else if s.mode == execMode {
+					choices = showChoices
+					if !s.readOnly() {
+						choices = append(append([]Completion(nil), choices...), Completion{"flash:", "List files in flash"}, Completion{theme.Prefix, "List theme files"}, Completion{"logging", "Show event log"}, Completion{"access-list", "Show project access lists"})
+					}
 				}
-			}
-		case len(words) == 2 && command == "use":
-			choices = []Completion{useProjectChoice}
-		case len(words) == 2 && command == "configure":
-			choices = configureChoices
-		case len(words) == 2 && command == "logging" && s.mode == configMode:
-			choices = []Completion{{"on", "Enable logging"}, {"buffered", "Configure the log buffer"}}
-		case len(words) == 2 && command == "ssh" && s.mode == configMode:
-			choices = []Completion{{"max-sessions", "Set the simultaneous SSH session limit"}}
-		case len(words) == 2 && command == "infobar" && (s.mode == configMode || s.mode == userMode):
-			choices = []Completion{{"top", "Show the infobar above the prompt"}, {"bottom", "Show the infobar below the prompt"}}
-		case len(words) == 3 && command == "logging" && s.mode == configMode && matchesKeyword(words[1], "buffered"):
-			choices = []Completion{{"size", "Set buffer size in bytes"}}
-			for _, level := range model.LoggingLevels() {
-				choices = append(choices, Completion{level, "Set logging severity"})
-			}
-		case command == "show" && s.mode == execMode && !s.readOnly() && len(words) >= 3 && matchesKeyword(words[1], "logging"):
-			if len(words) == 3 {
-				choices = []Completion{{"last", "Show the most recent entries"}, {"reverse", "Show newest entries first"}}
-			} else if len(words) == 4 && matchesKeyword(words[2], "reverse") {
-				choices = []Completion{{"last", "Show the most recent entries"}}
-			} else if len(words) == 5 && matchesKeyword(words[2], "last") {
-				choices = []Completion{{"reverse", "Show newest entries first"}}
-			}
-		case len(words) == 2 && command == "write":
-			choices = writeChoices
-		case len(words) == 3 && command == "write" && matchesKeyword(words[1], "theme"):
-			choices = []Completion{{theme.Prefix, "New theme in flash"}}
-		case len(words) == 2 && command == "color" && s.mode == configMode:
-			for _, role := range model.ColorRoles() {
-				choices = append(choices, Completion{role, "Color role to preview"})
-			}
-		case len(words) == 3 && command == "color" && s.mode == configMode:
-			for _, color := range model.ColorNames() {
-				choices = append(choices, Completion{color, "Preview this color"})
-			}
-		case len(words) == 2 && command == "status":
-			if s.mode == taskMode || s.mode == workTaskMode {
-				choices = taskStatusChoices
-			} else {
-				choices = projectStatusChoices
-			}
-		case len(words) == 2 && (command == "assign" || command == "owner") && (s.mode == taskMode || s.mode == workTaskMode):
-			choices = s.resourceChoices("user", "Select this user")
-		case len(words) == 2 && command == "priority" && (s.mode == taskMode || s.mode == workTaskMode):
-			choices = taskPriorityChoices
-		case len(words) == 2 && command == "notes" && !s.loading && (s.mode == taskMode || s.mode == workTaskMode):
-			choices = []Completion{{"edit", "Replace notes using multiline input"}}
-		case len(words) == 2 && command == "access-group" && s.mode == userMode:
-			for _, list := range s.runtime.Running().AccessLists {
-				choices = append(choices, Completion{list.Name, "Use this access list"})
-			}
-		case len(words) == 2 && command == "access-list" && s.mode == configMode:
-			for _, list := range s.runtime.Running().AccessLists {
-				choices = append(choices, Completion{list.Name, "Edit this access list"})
-			}
-		case len(words) == 2 && s.mode == aclMode && (command == "permit" || command == "deny"):
-			choices = []Completion{{"project", "Match a project"}}
-		case len(words) == 3 && s.mode == aclMode && (command == "permit" || command == "deny"):
-			choices = append([]Completion{{model.AnyProject, "Match every project"}}, s.resourceChoices("project", "Match this project")...)
-		case len(words) == 4 && s.mode == aclMode && command == "permit":
-			choices = []Completion{{"read-only", "Allow viewing only"}}
-		case len(words) == 2 && command == "privilege" && s.mode == userMode:
-			choices = []Completion{{"admin", "Full access"}, {"user", "Create and edit tasks"}, {"read-only", "Read-only access"}}
-		case len(words) == 2 && command == "project" && (s.mode == taskMode || s.mode == workTaskMode):
-			choices = append([]Completion{{"default", taskDefaultProjectDescription}}, s.resourceChoices("project", taskProjectDescription)...)
-		case command == "tag" && (s.mode == taskMode || s.mode == workTaskMode):
-			choices = s.resourceChoices("tag", taskTagDescription)
-		case len(words) == 2 && command == "task" && s.mode == configMode:
-			choices = append([]Completion{taskNewChoice}, s.taskChoices(taskEditDescription)...)
-		case len(words) == 2 && command == "task" && s.mode == workProjectMode:
-			choices = append([]Completion{taskAddChoice}, s.taskChoices(taskEditDescription)...)
-		case len(words) == 2 && command == "rename" && s.mode == configMode:
-			choices = []Completion{renameProjectChoice}
-		case len(words) == 2 && command == "no":
-			switch s.mode {
-			case configMode:
-				choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"ssh", "Reset SSH settings"}, Completion{"theme", "Disable the color theme"}, Completion{"color", "Clear temporary color previews"})
-			case projectMode, workProjectMode:
-				choices = removeProjectFieldChoices
-			case tagMode:
-				choices = removeTagFieldChoices
-			case aclMode:
-				choices = []Completion{{"remark", "Remove the remark"}}
-			case userMode:
-				choices = []Completion{{"access-group", "Remove an access list"}, {"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}, {"theme", "Use the shared theme"}}
-				if s.readOnly() {
-					choices = choices[3:]
+			case len(words) == 2 && command == "use":
+				choices = []Completion{useProjectChoice}
+			case len(words) == 2 && command == "configure":
+				choices = configureChoices
+			case len(words) == 2 && command == "logging" && s.mode == configMode:
+				choices = []Completion{{"on", "Enable logging"}, {"buffered", "Configure the log buffer"}}
+			case len(words) == 2 && command == "ssh" && s.mode == configMode:
+				choices = []Completion{{"max-sessions", "Set the simultaneous SSH session limit"}}
+			case len(words) == 2 && command == "infobar" && (s.mode == configMode || s.mode == userMode):
+				choices = []Completion{{"top", "Show the infobar above the prompt"}, {"bottom", "Show the infobar below the prompt"}}
+			case len(words) == 3 && command == "logging" && s.mode == configMode && matchesKeyword(words[1], "buffered"):
+				choices = []Completion{{"size", "Set buffer size in bytes"}}
+				for _, level := range model.LoggingLevels() {
+					choices = append(choices, Completion{level, "Set logging severity"})
 				}
-			case taskMode, workTaskMode:
-				choices = taskRemoveChoices
-			}
-		case len(words) == 2 && s.mode == configMode && command == "project":
-			choices = s.resourceChoices(command, "")
-			for i := range choices {
-				choices[i].Description = "Edit the " + choices[i].Value + " project"
-			}
-		case len(words) == 2 && s.mode == configMode && (command == "tag" || command == "user"):
-			choices = s.resourceChoices(command, editResourceDescriptions[command])
-		case len(words) == 3 && command == "no" && s.mode == configMode:
-			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "theme", "color"})
-			if kind == "access-list" {
-				for _, list := range s.runtime.Running().AccessLists {
-					choices = append(choices, Completion{list.Name, "Delete this access list"})
+			case command == "show" && s.mode == execMode && !s.readOnly() && len(words) >= 3 && matchesKeyword(words[1], "logging"):
+				if len(words) == 3 {
+					choices = []Completion{{"last", "Show the most recent entries"}, {"reverse", "Show newest entries first"}}
+				} else if len(words) == 4 && matchesKeyword(words[2], "reverse") {
+					choices = []Completion{{"last", "Show the most recent entries"}}
+				} else if len(words) == 5 && matchesKeyword(words[2], "last") {
+					choices = []Completion{{"reverse", "Show newest entries first"}}
 				}
-			} else if kind == "task" {
-				choices = s.taskChoices(taskDeleteDescription)
-			} else if kind == "logging" {
-				choices = []Completion{{"on", "Disable logging"}}
-			} else if kind == "ssh" {
-				choices = []Completion{{"max-sessions", "Reset the SSH session limit"}}
-			} else if kind == "color" {
+			case len(words) == 2 && command == "write":
+				choices = writeChoices
+			case len(words) == 3 && command == "write" && matchesKeyword(words[1], "theme"):
+				choices = []Completion{{theme.Prefix, "New theme in flash"}}
+			case len(words) == 2 && command == "color" && s.mode == configMode:
 				for _, role := range model.ColorRoles() {
-					choices = append(choices, Completion{role, "Clear this temporary color preview"})
+					choices = append(choices, Completion{role, "Color role to preview"})
 				}
-			} else {
-				choices = s.resourceChoices(kind, deleteResourceDescriptions[kind])
-			}
-		case len(words) == 3 && command == "no" && (s.mode == taskMode || s.mode == workTaskMode):
-			kind, _ := resolve(words[1], []string{"project", "tag", "priority", "due", "url", "ticket-id", "notes"})
-			if kind == "tag" {
-				cfg := s.runtime.Running()
-				if task := findTask(&cfg, s.taskID); task != nil {
-					for _, tag := range task.Tags {
-						choices = append(choices, Completion{tag, taskRemoveTagDescription})
+			case len(words) == 3 && command == "color" && s.mode == configMode:
+				for _, color := range model.ColorNames() {
+					choices = append(choices, Completion{color, "Preview this color"})
+				}
+			case len(words) == 2 && command == "notes" && !s.loading && (s.mode == taskMode || s.mode == workTaskMode):
+				choices = []Completion{{"edit", "Replace notes using multiline input"}}
+			case len(words) == 2 && command == "task" && s.mode == configMode:
+				choices = append([]Completion{taskNewChoice}, s.taskChoices(taskEditDescription)...)
+			case len(words) == 2 && command == "task" && s.mode == workProjectMode:
+				choices = append([]Completion{taskAddChoice}, s.taskChoices(taskEditDescription)...)
+			case len(words) == 2 && command == "rename" && s.mode == configMode:
+				choices = []Completion{renameProjectChoice}
+			case len(words) == 2 && command == "no":
+				switch s.mode {
+				case configMode:
+					choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"ssh", "Reset SSH settings"}, Completion{"theme", "Disable the color theme"}, Completion{"color", "Clear temporary color previews"})
+				case projectMode, workProjectMode:
+					choices = removeProjectFieldChoices
+				case tagMode:
+					choices = removeTagFieldChoices
+				case aclMode:
+					choices = []Completion{{"remark", "Remove the remark"}}
+					if list := auth.FindAccessList(s.runtime.Running(), s.name); list != nil {
+						for _, entry := range list.Entries {
+							choices = append(choices, Completion{strconv.Itoa(entry.Seq), "Remove this access list entry"})
+						}
+					}
+				case userMode:
+					choices = []Completion{{"access-group", "Remove an access list"}, {"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}, {"theme", "Use the shared theme"}}
+					if s.readOnly() {
+						choices = choices[3:]
+					}
+				case taskMode, workTaskMode:
+					choices = taskRemoveChoices
+				}
+			case len(words) == 3 && command == "no" && s.mode == configMode:
+				kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "theme", "color"})
+				if kind == "access-list" {
+					for _, list := range s.runtime.Running().AccessLists {
+						choices = append(choices, Completion{list.Name, "Delete this access list"})
+					}
+				} else if kind == "task" {
+					choices = s.taskChoices(taskDeleteDescription)
+				} else if kind == "logging" {
+					choices = []Completion{{"on", "Disable logging"}}
+				} else if kind == "ssh" {
+					choices = []Completion{{"max-sessions", "Reset the SSH session limit"}}
+				} else if kind == "color" {
+					for _, role := range model.ColorRoles() {
+						choices = append(choices, Completion{role, "Clear this temporary color preview"})
+					}
+				} else {
+					choices = s.resourceChoices(kind, deleteResourceDescriptions[kind])
+				}
+			case len(words) == 3 && command == "no" && (s.mode == taskMode || s.mode == workTaskMode):
+				kind, _ := resolve(words[1], []string{"project", "tag", "priority", "due", "url", "ticket-id", "notes"})
+				if kind == "tag" {
+					cfg := s.runtime.Running()
+					if task := findTask(&cfg, s.taskID); task != nil {
+						for _, tag := range task.Tags {
+							choices = append(choices, Completion{tag, taskRemoveTagDescription})
+						}
 					}
 				}
-			}
-			if kind == "notes" {
-				cfg := s.runtime.Running()
-				if task := findTask(&cfg, s.taskID); task != nil {
-					for i := range task.Notes {
-						choices = append(choices, Completion{strconv.Itoa(i + 1), "Remove this note line"})
+				if kind == "notes" {
+					cfg := s.runtime.Running()
+					if task := findTask(&cfg, s.taskID); task != nil {
+						for i := range task.Notes {
+							choices = append(choices, Completion{strconv.Itoa(i + 1), "Remove this note line"})
+						}
 					}
 				}
-			}
-		case len(words) == 3 && command == "rename" && s.mode == configMode:
-			if kind, err := resolve(words[1], []string{"project"}); err == nil && kind == "project" {
-				choices = s.resourceChoices("project", renameProjectDescription)
-			}
-		case len(words) == 3 && command == "use":
-			if _, err := resolve(words[1], []string{"project"}); err == nil {
-				if !hasDefaultProject(s.runtime.Running()) {
-					choices = append(choices, Completion{"default", workDefaultDescription})
+			case len(words) == 3 && command == "rename" && s.mode == configMode:
+				if kind, err := resolve(words[1], []string{"project"}); err == nil && kind == "project" {
+					choices = s.resourceChoices("project", renameProjectDescription)
 				}
-				for _, choice := range s.resourceChoices("project", workProjectDescription) {
-					if !strings.EqualFold(choice.Value, "default") {
-						choices = append(choices, choice)
+			case len(words) == 3 && command == "use":
+				if _, err := resolve(words[1], []string{"project"}); err == nil {
+					if !hasDefaultProject(s.runtime.Running()) {
+						choices = append(choices, Completion{"default", workDefaultDescription})
+					}
+					for _, choice := range s.resourceChoices("project", workProjectDescription) {
+						if !strings.EqualFold(choice.Value, "default") {
+							choices = append(choices, choice)
+						}
 					}
 				}
-			}
-		case len(words) == 3 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
-			sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
-			if sub == "task" {
-				choices = append([]Completion{{"status", "Show tasks by status"}}, s.taskChoices(taskShowDescription)...)
-			} else if s.mode == execMode {
+			case len(words) == 3 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
+				if s.mode == execMode && !s.readOnly() && matchesKeyword(words[1], "access-list") {
+					choices = append(choices, Completion{"check", "Check a user's project access"})
+					for _, list := range s.runtime.Running().AccessLists {
+						choices = append(choices, Completion{list.Name, "Show this access list"})
+					}
+					break
+				}
+				sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
+				if sub == "task" {
+					choices = append([]Completion{{"status", "Show tasks by status"}}, s.taskChoices(taskShowDescription)...)
+				} else if s.mode == execMode {
+					switch sub {
+					case "running-config":
+						choices = runningConfigSections
+					case "project":
+						choices = []Completion{{"status", "Show projects by status"}}
+						for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
+							if !strings.EqualFold(choice.Value, "status") {
+								choices = append(choices, choice)
+							}
+						}
+					case "tag":
+						choices = []Completion{showTagSummaryChoice}
+						for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
+							if !strings.EqualFold(choice.Value, "summary") {
+								choices = append(choices, choice)
+							}
+						}
+					}
+				}
+			case len(words) == 4 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
+				if s.mode == execMode && !s.readOnly() && matchesKeyword(words[1], "access-list") && matchesKeyword(words[2], "check") {
+					choices = s.resourceChoices("user", "Check this user's access")
+					break
+				}
+				sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
 				switch sub {
 				case "running-config":
-					choices = runningConfigSections
-				case "project":
-					choices = []Completion{{"status", "Show projects by status"}}
-					for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
-						if !strings.EqualFold(choice.Value, "status") {
-							choices = append(choices, choice)
+					if s.mode == execMode {
+						section, _ := resolveRunningConfigSection(words[2])
+						switch section {
+						case "task":
+							choices = s.taskChoices(taskShowDescription)
+						case "project", "tag", "user":
+							choices = s.resourceChoices(section, "Show this configuration")
+						case "access-list":
+							for _, list := range s.runtime.Running().AccessLists {
+								choices = append(choices, Completion{list.Name, "Show this access list configuration"})
+							}
 						}
 					}
-				case "tag":
-					choices = []Completion{showTagSummaryChoice}
-					for _, choice := range s.resourceChoices(sub, showResourceDescriptions[sub]) {
-						if !strings.EqualFold(choice.Value, "summary") {
-							choices = append(choices, choice)
-						}
-					}
-				}
-			}
-		case len(words) == 4 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
-			sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
-			switch sub {
-			case "running-config":
-				if s.mode == execMode {
-					section, _ := resolveRunningConfigSection(words[2])
-					switch section {
-					case "task":
-						choices = s.taskChoices(taskShowDescription)
-					case "project", "tag", "user":
-						choices = s.resourceChoices(section, "Show this configuration")
-					}
-				}
-			case "project":
-				if s.mode == execMode && matchesKeyword(words[2], "status") {
-					choices = projectStatusFilterChoices
-				}
-			case "task":
-				if matchesKeyword(words[2], "status") {
-					choices = taskStatusFilterChoices
-				}
-			}
-		case len(words) == 5 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
-			sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
-			if sub == "task" && matchesKeyword(words[2], "status") {
-				filter, _ := resolve(words[3], []string{"all", "pending", "in-progress", "completed", "project", "tag", "mine", "user"})
-				switch filter {
 				case "project":
-					choices = append([]Completion{{"default", taskFilterProjectDescription}}, s.resourceChoices("project", taskFilterProjectDescription)...)
-				case "tag":
-					choices = s.resourceChoices("tag", taskFilterTagDescription)
-				case "user":
-					choices = s.resourceChoices("user", "Filter by this user")
+					if s.mode == execMode && matchesKeyword(words[2], "status") {
+						choices = projectStatusFilterChoices
+					}
+				case "task":
+					if matchesKeyword(words[2], "status") {
+						choices = taskStatusFilterChoices
+					}
+				}
+			case len(words) == 5 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
+				if s.mode == execMode && !s.readOnly() && matchesKeyword(words[1], "access-list") && matchesKeyword(words[2], "check") {
+					choices = []Completion{{"project", "Check project access"}}
+					break
+				}
+				sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
+				if sub == "task" && matchesKeyword(words[2], "status") {
+					filter, _ := resolve(words[3], []string{"all", "pending", "in-progress", "completed", "project", "tag", "mine", "user"})
+					switch filter {
+					case "project":
+						choices = append([]Completion{{"default", taskFilterProjectDescription}}, s.resourceChoices("project", taskFilterProjectDescription)...)
+					case "tag":
+						choices = s.resourceChoices("tag", taskFilterTagDescription)
+					case "user":
+						choices = s.resourceChoices("user", "Filter by this user")
+					}
+				}
+			case len(words) == 6 && command == "show" && s.mode == execMode && !s.readOnly() &&
+				matchesKeyword(words[1], "access-list") && matchesKeyword(words[2], "check") && matchesKeyword(words[4], "project"):
+				choices = s.resourceChoices("project", "Check access to this project")
+				if !hasDefaultProject(s.runtime.Running()) {
+					choices = append(choices, Completion{"default", "Check access to the default project"})
 				}
 			}
 		}

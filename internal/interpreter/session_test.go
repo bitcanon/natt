@@ -511,6 +511,75 @@ func TestSaveReloadAndFailures(t *testing.T) {
 	}
 }
 
+func TestAccessListCompletionAndPreview(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "dev")
+	execute(t, s, "conf t", "project home", "exit", "user alice", "exit",
+		"access-list TEAM", "10 permit project home", "exit")
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"access-list ", []string{"TEAM"}},
+		{"no access-list ", []string{"TEAM"}},
+		{"do show access-list ", []string{"TEAM", "check"}},
+		{"do show access-list check ", []string{"alice"}},
+		{"do show access-list check alice ", []string{"project"}},
+		{"do show access-list check alice project ", []string{"default", "home"}},
+		{"do show running-config access-list ", []string{"TEAM"}},
+	} {
+		if got := s.Complete(tc.line); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%q: got %v, want %v", tc.line, got, tc.want)
+		}
+	}
+	execute(t, s, "access-list TEAM")
+	before, prompt := r.Running(), s.Prompt()
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"no ", []string{"10", "remark"}},
+		{"20 ", []string{"deny", "permit"}},
+		{"20 permit ", []string{"project"}},
+		{"20 deny project ", []string{"any", "home"}},
+		{"20 permit project home ", []string{"read-only"}},
+	} {
+		if got := s.Complete(tc.line); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%q: got %v, want %v", tc.line, got, tc.want)
+		}
+		s.ContextHelp(tc.line)
+		s.CanExecute(tc.line)
+	}
+	if !reflect.DeepEqual(before, r.Running()) || prompt != s.Prompt() {
+		t.Fatal("ACL help changed the configuration or session")
+	}
+}
+
+func TestEveryCommandHasContextHelp(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "dev")
+	for _, setup := range [][]string{
+		nil,
+		{"configure terminal"},
+		{"project home"},
+		{"exit", "tag example"},
+		{"exit", "task new example", "project home"},
+		{"exit", "user example"},
+		{"exit", "access-list example"},
+		{"end", "use project home"},
+		{"task 1"},
+	} {
+		execute(t, s, setup...)
+		for _, command := range s.keywords() {
+			line := command + " "
+			if len(s.ContextHelp(line)) == 0 && s.CompletionUsage(line) == "" &&
+				!s.CanExecute(line) && s.FallbackCompletionUsage(line) == "" {
+				t.Errorf("%s: no help for %q", s.Prompt(), line)
+			}
+		}
+	}
+}
+
 func TestCompletionAndQuoting(t *testing.T) {
 	s := New(nruntime.New(model.Default()), "dev")
 	if got := s.Complete("show r"); !reflect.DeepEqual(got, []string{"running-config"}) {

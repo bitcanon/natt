@@ -137,6 +137,160 @@ func TestNoMatchingCompletionIsSilent(t *testing.T) {
 	}
 }
 
+func TestShowAccessListContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, tc := range []struct {
+		line, want string
+	}{
+		{"show access-list ", "NATT# show access-list ?\n" +
+			"  check   Check a user's project access\n" +
+			"  <name>  Show an access list\n" +
+			"  <cr>"},
+		{"show access-list check ", "NATT# show access-list check ?\n" +
+			"% usage: show access-list [<name> | check <user> project <name>]"},
+	} {
+		input := textinput.New()
+		input.Prompt = session.Prompt()
+		input.SetValue(tc.line)
+		input.CursorEnd()
+		updated, print := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+		if print == nil || !reflect.DeepEqual(print(), tea.Println(tc.want)()) || updated.(shellModel).input.Value() != tc.line {
+			t.Errorf("missing help for %q", tc.line)
+		}
+	}
+}
+
+func TestAccessListAndFreeFormArgumentHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	if _, err := session.Execute("configure terminal"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		line, body string
+	}{
+		{"access-list ", "% usage: access-list <name>\n  access-list  Create or edit a project access list"},
+		{"hostname ", "% usage: hostname <name>\n  hostname  Set the hostname"},
+		{"rename project ", "% usage: rename project <old-name> <new-name>"},
+	} {
+		for _, key := range []tea.KeyPressMsg{{Code: '?', Text: "?"}, {Code: tea.KeyTab}} {
+			input := textinput.New()
+			input.Prompt = session.Prompt()
+			input.Focus()
+			input.SetValue(tc.line)
+			input.CursorEnd()
+			updated, print := (shellModel{session: session, input: input}).Update(key)
+			if key.Code == '?' {
+				want := tea.Println(session.Prompt() + tc.line + "?\n" + tc.body)
+				if print == nil || !reflect.DeepEqual(print(), want()) {
+					t.Errorf("? on %q did not show help", tc.line)
+				}
+			} else if print != nil {
+				t.Errorf("Tab on %q printed output without completions", tc.line)
+			}
+			got := updated.(shellModel).input
+			if got.Value() != tc.line || got.Position() != len(tc.line) {
+				t.Errorf("%s on %q changed input or cursor", key.String(), tc.line)
+			}
+		}
+	}
+	if _, err := session.Execute("access-list TEAM"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"10 ", []string{"deny", "permit"}},
+		{"10 permit ", []string{"project"}},
+		{"10 permit project ", []string{"any"}},
+	} {
+		if got := session.Complete(tc.line); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("completion %q = %v, want %v", tc.line, got, tc.want)
+		}
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("remark ")
+	input.CursorEnd()
+	_, print := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	want := tea.Println("NATT(config-acl)*# remark ?\n% usage: remark <text>\n  remark  Set the access list remark")
+	if print == nil || !reflect.DeepEqual(print(), want()) {
+		t.Fatal("ACL remark ? did not show help")
+	}
+	updated, print := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if print != nil || updated.(shellModel).input.Value() != "remark " {
+		t.Fatal("ACL remark Tab changed input or printed output")
+	}
+}
+
+func TestAccessListTabCompletesExistingNames(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, line := range []string{"configure terminal", "access-list ALPHA", "exit", "access-list BETA", "exit"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("access-list ")
+	input.CursorEnd()
+	m := shellModel{session: session, input: input}
+
+	updated, print := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	expected := tea.Println("NATT(config)*# access-list \n  ALPHA  BETA")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "access-list " {
+		t.Fatal("Tab did not list existing access lists")
+	}
+
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected = tea.Println("NATT(config)*# access-list ?\n" +
+		"% usage: access-list <name>\n" +
+		"  access-list  Create or edit a project access list\n" +
+		"  ALPHA        Edit this access list\n" +
+		"  BETA         Edit this access list")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "access-list " {
+		t.Fatal("? did not show access-list help and existing names")
+	}
+
+	m.input.SetValue("access-list a")
+	m.input.CursorEnd()
+	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	if print != nil || m.input.Value() != "access-list ALPHA " {
+		t.Fatal("Tab did not complete the matching access list")
+	}
+}
+
+func TestAccessListShowContextHelp(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, line := range []string{"configure terminal", "access-list TEAM", "permit project networking"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	input.SetValue("show ")
+	input.CursorEnd()
+	m := shellModel{session: session, input: input}
+
+	updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	expected := tea.Println("NATT(config-acl)*# show ?\n  <cr>")
+	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "show " {
+		t.Fatal("ACL show help did not indicate that show is executable")
+	}
+	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if print != nil || updated.(shellModel).input.Value() != "show " {
+		t.Fatal("Tab showed help or changed input after ACL show")
+	}
+}
+
 func TestProjectArgumentContextHelp(t *testing.T) {
 	session := interpreter.New(nruntime.New(model.Default()), "dev")
 	if _, err := session.Execute("configure terminal"); err != nil {
@@ -159,7 +313,7 @@ func TestProjectArgumentContextHelp(t *testing.T) {
 	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = updated.(shellModel)
 	if print != nil || m.input.Value() != "project " {
-		t.Fatal("Tab showed a usage hint or changed input without completions")
+		t.Fatal("Tab showed argument help or changed input without completions")
 	}
 
 	for _, line := range []string{"project demo", "exit"} {
@@ -216,7 +370,12 @@ func TestExecutableCommandContextHelp(t *testing.T) {
 	input.CursorEnd()
 	m := shellModel{session: session, input: input}
 
-	updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	updated, print := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	if print != nil || m.input.Value() != "project new " || session.Prompt() != "NATT(config)# " {
+		t.Fatal("Tab showed help or executed the project command")
+	}
+	updated, print = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	m = updated.(shellModel)
 	expected := tea.Println("NATT(config)# project new ?\n  <cr>")
 	if print == nil || !reflect.DeepEqual(print(), expected()) || m.input.Value() != "project new " || session.Prompt() != "NATT(config)# " {
@@ -255,7 +414,7 @@ func TestDescriptionArgumentContextHelp(t *testing.T) {
 	updated, print = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = updated.(shellModel)
 	if print != nil || m.input.Value() != "description " {
-		t.Fatal("description argument help affected Tab completion")
+		t.Fatal("Tab showed description argument help or changed input")
 	}
 
 	m.input.SetValue("desc ")
@@ -583,7 +742,8 @@ func TestWorkModeContextHelpAndCompletion(t *testing.T) {
 	input.CursorEnd()
 	updated, print = (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: '?', Text: "?"})
 	expected = tea.Println("NATT(project-home)*# show ?\n" +
-		"  task  Show task status or details in this project")
+		"  task  Show task status or details in this project\n" +
+		"  <cr>")
 	if print == nil || !reflect.DeepEqual(print(), expected()) || updated.(shellModel).input.Value() != "show " {
 		t.Fatal("work-mode show help did not show the task command")
 	}
