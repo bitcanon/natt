@@ -113,13 +113,17 @@ func TestFlashListingSemanticSpans(t *testing.T) {
 	}
 }
 
-func TestFlashCompletionExcludesDirectories(t *testing.T) {
+func TestFlashCompletionIncludesThemeDirectory(t *testing.T) {
 	session := interpreter.New(nruntime.New(model.Default()), "v1")
 	session.SetFlashStore(flashListing{entries: []interpreter.FlashEntry{
 		{Name: "backup.config"}, {Name: "folder.config", IsDir: true}, {Name: "themes", IsDir: true},
 	}})
 	choices, err := session.FlashCompletion("delete flash:")
-	if err != nil || !reflect.DeepEqual(choices, []interpreter.Completion{{Value: "flash:backup.config", Description: "Configuration backup"}}) {
+	want := []interpreter.Completion{
+		{Value: "flash:backup.config", Description: "Configuration backup"},
+		{Value: "flash:themes/", Description: "Theme directory"},
+	}
+	if err != nil || !reflect.DeepEqual(choices, want) {
 		t.Fatalf("completion = %v, %v", choices, err)
 	}
 }

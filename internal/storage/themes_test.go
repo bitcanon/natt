@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -106,6 +107,82 @@ func TestThemeFileConfinementAndValidation(t *testing.T) {
 		if entry.Name == "link.theme" {
 			t.Fatal("listed symlink as a theme")
 		}
+	}
+}
+
+func TestDeleteTheme(t *testing.T) {
+	flash := Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	path := "flash:themes/custom.theme"
+	filename := filepath.Join(flash.Directory, "themes", "custom.theme")
+	if err := os.WriteFile(filename, []byte("invalid theme contents"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := flash.ThemeExists(path); err != nil || !exists {
+		t.Fatalf("existing theme: %v, %v", exists, err)
+	}
+	if err := flash.DeleteTheme(path); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := flash.ThemeExists(path); err != nil || exists {
+		t.Fatalf("deleted theme: %v, %v", exists, err)
+	}
+	if err := flash.DeleteTheme(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deleting missing theme: %v", err)
+	}
+	for _, invalid := range []string{"flash:startup-config", "flash:themes/../outside.theme", "flash:themes/nested/file.theme", "flash:themes/"} {
+		if err := flash.DeleteTheme(invalid); err == nil {
+			t.Errorf("deleted invalid path %q", invalid)
+		}
+	}
+	if err := flash.DeleteTheme("flash:themes/natt.theme"); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := flash.ThemeExists("flash:themes/natt.theme"); err != nil || exists {
+		t.Fatalf("bundled theme still exists: %v, %v", exists, err)
+	}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := flash.ThemeExists("flash:themes/natt.theme"); err != nil || !exists {
+		t.Fatalf("bundled theme was not reseeded: %v, %v", exists, err)
+	}
+	if exists, err := flash.ThemeExists(path); err != nil || exists {
+		t.Fatalf("custom theme was unexpectedly reseeded: %v, %v", exists, err)
+	}
+	if err := os.Mkdir(filepath.Join(flash.Directory, "themes", "directory.theme"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.DeleteTheme("flash:themes/directory.theme"); err == nil {
+		t.Fatal("deleted a directory")
+	}
+}
+
+func TestDeleteThemeRejectsSymlink(t *testing.T) {
+	flash := Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.theme")
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(flash.Directory, "themes", "link.theme")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if _, err := flash.ThemeExists("flash:themes/link.theme"); err == nil {
+		t.Fatal("accepted a symlink as a theme")
+	}
+	if err := flash.DeleteTheme("flash:themes/link.theme"); err == nil {
+		t.Fatal("deleted a theme symlink")
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "keep" {
+		t.Fatalf("outside file changed: %q, %v", data, err)
 	}
 }
 

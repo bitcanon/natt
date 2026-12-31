@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -727,6 +728,51 @@ func TestFlashCompletionAndConfirmation(t *testing.T) {
 	enter("y")
 	if exists, err := flash.Exists("backup"); err != nil || exists || m.confirm {
 		t.Fatalf("confirming deletion failed: %v, %v", exists, err)
+	}
+}
+
+func TestThemeDeleteCompletionAndCancellation(t *testing.T) {
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	path := "flash:themes/custom.theme"
+	if err := os.WriteFile(filepath.Join(flash.Directory, "themes", "custom.theme"), []byte("invalid theme"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session := interpreter.New(nruntime.New(model.Default()), "test")
+	session.SetFlashStore(flash)
+	m := shellModel{session: session, input: newShellInput(session)}
+	for _, tt := range []struct{ input, want string }{
+		{"delete flash:theme", "delete flash:themes/"},
+		{"delete flash:themes/cust", "delete flash:themes/custom.theme "},
+	} {
+		m.input.SetValue(tt.input)
+		m.input.CursorEnd()
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		m = updated.(shellModel)
+		if got := m.input.Value(); got != tt.want {
+			t.Errorf("Tab after %q = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+	m.input.SetValue("delete flash:theme ")
+	m.input.CursorEnd()
+	updated, output := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	m = updated.(shellModel)
+	if output == nil || !strings.Contains(fmt.Sprint(output()), "flash:themes/<name>.theme") {
+		t.Fatal("partial theme help did not show the theme path")
+	}
+	for _, line := range []string{"delete " + path, "n"} {
+		m.input.SetValue(line)
+		m.input.CursorEnd()
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = updated.(shellModel)
+	}
+	if m.confirm {
+		t.Fatal("declining theme deletion did not clear confirmation")
+	}
+	if exists, err := flash.ThemeExists(path); err != nil || !exists {
+		t.Fatalf("declining theme deletion changed the file: %v, %v", exists, err)
 	}
 }
 

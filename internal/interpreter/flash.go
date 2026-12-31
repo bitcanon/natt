@@ -14,6 +14,8 @@ import (
 // StartupFlashName is the protected startup configuration in flash.
 const StartupFlashName = "startup-config"
 
+const usageDeleteFlash = "usage: delete flash:<name> | delete flash:themes/<name>.theme"
+
 // FlashEntry describes a file or directory in flash.
 type FlashEntry struct {
 	Name     string
@@ -30,6 +32,8 @@ type FlashStore interface {
 	LoadTheme(string) (map[string]string, error)
 	ReadTheme(string) (string, error)
 	SaveTheme(string, map[string]string) error
+	ThemeExists(string) (bool, error)
+	DeleteTheme(string) error
 	Exists(string) (bool, error)
 	Read(string) (string, error)
 	Load(string) (model.Config, error)
@@ -94,6 +98,7 @@ const (
 	flashOverwrite flashAction = iota + 1
 	flashCopyOverwrite
 	flashDelete
+	flashDeleteTheme
 	flashRestore
 	flashLoadRunning
 )
@@ -375,7 +380,30 @@ func (s *Session) moreFlash(args []string) (Result, error) {
 
 func (s *Session) deleteFlash(args []string) (Result, error) {
 	if len(args) != 1 {
-		return Result{}, fmt.Errorf("usage: delete flash:<name>")
+		return Result{}, fmt.Errorf("%s", usageDeleteFlash)
+	}
+	if strings.HasPrefix(strings.ToLower(args[0]), theme.Prefix) {
+		name, err := theme.Path(args[0])
+		if err != nil {
+			return Result{}, err
+		}
+		path := theme.Prefix + name
+		if s.flash == nil {
+			return Result{}, fmt.Errorf("flash storage is unavailable")
+		}
+		if err := s.checkThemeNotSelected(path); err != nil {
+			return Result{}, err
+		}
+		exists, err := s.flash.ThemeExists(path)
+		if err != nil {
+			return Result{}, err
+		}
+		if !exists {
+			return Result{}, fmt.Errorf("%s not found", path)
+		}
+		return Result{ConfirmFlash: &FlashConfirmation{
+			Prompt: fmt.Sprintf("Delete %s? [y/N] ", path), action: flashDeleteTheme, name: path,
+		}}, nil
 	}
 	name, err := flashArgument(args[0], true)
 	if err != nil {
@@ -394,6 +422,26 @@ func (s *Session) deleteFlash(args []string) (Result, error) {
 	return Result{ConfirmFlash: &FlashConfirmation{
 		Prompt: fmt.Sprintf("Delete flash:%s? [y/N] ", name), action: flashDelete, name: name,
 	}}, nil
+}
+
+func (s *Session) checkThemeNotSelected(path string) error {
+	for _, current := range []struct {
+		name string
+		cfg  model.Config
+	}{
+		{"running-config", s.runtime.Running()},
+		{"startup-config", s.runtime.Startup()},
+	} {
+		if strings.EqualFold(current.cfg.Theme, path) {
+			return fmt.Errorf("%s is selected in %s; select another theme or use no theme", path, current.name)
+		}
+		for _, user := range current.cfg.Users {
+			if strings.EqualFold(user.Theme, path) {
+				return fmt.Errorf("%s is selected by user %q in %s; clear or change their theme", path, user.Name, current.name)
+			}
+		}
+	}
+	return nil
 }
 
 // ConfirmFlash executes a confirmed flash operation.
@@ -435,6 +483,14 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 			return Result{}, err
 		}
 		return messageResult(fmt.Sprintf("Deleted flash:%s.\n", confirmation.name), model.RoleMessageSuccess), nil
+	case flashDeleteTheme:
+		if err := s.checkThemeNotSelected(confirmation.name); err != nil {
+			return Result{}, err
+		}
+		if err := s.flash.DeleteTheme(confirmation.name); err != nil {
+			return Result{}, err
+		}
+		return messageResult(fmt.Sprintf("Deleted %s.\n", confirmation.name), model.RoleMessageSuccess), nil
 	case flashRestore:
 		if s.store == nil {
 			return Result{}, fmt.Errorf("startup-config storage is unavailable")

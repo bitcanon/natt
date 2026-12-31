@@ -126,6 +126,14 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 		matchesKeyword(words[0], "write") && matchesKeyword(words[1], "theme") {
 		return []Completion{{"flash:themes/<name>.theme", "New theme file (existing files are not overwritten)"}}
 	}
+	if len(words) == 2 && s.mode == execMode && !s.readOnly() {
+		if command, err := resolve(words[0], s.keywords()); err == nil && command == "delete" {
+			prefix := strings.ToLower(words[1])
+			if len(prefix) > len("flash:") && strings.HasPrefix(theme.Prefix, prefix) {
+				return []Completion{{"flash:themes/<name>.theme", "Delete a theme file (without a space in the path)"}}
+			}
+		}
+	}
 	if len(words) >= 3 && s.mode == execMode && !s.readOnly() &&
 		matchesKeyword(words[0], "show") && matchesKeyword(words[1], "logging") && matchesKeyword(words[len(words)-1], "last") {
 		return []Completion{{"<count>", "Number of recent messages"}}
@@ -241,7 +249,7 @@ func (s *Session) FallbackCompletionUsage(line string) string {
 	case "more":
 		return "usage: more flash:<name>"
 	case "delete":
-		return "usage: delete flash:<name>"
+		return usageDeleteFlash
 	case "logging":
 		return "usage: logging on | logging buffered <level> | logging buffered size <bytes>"
 	case "ssh":
@@ -401,6 +409,10 @@ func (s *Session) CanExecute(line string) bool {
 			return err == nil
 		case "delete":
 			if len(words) == 2 {
+				if strings.HasPrefix(strings.ToLower(words[1]), theme.Prefix) {
+					_, err := theme.Path(words[1])
+					return err == nil
+				}
 				_, err := flashArgument(words[1], true)
 				return err == nil
 			}
@@ -799,13 +811,13 @@ func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 		}
 		return choices, nil
 	}
-	if ((s.mode == configMode || s.mode == userMode) && command == "theme" || s.mode == execMode && command == "more") &&
+	if ((s.mode == configMode || s.mode == userMode) && command == "theme" || s.mode == execMode && (command == "more" || command == "delete")) &&
 		len(words) >= 1 && len(words) <= 2 && (len(words) == 2 && !trailing || len(words) == 1 && trailing) {
 		prefix := ""
 		if len(words) == 2 {
 			prefix = words[1]
 		}
-		if command == "more" && !strings.HasPrefix(strings.ToLower(prefix), theme.Prefix) {
+		if (command == "more" || command == "delete") && !strings.HasPrefix(strings.ToLower(prefix), theme.Prefix) {
 			// Other flash files are completed below.
 		} else if !strings.HasPrefix(theme.Prefix, strings.ToLower(prefix)) && !strings.HasPrefix(strings.ToLower(prefix), theme.Prefix) {
 			return nil, nil
@@ -861,7 +873,7 @@ func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 	var choices []Completion
 	for _, entry := range entries {
 		if entry.IsDir {
-			if command == "more" && entry.Name == "themes" && strings.HasPrefix(theme.Prefix, strings.ToLower(prefix)) {
+			if (command == "more" || command == "delete") && entry.Name == "themes" && strings.HasPrefix(theme.Prefix, strings.ToLower(prefix)) {
 				choices = append(choices, Completion{theme.Prefix, "Theme directory"})
 			}
 			continue

@@ -165,6 +165,45 @@ func (f Flash) SaveTheme(path string, palette map[string]string) (resultErr erro
 	return nil
 }
 
+// ThemeExists reports whether a regular theme file exists.
+func (f Flash) ThemeExists(path string) (exists bool, resultErr error) {
+	name, err := theme.Path(path)
+	if err != nil {
+		return false, err
+	}
+	root, err := f.themeRoot(false)
+	if err != nil {
+		return false, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	if _, err := flashFile(root, name); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("check %s: %w", path, err)
+	}
+	return true, nil
+}
+
+// DeleteTheme removes a regular theme file without following symlinks.
+func (f Flash) DeleteTheme(path string) (resultErr error) {
+	name, err := theme.Path(path)
+	if err != nil {
+		return err
+	}
+	root, err := f.themeRoot(false)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	if _, err := flashFile(root, name); err != nil {
+		return fmt.Errorf("delete %s: %w", path, err)
+	}
+	if err := root.Remove(name); err != nil {
+		return fmt.Errorf("delete %s: %w", path, err)
+	}
+	return nil
+}
+
 // ListThemes lists valid regular theme filenames, including user-created files.
 func (f Flash) ListThemes() (entries []interpreter.FlashEntry, resultErr error) {
 	root, err := f.themeRoot(false)

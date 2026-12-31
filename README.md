@@ -890,6 +890,7 @@ NATT# more flash:themes/natt.theme
 NATT# copy flash:backup-1234.config start
 NATT# copy flash:backup-1234.config running-config
 NATT# delete flash:backup-1234.config
+NATT# delete flash:themes/my-theme.theme
 ```
 
 Backups capture running-config without saving it as startup-config. The
@@ -904,6 +905,10 @@ visible in `dir flash:` but cannot be deleted or overwritten as a backup.
 Overwriting a backup, restoring startup-config, and deleting a backup require
 confirmation. Restoring changes startup-config on disk but leaves running-config
 untouched; use `reload` to apply it. Previously saved task IDs remain reserved.
+Deleting a theme also requires confirmation, and is refused while that theme is
+selected globally or by a user in running-config or startup-config. Change or
+clear those selections and save the configuration before deleting. Deleted
+bundled themes are restored on restart; custom themes are not.
 Copying a valid flash configuration to `running-config` asks for
 confirmation and replaces rather than merges the current running configuration.
 Startup-config stays unchanged until `write memory`. In an SSH session, loading

@@ -113,6 +113,139 @@ func TestThemeLifecycle(t *testing.T) {
 	}
 }
 
+func TestDeleteThemeConfirmationAndCompletion(t *testing.T) {
+	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	path := "flash:themes/custom.theme"
+	if err := os.WriteFile(filepath.Join(flash.Directory, "themes", "custom.theme"), []byte("invalid theme"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "reader", Privilege: model.PrivilegeReadOnly}}
+	state := nruntime.New(cfg)
+	session := interpreter.New(state, "v1")
+	session.SetFlashStore(flash)
+	for _, line := range []string{"delete flash:theme", "delete flash:themes/", "delete flash:themes/cust"} {
+		choices, err := session.FlashCompletion(line)
+		if err != nil || len(choices) == 0 {
+			t.Fatalf("%s completion = %v, %v", line, choices, err)
+		}
+		want := path
+		if line == "delete flash:theme" {
+			want = "flash:themes/"
+		}
+		found := false
+		for _, choice := range choices {
+			found = found || choice.Value == want
+		}
+		if !found {
+			t.Errorf("%s completion missing %s: %v", line, want, choices)
+		}
+	}
+	if !session.CanExecute("delete "+path+" ") || session.CanExecute("delete flash:themes/../custom.theme ") {
+		t.Fatal("theme deletion executable preview is incorrect")
+	}
+	help := session.ArgumentHelp("delete flash:theme ")
+	if len(help) != 1 || help[0].Value != "flash:themes/<name>.theme" {
+		t.Fatalf("partial theme help = %v", help)
+	}
+	for _, invalid := range []string{"delete flash:themes/missing.theme", "delete flash:themes/../custom.theme"} {
+		if _, err := session.Execute(invalid); err == nil {
+			t.Errorf("%s succeeded", invalid)
+		}
+	}
+	reader := interpreter.New(state, "v1")
+	reader.SetFlashStore(flash)
+	if err := reader.SetRemoteUser("reader"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Execute("delete " + path); err == nil {
+		t.Fatal("read-only user could delete a theme")
+	}
+	result, err := session.Execute("delete " + path)
+	if err != nil || result.ConfirmFlash == nil {
+		t.Fatalf("delete confirmation = %+v, %v", result, err)
+	}
+	if exists, err := flash.ThemeExists(path); err != nil || !exists {
+		t.Fatalf("theme deleted before confirmation: %v, %v", exists, err)
+	}
+	if err := state.Update(func(cfg *model.Config) error {
+		cfg.Users[0].Theme = path
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.ConfirmFlash(result.ConfirmFlash); err == nil || !strings.Contains(err.Error(), "running-config") {
+		t.Fatalf("confirmation after selection: %v", err)
+	}
+	if exists, err := flash.ThemeExists(path); err != nil || !exists {
+		t.Fatalf("selected theme deleted: %v, %v", exists, err)
+	}
+	if err := state.Update(func(cfg *model.Config) error {
+		cfg.Users[0].Theme = ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.ConfirmFlash(result.ConfirmFlash); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := flash.ThemeExists(path); err != nil || exists {
+		t.Fatalf("theme not deleted after confirmation: %v, %v", exists, err)
+	}
+}
+
+func TestDeleteThemeProtectsRunningAndStartupSelections(t *testing.T) {
+	const path = "flash:themes/natt.theme"
+	for _, tc := range []struct {
+		name, config string
+		personal     bool
+	}{
+		{"running global", "running-config", false},
+		{"running personal", "running-config", true},
+		{"startup global", "startup-config", false},
+		{"startup personal", "startup-config", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+			if err := flash.EnsureThemes(); err != nil {
+				t.Fatal(err)
+			}
+			cfg := model.Default()
+			cfg.Users = []model.User{{Name: "alice"}}
+			state := nruntime.New(cfg)
+			if tc.config == "startup-config" {
+				if tc.personal {
+					cfg.Users[0].Theme = path
+				} else {
+					cfg.Theme = path
+				}
+				state.SetStartup(cfg)
+			} else if err := state.Update(func(cfg *model.Config) error {
+				if tc.personal {
+					cfg.Users[0].Theme = path
+				} else {
+					cfg.Theme = path
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			session := interpreter.New(state, "v1")
+			session.SetFlashStore(flash)
+			result, err := session.Execute("delete " + path)
+			if err == nil || !strings.Contains(err.Error(), tc.config) || result.ConfirmFlash != nil {
+				t.Fatalf("selected theme deletion = %+v, %v", result, err)
+			}
+			if exists, err := flash.ThemeExists(path); err != nil || !exists {
+				t.Fatalf("selected theme deleted: %v, %v", exists, err)
+			}
+		})
+	}
+}
+
 func TestThemeCompletionAndInspection(t *testing.T) {
 	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
 	if err := flash.EnsureThemes(); err != nil {
