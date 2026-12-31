@@ -131,6 +131,9 @@ func (s *Session) configure(words []string) error {
 	if s.mode == userMode {
 		return s.configureUser(words)
 	}
+	if s.mode == aclMode {
+		return s.configureACL(words)
+	}
 	if s.mode == configMode {
 		if words[0] == "infobar" {
 			return s.configureInfobar(words[1:], s.principal)
@@ -162,6 +165,8 @@ func (s *Session) configure(words []string) error {
 				s.name, s.mode = name, userMode
 			}
 			return err
+		case "access-list":
+			return s.configureAccessList(name)
 		case "hostname":
 			for _, r := range name {
 				if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' {
@@ -179,6 +184,9 @@ func (s *Session) configure(words []string) error {
 				}
 				if strings.EqualFold(name, "default") && !s.loading {
 					return fmt.Errorf("project name %q is reserved for unassigned tasks", name)
+				}
+				if strings.EqualFold(name, model.AnyProject) && !s.loading {
+					return fmt.Errorf("project name %q is reserved for access lists", name)
 				}
 				c.Projects = append(c.Projects, model.Project{Name: name, Status: model.ProjectActive})
 				return nil
@@ -268,15 +276,21 @@ func (s *Session) remove(words []string) error {
 	if s.mode == userMode {
 		return s.removeUserField(words)
 	}
+	if s.mode == aclMode {
+		return s.removeACLEntry(words)
+	}
 	if s.mode == configMode {
 		if len(words) != 2 {
 			return fmt.Errorf(usageNoResource)
 		}
-		kind, err := resolve(words[0], []string{"project", "tag", "user"})
+		kind, err := resolve(words[0], []string{"project", "tag", "user", "access-list"})
 		if err != nil {
 			return err
 		}
 		name := words[1]
+		if kind == "access-list" {
+			return s.removeAccessList(name)
+		}
 		if kind == "user" {
 			return s.updateUsers(func(cfg *model.Config) error {
 				for i, user := range cfg.Users {
@@ -354,7 +368,7 @@ func (s *Session) renameProject(words []string) error {
 			return err
 		}
 	}
-	if strings.TrimSpace(name) == "" || strings.EqualFold(name, "default") {
+	if strings.TrimSpace(name) == "" || strings.EqualFold(name, "default") || strings.EqualFold(name, model.AnyProject) {
 		return fmt.Errorf("invalid or reserved project name %q", name)
 	}
 	return s.runtime.Update(func(cfg *model.Config) error {
@@ -374,6 +388,13 @@ func (s *Session) renameProject(words []string) error {
 		for i := range cfg.Tasks {
 			if strings.EqualFold(cfg.Tasks[i].Project, old) {
 				cfg.Tasks[i].Project = name
+			}
+		}
+		for i := range cfg.AccessLists {
+			for j := range cfg.AccessLists[i].Entries {
+				if strings.EqualFold(cfg.AccessLists[i].Entries[j].Project, old) {
+					cfg.AccessLists[i].Entries[j].Project = name
+				}
 			}
 		}
 		return nil

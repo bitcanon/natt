@@ -17,7 +17,7 @@ const (
 	usageName           = "usage: %s <name>"
 	usageValue          = "usage: %s <value>"
 	usageNoSetting      = "usage: no <setting>"
-	usageNoResource     = "usage: no project|tag|user <name>"
+	usageNoResource     = "usage: no project|tag|user|access-list <name>"
 	usageShowProject    = "usage: show project status [active|completed|archived] | <name>"
 	usageShowTag        = "usage: show tag summary | <name>"
 	usageShowTagSummary = "usage: show tag summary"
@@ -67,6 +67,11 @@ var keywordDescriptions = map[string]string{
 	"task":           "Create or edit a task",
 	"rename":         "Rename a project",
 	"user":           "Create or edit a user",
+	"access-list":    "Create or edit a project access list",
+	"access-group":   "Apply an access list to the user",
+	"remark":         "Set the access list remark",
+	"permit":         "Permit access to a project",
+	"deny":           "Deny access to a project",
 	"privilege":      "Set the user's privilege",
 	"password":       "Set the user's password",
 	"ssh-key":        "Add an SSH public key",
@@ -110,7 +115,7 @@ var projectStatusChoices = []Completion{
 	{"completed", "Set the project status to completed"},
 	{"archived", "Set the project status to archived"},
 }
-var removeResourceChoices = []Completion{{"project", "Delete a project"}, {"tag", "Delete a tag"}, {"task", "Delete a task"}, {"user", "Delete a user"}}
+var removeResourceChoices = []Completion{{"project", "Delete a project"}, {"tag", "Delete a tag"}, {"task", "Delete a task"}, {"access-list", "Delete an access list"}, {"user", "Delete a user"}}
 var removeProjectFieldChoices = []Completion{{"description", "Remove the description"}, {"color", "Remove the color"}}
 var removeTagFieldChoices = []Completion{{"description", "Remove the description"}}
 var projectStatusFilterChoices = []Completion{

@@ -59,10 +59,11 @@ func multiUserRuntime(t *testing.T) *nruntime.Runtime {
 	r := nruntime.New(model.Default())
 	console := New(r, "v1")
 	execute(t, console, "configure terminal",
+		"access-list ALL", "permit project any", "exit",
 		"user admin", "privilege admin", "exit",
-		"user alice", "privilege user", "exit",
-		"user bob", "privilege user", "exit",
-		"user carol", "privilege read-only", "exit",
+		"user alice", "privilege user", "access-group ALL", "exit",
+		"user bob", "privilege user", "access-group ALL", "exit",
+		"user carol", "privilege read-only", "access-group ALL", "exit",
 		"project home", "exit", "end")
 	return r
 }

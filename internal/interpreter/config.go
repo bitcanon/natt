@@ -43,11 +43,11 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 	scanner := bufio.NewScanner(strings.NewReader(text))
 	scanner.Buffer(make([]byte, 4096), 4*1024*1024)
 	line, seenVersion, seenNextID, ended := offset, false, false, false
-	var projects, tags, users []string
+	var projects, tags, users, lists []string
 	for scanner.Scan() {
 		line++
 		text := scanner.Text()
-		if strings.TrimSpace(text) == "!" && (s.mode == projectMode || s.mode == tagMode || s.mode == taskMode || s.mode == userMode) {
+		if strings.TrimSpace(text) == "!" && (s.mode == projectMode || s.mode == tagMode || s.mode == taskMode || s.mode == userMode || s.mode == aclMode) {
 			if _, err := s.Execute("exit"); err != nil {
 				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
 			}
@@ -117,8 +117,10 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 		if s.mode == configMode && (strings.EqualFold(words[0], "color") || len(words) > 1 && strings.EqualFold(words[0], "no") && strings.EqualFold(words[1], "color")) {
 			return model.Config{}, fmt.Errorf("line %d: legacy color configuration is unsupported; use a flash theme", line)
 		}
-		command, err := resolve(words[0], s.keywords())
-		if err != nil {
+		command := ""
+		if s.mode == aclMode && isNumber(words[0]) {
+			command = "entry"
+		} else if command, err = resolve(words[0], s.keywords()); err != nil {
 			return model.Config{}, fmt.Errorf("line %d: %w", line, err)
 		}
 		validNo := s.mode == configMode && (len(words) == 3 && strings.EqualFold(words[1], "logging") && strings.EqualFold(words[2], "on") ||
@@ -127,12 +129,14 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 		if command == "exit" || command == "no" && !validNo || command == "rename" || command == "task" {
 			return model.Config{}, fmt.Errorf("line %d: command %q is not valid in a configuration file", line, words[0])
 		}
-		if s.mode == configMode && len(words) == 2 && (command == "project" || command == "tag" || command == "user") {
+		if s.mode == configMode && len(words) == 2 && (command == "project" || command == "tag" || command == "user" || command == "access-list") {
 			seen := &projects
 			if command == "tag" {
 				seen = &tags
 			} else if command == "user" {
 				seen = &users
+			} else if command == "access-list" {
+				seen = &lists
 			}
 			for _, name := range *seen {
 				if strings.EqualFold(name, words[1]) {
@@ -207,8 +211,21 @@ func Format(cfg model.Config) string {
 		fmt.Fprintf(&out, "next-task-id %d\n", cfg.NextTaskID)
 	}
 	out.WriteString("!\n")
+	for _, list := range cfg.AccessLists {
+		fmt.Fprintf(&out, "access-list %s\n", configWord(list.Name))
+		if list.Remark != "" {
+			fmt.Fprintf(&out, " remark %s\n", strconv.Quote(list.Remark))
+		}
+		for _, entry := range list.Entries {
+			fmt.Fprintf(&out, " %s\n", formatACLEntry(entry))
+		}
+		out.WriteString("!\n")
+	}
 	for _, user := range cfg.Users {
 		fmt.Fprintf(&out, "user %s\n privilege %s\n", configWord(user.Name), user.Privilege)
+		for _, group := range user.AccessGroups {
+			fmt.Fprintf(&out, " access-group %s\n", configWord(group))
+		}
 		if user.Theme != "" {
 			fmt.Fprintf(&out, " theme %s\n", configWord(user.Theme))
 		}
