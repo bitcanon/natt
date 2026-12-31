@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 )
 
@@ -89,7 +90,7 @@ func (s *Session) show(args []string) (Result, error) {
 		}
 		for _, project := range cfg.Projects {
 			if strings.EqualFold(project.Name, args[1]) {
-				return showProject(project), nil
+				return showProject(cfg, project, !s.readOnly()), nil
 			}
 		}
 		return Result{}, fmt.Errorf("project %q not found", args[1])
@@ -143,14 +144,46 @@ func (s *Session) show(args []string) (Result, error) {
 	return Result{}, fmt.Errorf("unknown show command %q", command)
 }
 
-func showProject(project model.Project) Result {
+func showProject(cfg model.Config, project model.Project, includeUsers bool) Result {
 	var out outputBuilder
 	out.field("Project: ", project.Name, model.RoleProjectName)
 	out.WriteByte('\n')
 	out.field("Description: ", project.Description, model.RoleProjectDescription)
 	out.field("Status:      ", string(project.Status), statusRole(string(project.Status)))
 	out.field("Color:       ", project.Color, model.RoleProjectColor)
+	if includeUsers {
+		writeProjectUsers(&out, cfg, project.Name)
+	}
 	return out.result()
+}
+
+func writeProjectUsers(out *outputBuilder, cfg model.Config, project string) {
+	out.styled("Users:", model.RoleShowFieldName)
+	out.WriteString("       ")
+	count := 0
+	for _, user := range cfg.Users {
+		decision := auth.EvaluateProject(cfg, user, project)
+		access := effectiveProjectAccess(user, decision.Access)
+		if access == auth.AccessNone {
+			continue
+		}
+		if count > 0 {
+			out.WriteString(", ")
+		}
+		out.styled(user.Name, model.RoleShowClientUser)
+		out.WriteString(" (")
+		if access == auth.AccessRead {
+			out.styled("read-only", model.RoleMessageWarning)
+		} else {
+			out.styled("read/write", model.RoleMessageSuccess)
+		}
+		out.WriteByte(')')
+		count++
+	}
+	if count == 0 {
+		out.styled("-", model.RoleShowEmptyValue)
+	}
+	out.WriteByte('\n')
 }
 
 func showTag(tag model.Tag) Result {
@@ -169,12 +202,15 @@ func (s *Session) showCurrentProject() (Result, error) {
 		}
 		var out outputBuilder
 		out.field("Project: ", "default", model.RoleProjectName)
+		if !s.readOnly() {
+			writeProjectUsers(&out, cfg, "default")
+		}
 		return out.result(), nil
 	}
 	cfg = s.visible(cfg)
 	for _, project := range cfg.Projects {
 		if strings.EqualFold(project.Name, s.name) {
-			return showProject(project), nil
+			return showProject(cfg, project, !s.readOnly()), nil
 		}
 	}
 	return Result{}, fmt.Errorf("project %q not found", s.name)

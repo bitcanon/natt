@@ -438,6 +438,13 @@ func (s *Session) checkAccess(cfg model.Config, args []string) (Result, error) {
 	return messageResult(text+"\n", role), nil
 }
 
+func effectiveProjectAccess(user model.User, access auth.Access) auth.Access {
+	if access == auth.AccessWrite && user.Privilege != model.PrivilegeAdmin && user.Privilege != model.PrivilegeUser {
+		return auth.AccessRead
+	}
+	return access
+}
+
 func showProjectAccess(cfg model.Config, users []model.User) Result {
 	if len(users) == 0 {
 		return messageResult("No users configured.\n", model.RoleMessageInfo)
@@ -465,11 +472,11 @@ func showProjectAccess(cfg model.Config, users []model.User) Result {
 			if decision.List != "" {
 				source = fmt.Sprintf("%s, sequence %d", decision.List, decision.Seq)
 			}
-			if decision.Access == auth.AccessRead {
+			if effectiveProjectAccess(user, decision.Access) == auth.AccessRead {
 				access = "read-only"
-			} else if user.Privilege != model.PrivilegeAdmin && user.Privilege != model.PrivilegeUser {
-				access = "read-only"
-				source += " (account read-only)"
+				if decision.Access == auth.AccessWrite {
+					source += " (account read-only)"
+				}
 			}
 			rows = append(rows, []string{project, access, source})
 		}

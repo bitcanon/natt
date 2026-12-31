@@ -204,3 +204,82 @@ func TestProjectAccessSummaryColorSpans(t *testing.T) {
 		t.Fatalf("summary spans did not cover both Unicode project names: %+v", result.Spans)
 	}
 }
+
+func TestProjectDetailsShowAuthorizedUsers(t *testing.T) {
+	r := accessRuntime(t)
+	setup := New(r, "v1")
+	execute(t, setup, "conf t", "user viewer", "privilege read-only", "access-group TEAM", "exit",
+		"access-list BLOCK", "deny project web", "exit",
+		"user denied", "privilege user", "access-group BLOCK", "end")
+	s := New(r, "v1")
+	before := r.Running()
+	want := "Users:       admin (read/write), anna (read/write), viewer (read-only)\n"
+	result, err := s.Execute("show project web")
+	if err != nil || !strings.Contains(result.Output, want) {
+		t.Fatalf("project users = %q, %v", result.Output, err)
+	}
+	if strings.Contains(result.Output, "bob") || strings.Contains(result.Output, "denied") {
+		t.Fatalf("project showed users without access: %q", result.Output)
+	}
+	limited, err := s.Execute("show project homelab")
+	if err != nil || !strings.Contains(limited.Output, "anna (read-only)") ||
+		!strings.Contains(limited.Output, "viewer (read-only)") {
+		t.Fatalf("ACL-limited project users = %q, %v", limited.Output, err)
+	}
+	denied, err := s.Execute("show project secret")
+	if err != nil || !strings.Contains(denied.Output, "Users:       admin (read/write)\n") {
+		t.Fatalf("denied project users = %q, %v", denied.Output, err)
+	}
+	userSpans := map[string]string{}
+	userStart := strings.Index(result.Output, "Users:")
+	for _, span := range result.Spans {
+		if span.Start >= userStart {
+			userSpans[result.Output[span.Start:span.End]] = span.Role
+		}
+	}
+	for text, role := range map[string]string{
+		"Users:": model.RoleShowFieldName, "admin": model.RoleShowClientUser,
+		"read/write": model.RoleMessageSuccess, "read-only": model.RoleMessageWarning,
+	} {
+		if userSpans[text] != role {
+			t.Errorf("user span %q = %q, want %q", text, userSpans[text], role)
+		}
+	}
+	execute(t, s, "conf t", "project web")
+	current, err := s.Execute("show")
+	if err != nil || !strings.Contains(current.Output, want) {
+		t.Fatalf("current project users = %q, %v", current.Output, err)
+	}
+	execute(t, s, "end", "use project web")
+	work, err := s.Execute("show")
+	if err != nil || !strings.Contains(work.Output, want) {
+		t.Fatalf("work project users = %q, %v", work.Output, err)
+	}
+	execute(t, s, "end", "use project default")
+	def, err := s.Execute("show")
+	if err != nil || !strings.Contains(def.Output, "bob (read/write)") ||
+		!strings.Contains(def.Output, "denied (read/write)") || !strings.Contains(def.Output, "viewer (read-only)") {
+		t.Fatalf("default project users = %q, %v", def.Output, err)
+	}
+	if !reflect.DeepEqual(before, r.Running()) {
+		t.Fatal("showing project users changed configuration")
+	}
+}
+
+func TestProjectDetailsHideUsersFromNonAdmins(t *testing.T) {
+	r := accessRuntime(t)
+	for _, name := range []string{"anna", "admin"} {
+		s := remoteSession(t, r, name)
+		result, err := s.Execute("show project web")
+		if err != nil || (name == "admin") != strings.Contains(result.Output, "Users:") {
+			t.Fatalf("%s project details = %q, %v", name, result.Output, err)
+		}
+		if name == "anna" {
+			execute(t, s, "use project web")
+			result, err = s.Execute("show")
+			if err != nil || strings.Contains(result.Output, "Users:") {
+				t.Fatalf("non-admin work project details = %q, %v", result.Output, err)
+			}
+		}
+	}
+}

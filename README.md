@@ -455,6 +455,8 @@ Inside project, tag, task, user, or access-list configuration mode, `show`
 displays the current item without leaving the mode, including unsaved changes.
 User credentials follow the same redaction rules as `show running-config`.
 In project mode, use `sh` for `show` or `st` for `status`; `s` is ambiguous.
+Project details also show administrators which users have effective read/write
+or read-only access. This user-access information is hidden from non-admins.
 
 Other show commands include `show`, `show version`, `show status`,
 `show project status [filter]`, `show project <name>`,
