@@ -26,6 +26,7 @@ import (
 	"github.com/bitcanon/natt/internal/config"
 	"github.com/bitcanon/natt/internal/interpreter"
 	"github.com/bitcanon/natt/internal/model"
+	"github.com/bitcanon/natt/internal/notify"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
 	"golang.org/x/crypto/ssh"
@@ -56,6 +57,14 @@ func serveCommand(listen string, paths config.Paths, state *nruntime.Runtime, st
 		listener.Addr(), ssh.FingerprintSHA256(signer.PublicKey())); err != nil {
 		return errors.Join(fmt.Errorf("report SSH server address: %w", err), listener.Close())
 	}
+	scheduler := &notify.Scheduler{
+		Config:    state.Running,
+		Sender:    notify.SMTPSender{},
+		Password:  func() string { return os.Getenv("NATT_SMTP_PASSWORD") },
+		StatePath: filepath.Join(paths.Directory, "notify_state.json"),
+		Logf:      log.Printf,
+	}
+	go scheduler.Run(ctx)
 	return serveSSH(ctx, listener, state, store, flash, signer)
 }
 

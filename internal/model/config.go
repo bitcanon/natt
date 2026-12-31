@@ -12,6 +12,7 @@ type Config struct {
 	ConsoleInfobarTop bool
 	SSHMaxSessions    int
 	Logging           Logging
+	Notify            Notify
 	Theme             string
 	Projects          []Project
 	Tags              []Tag
@@ -56,6 +57,7 @@ func (c Config) Clone() Config {
 // Normalize orders resources so equivalent configurations compare equally.
 func (c *Config) Normalize() {
 	c.Logging.Normalize()
+	c.Notify.Normalize()
 	if c.SSHMaxSessions == 0 {
 		c.SSHMaxSessions = DefaultSSHMaxSessions
 	}

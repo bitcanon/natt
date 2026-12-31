@@ -376,6 +376,7 @@ var runningConfigSections = []Completion{
 	{"hostname", "Show the hostname"},
 	{"logging", "Show logging configuration"},
 	{"next-task-id", "Show the next task ID"},
+	{"notify", "Show e-mail notification configuration"},
 	{"project", "Show project configuration"},
 	{"infobar", "Show local console infobar configuration"},
 	{"ssh", "Show SSH server configuration"},

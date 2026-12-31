@@ -138,6 +138,9 @@ func (s *Session) configure(words []string) error {
 		if words[0] == "infobar" {
 			return s.configureInfobar(words[1:], s.principal)
 		}
+		if words[0] == "notify" {
+			return s.configureNotify(words[1:])
+		}
 		if len(words) != 2 || strings.TrimSpace(words[1]) == "" {
 			return fmt.Errorf(usageName, words[0])
 		}

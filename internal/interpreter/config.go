@@ -208,6 +208,7 @@ func Format(cfg model.Config) string {
 	if cfg.ConsoleInfobarTop {
 		out.WriteString("infobar top\n")
 	}
+	formatNotify(&out, cfg.Notify)
 	if cfg.Theme != "" {
 		fmt.Fprintf(&out, "theme %s\n", configWord(cfg.Theme))
 	}
@@ -241,6 +242,18 @@ func Format(cfg model.Config) string {
 		}
 		if user.InfobarTop {
 			out.WriteString(" infobar top\n")
+		}
+		if user.Email != "" {
+			fmt.Fprintf(&out, " email %s\n", configWord(user.Email))
+		}
+		if user.NotifyOff {
+			out.WriteString(" notify off\n")
+		}
+		if user.NotifyTime != "" {
+			fmt.Fprintf(&out, " notify time %s\n", user.NotifyTime)
+		}
+		if user.NotifyTimezone != "" {
+			fmt.Fprintf(&out, " notify timezone %s\n", configWord(user.NotifyTimezone))
 		}
 		if user.PasswordHash != "" {
 			fmt.Fprintf(&out, " password encrypted %s\n", user.PasswordHash)
@@ -317,4 +330,31 @@ func Format(cfg model.Config) string {
 	}
 	out.WriteString("end\n")
 	return out.String()
+}
+
+func formatNotify(out *strings.Builder, n model.Notify) {
+	if n.Enabled {
+		out.WriteString("notify on\n")
+	}
+	if n.Host != "" {
+		fmt.Fprintf(out, "notify smtp host %s\n", configWord(n.Host))
+	}
+	if n.Port != 0 {
+		fmt.Fprintf(out, "notify smtp port %d\n", n.Port)
+	}
+	if n.Security != model.SMTPStartTLS {
+		fmt.Fprintf(out, "notify smtp security %s\n", n.Security)
+	}
+	if n.Username != "" {
+		fmt.Fprintf(out, "notify smtp username %s\n", configWord(n.Username))
+	}
+	if n.From != "" {
+		fmt.Fprintf(out, "notify smtp from %s\n", configWord(n.From))
+	}
+	if n.Time != model.DefaultNotifyTime {
+		fmt.Fprintf(out, "notify time %s\n", n.Time)
+	}
+	if n.Timezone != "" {
+		fmt.Fprintf(out, "notify timezone %s\n", configWord(n.Timezone))
+	}
 }

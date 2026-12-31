@@ -208,6 +208,8 @@ var commandDefinitions = []commandDefinition{
 	{name: "ssh-key", description: "Add an SSH public key", admin: modeUser, grammar: configuredGrammar("usage: ssh-key <public-key>", true, false, false, nil)},
 	{name: "ssh", description: "Configure the SSH server", admin: modeConfig},
 	{name: "logging", description: "Configure event logging", admin: modeConfig},
+	{name: "notify", description: "Configure the daily e-mail digest", admin: modeConfig | modeUser},
+	{name: "email", description: "Set the user's e-mail address", admin: modeUser},
 	{name: "title", description: "Set the task title", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "title"), true, true, false, nil)},
 	{name: "priority", description: "Set the task priority", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "priority"), false, false, false, priorityChoices)},
 	{name: "due", description: "Set the due date", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(usageDue, true, false, false, nil)},

@@ -256,6 +256,13 @@ func (s *Session) FallbackCompletionUsage(line string) string {
 		return "usage: ssh max-sessions <1-64>"
 	case "infobar":
 		return "usage: infobar top|bottom"
+	case "notify":
+		if s.mode == userMode {
+			return usageUserNotify
+		}
+		return usageNotify
+	case "email":
+		return usageEmail
 	case "task":
 		if s.mode == workProjectMode {
 			return usageWorkTask
@@ -546,6 +553,14 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				choices = []Completion{{"max-sessions", "Set the simultaneous SSH session limit"}}
 			case len(words) == 2 && command == "infobar" && (s.mode == configMode || s.mode == userMode):
 				choices = []Completion{{"top", "Show the infobar above the prompt"}, {"bottom", "Show the infobar below the prompt"}}
+			case len(words) == 2 && command == "notify" && s.mode == configMode:
+				choices = []Completion{{"on", "Enable the daily digest"}, {"smtp", "Configure the SMTP server"}, {"time", "Set the send time"}, {"timezone", "Set the send timezone"}}
+			case len(words) == 2 && command == "notify" && s.mode == userMode:
+				choices = []Completion{{"on", "Receive the daily digest"}, {"off", "Do not receive the daily digest"}, {"time", "Override the send time"}, {"timezone", "Override the send timezone"}}
+			case len(words) == 3 && command == "notify" && s.mode == configMode && matchesKeyword(words[1], "smtp"):
+				choices = []Completion{{"host", "Set the SMTP server"}, {"port", "Set the SMTP port"}, {"security", "Set the connection security"}, {"username", "Set the SMTP username"}, {"from", "Set the sender address"}}
+			case len(words) == 4 && command == "notify" && s.mode == configMode && matchesKeyword(words[1], "smtp") && matchesKeyword(words[2], "security"):
+				choices = []Completion{{"starttls", "Upgrade a plain connection with STARTTLS"}, {"tls", "Use implicit TLS"}, {"none", "No encryption"}}
 			case len(words) == 3 && command == "logging" && s.mode == configMode && matchesKeyword(words[1], "buffered"):
 				choices = []Completion{{"size", "Set buffer size in bytes"}}
 				for _, level := range model.LoggingLevels() {
@@ -609,7 +624,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 					choices = taskRemoveChoices
 				}
 			case len(words) == 3 && command == "no" && s.mode == configMode:
-				kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "theme", "color"})
+				kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "notify", "theme", "color"})
 				if kind == "access-list" {
 					for _, list := range s.runtime.Running().AccessLists {
 						choices = append(choices, Completion{list.Name, "Delete this access list"})
@@ -618,6 +633,8 @@ func (s *Session) CompletionHelp(line string) []Completion {
 					choices = s.taskChoices(taskDeleteDescription)
 				} else if kind == "logging" {
 					choices = []Completion{{"on", "Disable logging"}}
+				} else if kind == "notify" {
+					choices = []Completion{{"on", "Disable the daily digest"}, {"smtp", "Reset SMTP settings"}, {"time", "Reset the send time"}, {"timezone", "Reset the send timezone"}}
 				} else if kind == "ssh" {
 					choices = []Completion{{"max-sessions", "Reset the SSH session limit"}}
 				} else if kind == "color" {
