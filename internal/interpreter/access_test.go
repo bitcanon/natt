@@ -1,6 +1,7 @@
 package interpreter
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -67,5 +68,139 @@ func TestAccessListConfigRules(t *testing.T) {
 	cfg, err := ParseConfig(strings.NewReader(Format(running)))
 	if err != nil || len(cfg.AccessLists) != 1 || len(cfg.Users[0].AccessGroups)+len(cfg.Users[1].AccessGroups) != 1 {
 		t.Fatalf("round trip failed: %+v, %v", cfg, err)
+	}
+}
+
+func TestProjectAccessSummaries(t *testing.T) {
+	r := accessRuntime(t)
+	setup := New(r, "v1")
+	execute(t, setup, "conf t", "project garden", "exit", "access-list BACKUP", "deny project web", "exit",
+		"user anna", "access-group BACKUP", "exit",
+		"user viewer", "privilege read-only", "access-group TEAM", "exit",
+		"user all", "privilege user", "end")
+	s := New(r, "v1")
+	before, prompt := r.Running(), s.Prompt()
+
+	bob, err := s.Execute("show access-list check BOB")
+	wantBob := "User: bob\n" +
+		"PROJECT ACCESS     SOURCE\n" +
+		"------- ---------- ---------------\n" +
+		"default read/write default project\n" +
+		"\nTotal: 1 projects\n"
+	if err != nil || bob.Output != wantBob || !bob.PageOutput {
+		t.Fatalf("bob summary = %q, %v", bob.Output, err)
+	}
+
+	anna, err := s.Execute("show access-list check anna")
+	if err != nil || !strings.Contains(anna.Output, "default read/write default project") ||
+		!strings.Contains(anna.Output, "garden  read-only  TEAM, sequence 40") ||
+		!strings.Contains(anna.Output, "homelab read-only  TEAM, sequence 20") ||
+		!strings.Contains(anna.Output, "web     read/write TEAM, sequence 10") ||
+		strings.Contains(anna.Output, "secret") || strings.Contains(anna.Output, "BACKUP") {
+		t.Fatalf("anna summary = %q, %v", anna.Output, err)
+	}
+
+	viewer, err := s.Execute("show access-list check viewer")
+	if err != nil || !strings.Contains(viewer.Output, "default read-only  default project (account read-only)") ||
+		!strings.Contains(viewer.Output, "garden  read-only  TEAM, sequence 40") ||
+		!strings.Contains(viewer.Output, "homelab read-only  TEAM, sequence 20") ||
+		!strings.Contains(viewer.Output, "web     read-only  TEAM, sequence 10 (account read-only)") ||
+		strings.Contains(viewer.Output, "read/write") || strings.Contains(viewer.Output, "secret") {
+		t.Fatalf("viewer summary = %q, %v", viewer.Output, err)
+	}
+
+	admin, err := s.Execute("show access-list check admin")
+	if err != nil || !strings.Contains(admin.Output, "secret  read/write administrator") ||
+		!strings.Contains(admin.Output, "default read/write administrator") {
+		t.Fatalf("admin summary = %q, %v", admin.Output, err)
+	}
+	all, err := s.Execute("show access-list check")
+	if err != nil || !all.PageOutput || strings.Count(all.Output, "User: ") != 5 {
+		t.Fatalf("all users summary = %q, %v", all.Output, err)
+	}
+	for _, name := range []string{"admin", "all", "anna", "bob", "viewer"} {
+		if !strings.Contains(all.Output, "User: "+name+"\n") {
+			t.Errorf("all-user summary missing %s", name)
+		}
+	}
+	namedAll, err := s.Execute("show access-list check all")
+	if err != nil || !strings.HasPrefix(namedAll.Output, "User: all\n") || strings.Count(namedAll.Output, "User: ") != 1 {
+		t.Fatalf("user named all = %q, %v", namedAll.Output, err)
+	}
+	for _, line := range []string{"show access-list check ", "show access-list check anna "} {
+		if !s.CanExecute(line) {
+			t.Errorf("%q should be executable", line)
+		}
+	}
+	execute(t, s, "conf t")
+	if got, err := s.Execute("do show access-list check anna"); err != nil || got.Output != anna.Output || !got.PageOutput {
+		t.Fatalf("do show summary = %q, %v", got.Output, err)
+	}
+	execute(t, s, "end")
+	if !reflect.DeepEqual(before, r.Running()) || prompt != s.Prompt() {
+		t.Fatal("access summaries or previews changed state")
+	}
+}
+
+func TestProjectAccessSummaryErrorsAndPermissions(t *testing.T) {
+	empty := New(nruntime.New(model.Default()), "v1")
+	if result, err := empty.Execute("show access-list check"); err != nil || result.Output != "No users configured.\n" {
+		t.Fatalf("empty summary = %q, %v", result.Output, err)
+	}
+	r := accessRuntime(t)
+	admin := New(r, "v1")
+	for _, line := range []string{
+		"show access-list check missing",
+		"show access-list check anna project",
+		"show access-list check anna invalid web",
+		"show access-list check anna project web extra",
+		`show access-list check "unterminated`,
+	} {
+		if _, err := admin.Execute(line); err == nil || admin.CanExecute(line+" ") {
+			t.Errorf("%q was accepted", line)
+		}
+	}
+
+	detail, err := admin.Execute("show access-list check anna project secret")
+	if err != nil || detail.Output != "deny (access list TEAM, sequence 30)\n" {
+		t.Fatalf("single-project check changed: %q, %v", detail.Output, err)
+	}
+	for _, name := range []string{"anna", "bob"} {
+		user := remoteSession(t, r, name)
+		for _, line := range []string{"show access-list check", "show access-list check anna", "do show access-list check"} {
+			if _, err := user.Execute(line); err == nil || user.CanExecute(line+" ") {
+				t.Errorf("%s could use %q", name, line)
+			}
+		}
+	}
+}
+
+func TestProjectAccessSummaryColorSpans(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "café space", Status: model.ProjectActive}}
+	cfg.Users = []model.User{
+		{Name: "alice", Privilege: model.PrivilegeUser, AccessGroups: []string{"TEAM"}},
+		{Name: "admin", Privilege: model.PrivilegeAdmin},
+	}
+	cfg.AccessLists = []model.AccessList{{
+		Name: "TEAM", Entries: []model.AccessEntry{{Seq: 10, Permit: true, Project: model.AnyProject}},
+	}}
+	s := New(nruntime.New(cfg), "v1")
+	result, err := s.Execute("show access-list check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, previous := 0, 0
+	for _, span := range result.Spans {
+		if span.Start < previous || span.Start >= span.End || span.End > len(result.Output) {
+			t.Fatalf("invalid or overlapping span: %+v", span)
+		}
+		if span.Role == model.RoleProjectName && result.Output[span.Start:span.End] == "café space" {
+			found++
+		}
+		previous = span.End
+	}
+	if found != 2 || strings.Contains(result.Output, "\x1b") {
+		t.Fatalf("summary spans did not cover both Unicode project names: %+v", result.Spans)
 	}
 }

@@ -15,7 +15,7 @@ const (
 	usageACLRemark   = "usage: remark <text>"
 	usageNoACLEntry  = "usage: no <sequence> | remark"
 	usageAccessGroup = "usage: access-group <name>"
-	usageShowACL     = "usage: show access-list [<name> | check <user> project <name>]"
+	usageShowACL     = "usage: show access-list [<name> | check [<user> [project <name>]]]"
 	usageNoAccessGrp = "usage: no access-group [<name>]"
 )
 
@@ -403,6 +403,16 @@ func renderAccessLists(cfg model.Config, args []string) (Result, error) {
 }
 
 func (s *Session) checkAccess(cfg model.Config, args []string) (Result, error) {
+	if len(args) == 0 {
+		return showProjectAccess(cfg, cfg.Users), nil
+	}
+	if len(args) == 1 {
+		user := auth.FindUser(cfg, args[0])
+		if user == nil {
+			return Result{}, fmt.Errorf("user %q not found", args[0])
+		}
+		return showProjectAccess(cfg, []model.User{*user}), nil
+	}
 	if len(args) != 3 {
 		return Result{}, fmt.Errorf(usageShowACL)
 	}
@@ -426,4 +436,64 @@ func (s *Session) checkAccess(cfg model.Config, args []string) (Result, error) {
 		role = model.RoleMessageError
 	}
 	return messageResult(text+"\n", role), nil
+}
+
+func showProjectAccess(cfg model.Config, users []model.User) Result {
+	if len(users) == 0 {
+		return messageResult("No users configured.\n", model.RoleMessageInfo)
+	}
+	projects := []string{auth.DefaultProject}
+	for _, project := range cfg.Projects {
+		if !strings.EqualFold(project.Name, auth.DefaultProject) {
+			projects = append(projects, project.Name)
+		}
+	}
+	var out outputBuilder
+	for i, user := range users {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		out.field("User: ", user.Name, model.RoleShowClientUser)
+		var rows [][]string
+		for _, project := range projects {
+			decision := auth.EvaluateProject(cfg, user, project)
+			if decision.Access == auth.AccessNone {
+				continue
+			}
+			access := "read/write"
+			source := decision.Reason
+			if decision.List != "" {
+				source = fmt.Sprintf("%s, sequence %d", decision.List, decision.Seq)
+			}
+			if decision.Access == auth.AccessRead {
+				access = "read-only"
+			} else if user.Privilege != model.PrivilegeAdmin && user.Privilege != model.PrivilegeUser {
+				access = "read-only"
+				source += " (account read-only)"
+			}
+			rows = append(rows, []string{project, access, source})
+		}
+		table := formatTable([]tableColumn{{"PROJECT", 7}, {"ACCESS", 10}, {"SOURCE", 6}}, rows,
+			func(column int, row []string) string {
+				switch column {
+				case 0:
+					return model.RoleProjectName
+				case 1:
+					if row[column] == "read-only" {
+						return model.RoleMessageWarning
+					}
+					return model.RoleMessageSuccess
+				default:
+					return model.RoleShowFieldValue
+				}
+			}, "projects")
+		start := out.Len()
+		out.WriteString(table.Output)
+		for _, span := range table.Spans {
+			span.Start += start
+			span.End += start
+			out.spans = append(out.spans, span)
+		}
+	}
+	return out.result()
 }

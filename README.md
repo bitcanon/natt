@@ -90,9 +90,19 @@ and completion. Administrators can inspect the result:
 
 ```text
 NATT# show access-list [<name>]
+NATT# show access-list check
+NATT# show access-list check anna
 NATT# show access-list check anna project web
 permit (access list WEB-TEAM, sequence 10)
 ```
+
+`check` lists the accessible projects for every user; adding a username limits
+the summary to that user. The table shows effective read/write or read-only
+access and the access-list sequence or built-in rule responsible. Account
+privilege can reduce access to read-only; read/write permits task work subject
+to ownership and edit locks, while project configuration still requires an
+administrator. The `project <name>` form shows the individual ACL decision,
+including denials.
 
 Access lists and groups are saved by `write memory` and appear in
 `show running-config`.

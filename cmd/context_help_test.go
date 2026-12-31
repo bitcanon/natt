@@ -143,11 +143,11 @@ func TestShowAccessListContextHelp(t *testing.T) {
 		line, want string
 	}{
 		{"show access-list ", "NATT# show access-list ?\n" +
-			"  check   Check a user's project access\n" +
+			"  check   Check project access\n" +
 			"  <name>  Show an access list\n" +
 			"  <cr>"},
 		{"show access-list check ", "NATT# show access-list check ?\n" +
-			"% usage: show access-list [<name> | check <user> project <name>]"},
+			"  <cr>"},
 	} {
 		input := textinput.New()
 		input.Prompt = session.Prompt()
@@ -157,6 +157,43 @@ func TestShowAccessListContextHelp(t *testing.T) {
 		if print == nil || !reflect.DeepEqual(print(), tea.Println(tc.want)()) || updated.(shellModel).input.Value() != tc.line {
 			t.Errorf("missing help for %q", tc.line)
 		}
+	}
+}
+
+func TestProjectAccessSummaryHelp(t *testing.T) {
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "alice", Privilege: model.PrivilegeUser}, {Name: "bob", Privilege: model.PrivilegeUser}}
+	session := interpreter.New(nruntime.New(cfg), "dev")
+	input := textinput.New()
+	input.Prompt = session.Prompt()
+	input.Focus()
+	m := shellModel{session: session, input: input}
+	for _, tc := range []struct {
+		line, want string
+	}{
+		{"show access-list check ", "NATT# show access-list check ?\n" +
+			"  alice  Check this user's access\n" +
+			"  bob    Check this user's access\n" +
+			"  <cr>"},
+		{"show access-list check alice ", "NATT# show access-list check alice ?\n" +
+			"  project  Check project access\n" +
+			"  <cr>"},
+	} {
+		m.input.SetValue(tc.line)
+		m.input.CursorEnd()
+		updated, print := m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+		m = updated.(shellModel)
+		if print == nil || !reflect.DeepEqual(print(), tea.Println(tc.want)()) || m.input.Value() != tc.line {
+			t.Errorf("summary help for %q was incorrect", tc.line)
+		}
+	}
+	m.input.SetValue("show access-list check ")
+	m.input.CursorEnd()
+	updated, print := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(shellModel)
+	want := tea.Println("NATT# show access-list check \n  alice  bob")
+	if print == nil || !reflect.DeepEqual(print(), want()) || m.input.Value() != "show access-list check " {
+		t.Fatal("Tab did not list matching users")
 	}
 }
 

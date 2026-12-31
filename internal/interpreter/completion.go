@@ -307,7 +307,7 @@ func (s *Session) ContextHelp(line string) []Completion {
 		}
 		if len(words) == 2 && matchesKeyword(words[0], "show") {
 			if s.mode == execMode && !s.readOnly() && matchesKeyword(words[1], "access-list") {
-				return []Completion{{"check", "Check a user's project access"}, {"<name>", "Show an access list"}}
+				return []Completion{{"check", "Check project access"}, {"<name>", "Show an access list"}}
 			}
 			sub, err := resolve(words[1], []string{"project", "tag", "task"})
 			if err == nil && (s.mode == execMode || s.mode == workProjectMode && sub == "task") {
@@ -626,7 +626,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				}
 			case len(words) == 3 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
 				if s.mode == execMode && !s.readOnly() && matchesKeyword(words[1], "access-list") {
-					choices = append(choices, Completion{"check", "Check a user's project access"})
+					choices = append(choices, Completion{"check", "Check project access"})
 					for _, list := range s.runtime.Running().AccessLists {
 						choices = append(choices, Completion{list.Name, "Show this access list"})
 					}
