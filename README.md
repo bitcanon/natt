@@ -1139,3 +1139,18 @@ counter changes when collaborating.
 The `version` line in saved configurations records the application release,
 not the build number or a configuration schema version. Existing configurations
 remain readable; compatibility is not determined by the calendar version.
+
+## Syslog forwarding
+
+`natt serve --syslog` also writes every event to stderr as a syslog line
+(`<PRI>natt: %FACILITY-severity-EVENT: message`). Under systemd, journald parses
+the `<PRI>` prefix, so events carry the right severity and can be forwarded to
+your aggregator (for example with rsyslog `imjournal`):
+
+```ini
+[Service]
+ExecStart=/usr/local/bin/natt serve --syslog
+SyslogIdentifier=natt
+```
+
+Events still respect the `logging buffered` level and disable settings.

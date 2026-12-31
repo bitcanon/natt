@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -132,11 +133,16 @@ func newRootCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if enabled, _ := cmd.Flags().GetBool("syslog"); enabled {
+				syslogOutput = os.Stderr
+				defer func() { syslogOutput = nil }()
+			}
 			return withState(paths, settings.flash, func(state *nruntime.Runtime, store interpreter.Store, _ *interpreter.Session) error {
 				return serveCommand(settings.listen, paths, state, store, storage.Flash{Directory: settings.flash})
 			})
 		},
 	}
+	serve.Flags().Bool("syslog", false, "Write events to stderr in syslog format (<PRI>natt: ...) for journald/rsyslog")
 	serve.Flags().String("listen", defaultServerListen, "SSH listen address")
 	root.AddCommand(shell, serve, newCompletionCommand(root))
 	var initHelpFlags func(*cobra.Command)
@@ -149,6 +155,9 @@ func newRootCommand() *cobra.Command {
 	initHelpFlags(root)
 	return root
 }
+
+// syslogOutput receives syslog-formatted events when serve runs with --syslog.
+var syslogOutput io.Writer
 
 func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Runtime, interpreter.Store, *interpreter.Session) error) (resultErr error) {
 	if err := ensureConfigDir(paths.Directory); err != nil {
@@ -218,7 +227,7 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 			startupErrors = append(startupErrors, fmt.Sprintf("load theme for user %q: %v; using shared theme", user.Name, err))
 		}
 	}
-	state.SetLogger(&storage.LogBuffer{Flash: flash})
+	state.SetLogger(&storage.LogBuffer{Flash: flash, Syslog: syslogOutput})
 	if err := state.ResizeLog(state.Running().Logging.Size); err != nil {
 		log.Printf("resize log buffer: %v", err)
 	}
