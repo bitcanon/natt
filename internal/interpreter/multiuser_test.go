@@ -732,6 +732,75 @@ func TestChatMuteAcrossSessions(t *testing.T) {
 	}
 }
 
+func TestChatCannotTargetOwnAccount(t *testing.T) {
+	r := multiUserRuntime(t)
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.SSHMaxSessions = 5
+		cfg.Users = append(cfg.Users, model.User{Name: "users", Privilege: model.PrivilegeReadOnly})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	alice := remoteSession(t, r, "alice")
+	secondAlice := remoteSession(t, r, "alice")
+	local := New(r, "v1")
+	local.SetLocalUser("ALICE")
+	bob := remoteSession(t, r, "bob")
+	namedUsers := remoteSession(t, r, "users")
+	for _, s := range []*Session{alice, secondAlice, local, bob, namedUsers} {
+		if err := s.StartInteractive(); err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+	}
+	for _, sender := range []*Session{alice, secondAlice, local} {
+		for _, line := range []string{"chat alice", "chat ALICE hello", `chat "Alice" hello`} {
+			if sender.CanExecute(line + " ") {
+				t.Errorf("preview accepted self-chat %q", line)
+			}
+			if _, err := sender.Execute(line); !errors.Is(err, nruntime.ErrChatSelf) || sender.InChat() {
+				t.Errorf("self-chat %q: %v", line, err)
+			}
+		}
+		for _, choice := range sender.Complete("chat a") {
+			if strings.EqualFold(choice, "alice") {
+				t.Errorf("self offered as a chat recipient: %q", choice)
+			}
+		}
+	}
+	alice.chatRecipient = "ALICE"
+	if _, err := alice.Execute("message"); !errors.Is(err, nruntime.ErrChatSelf) || !alice.InChat() {
+		t.Fatalf("self-chat message in chat mode: %v", err)
+	}
+	execute(t, alice, "exit")
+	for _, s := range []*Session{alice, secondAlice, local} {
+		select {
+		case message := <-s.ChatMessages():
+			t.Fatalf("self-chat was delivered: %+v", message)
+		default:
+		}
+	}
+	execute(t, bob, "chat alice hello")
+	for _, s := range []*Session{alice, secondAlice, local} {
+		select {
+		case message := <-s.ChatMessages():
+			if message.Text != "hello" {
+				t.Fatalf("unexpected message: %+v", message)
+			}
+		default:
+			t.Fatal("message to another user was not delivered")
+		}
+	}
+	if result, err := namedUsers.Execute("chat users"); err != nil || !strings.Contains(result.Output, "Online sessions:") {
+		t.Fatalf("chat users command: %q, %v", result.Output, err)
+	}
+	for _, line := range []string{`chat "users"`, `chat "USERS" hello`, "chat users hello"} {
+		if _, err := namedUsers.Execute(line); !errors.Is(err, nruntime.ErrChatSelf) || namedUsers.InChat() {
+			t.Errorf("self-chat to user named users, %q: %v", line, err)
+		}
+	}
+}
+
 func TestChatOnlineSessions(t *testing.T) {
 	r := multiUserRuntime(t)
 	if err := r.Update(func(cfg *model.Config) error {
@@ -758,7 +827,7 @@ func TestChatOnlineSessions(t *testing.T) {
 	if err != nil || list.Output != "Online sessions:\n  admin (SSH-01)\n  alice (SSH-02)\n  alice (SSH-03)\n  carol (SSH-04)\n  users (SSH-05)\n" {
 		t.Fatalf("online sessions: %q, %v", list.Output, err)
 	}
-	if got := admin.Complete("chat a"); !reflect.DeepEqual(got, []string{"admin", "alice"}) {
+	if got := admin.Complete("chat a"); !reflect.DeepEqual(got, []string{"alice"}) {
 		t.Fatalf("online user completions: %v", got)
 	}
 	if !admin.CanExecute(`chat alice "Hello there" `) {

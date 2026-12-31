@@ -1,6 +1,7 @@
 package interpreter
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -366,8 +367,15 @@ func (s *Session) CanExecute(line string) bool {
 			if action || err != nil {
 				return err == nil
 			}
-			_, _, _, err = parseChat(parsed[1:], chatQuotedRecipient(line))
-			return err == nil
+			recipient, _, list, err := parseChat(parsed[1:], chatQuotedRecipient(line))
+			if err != nil {
+				return false
+			}
+			if list {
+				return true
+			}
+			_, err = s.runtime.ChatRecipient(s.id, recipient)
+			return !errors.Is(err, nruntime.ErrChatSelf)
 		case "write":
 			if len(words) >= 2 && matchesKeyword(words[1], "theme") {
 				if len(words) != 3 {
@@ -457,6 +465,9 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				choices = append(choices, Completion{"users", "List online sessions"},
 					Completion{"mute", "Mute a user"}, Completion{"unmute", "Unmute a user"})
 				for _, user := range s.runtime.ChatUsers() {
+					if _, err := s.runtime.ChatRecipient(s.id, user.Name); errors.Is(err, nruntime.ErrChatSelf) {
+						continue
+					}
 					exists := false
 					for _, choice := range choices {
 						if strings.EqualFold(choice.Value, user.Name) {

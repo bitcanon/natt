@@ -194,8 +194,9 @@ literally named `mute` or `unmute`, quote their name, for example
 
 Messages go to all of the recipient's active sessions. They are not stored for
 offline users; if a recipient is offline or a session's message queue is full,
-the sender receives an error and no session receives that message. Incoming
-messages appear above the prompt without changing the current input. Delivery
+the sender receives an error and no session receives that message. You cannot
+chat with your own account, even from another session. Incoming messages
+appear above the prompt without changing the current input. Delivery
 is deferred while paging or clearing the screen, and messages still queued when
 a session disconnects are discarded. Any signed-in user can chat.
 Incoming messages show the time sent in the server's local time zone, for example

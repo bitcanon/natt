@@ -37,6 +37,9 @@ const chatQueueSize = 64
 // ErrChatMuted identifies a message blocked by the recipient's mute.
 var ErrChatMuted = errors.New("has muted you; message not sent")
 
+// ErrChatSelf identifies an attempt to chat with the sender's own account.
+var ErrChatSelf = errors.New("cannot chat with yourself")
+
 // ResourceDetails describes the other visitors and edit lock for a resource.
 type ResourceDetails struct {
 	Visitors []ResourceVisitor
@@ -90,8 +93,12 @@ func (r *Runtime) ChatUsers() []ResourceVisitor {
 func (r *Runtime) ChatRecipient(sender uint64, recipient string) (string, error) {
 	r.sessionMu.Lock()
 	defer r.sessionMu.Unlock()
-	if _, ok := r.interactive[sender]; !ok {
+	from, ok := r.interactive[sender]
+	if !ok {
 		return "", fmt.Errorf("chat requires an active interactive session")
+	}
+	if strings.EqualFold(from.visitor.Name, recipient) {
+		return "", ErrChatSelf
 	}
 	for _, session := range r.interactive {
 		if strings.EqualFold(session.visitor.Name, recipient) {
@@ -163,6 +170,9 @@ func (r *Runtime) SendChat(sender uint64, recipient, text string) error {
 	from, ok := r.interactive[sender]
 	if !ok {
 		return fmt.Errorf("chat requires an active interactive session")
+	}
+	if strings.EqualFold(from.visitor.Name, recipient) {
+		return ErrChatSelf
 	}
 	var recipients []*interactiveSession
 	senderSessions := 0
