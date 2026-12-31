@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/theme"
@@ -436,6 +437,20 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			choices = taskPriorityChoices
 		case len(words) == 2 && command == "notes" && !s.loading && (s.mode == taskMode || s.mode == workTaskMode):
 			choices = []Completion{{"edit", "Replace notes using multiline input"}}
+		case len(words) == 2 && command == "access-group" && s.mode == userMode:
+			for _, list := range s.runtime.Running().AccessLists {
+				choices = append(choices, Completion{list.Name, "Use this access list"})
+			}
+		case len(words) == 2 && command == "access-list" && s.mode == configMode:
+			for _, list := range s.runtime.Running().AccessLists {
+				choices = append(choices, Completion{list.Name, "Edit this access list"})
+			}
+		case len(words) == 2 && s.mode == aclMode && (command == "permit" || command == "deny"):
+			choices = []Completion{{"project", "Match a project"}}
+		case len(words) == 3 && s.mode == aclMode && (command == "permit" || command == "deny"):
+			choices = append([]Completion{{model.AnyProject, "Match every project"}}, s.resourceChoices("project", "Match this project")...)
+		case len(words) == 4 && s.mode == aclMode && command == "permit":
+			choices = []Completion{{"read-only", "Allow viewing only"}}
 		case len(words) == 2 && command == "privilege" && s.mode == userMode:
 			choices = []Completion{{"admin", "Full access"}, {"user", "Create and edit tasks"}, {"read-only", "Read-only access"}}
 		case len(words) == 2 && command == "project" && (s.mode == taskMode || s.mode == workTaskMode):
@@ -456,10 +471,12 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				choices = removeProjectFieldChoices
 			case tagMode:
 				choices = removeTagFieldChoices
+			case aclMode:
+				choices = []Completion{{"remark", "Remove the remark"}}
 			case userMode:
-				choices = []Completion{{"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}, {"theme", "Use the shared theme"}}
+				choices = []Completion{{"access-group", "Remove an access list"}, {"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}, {"theme", "Use the shared theme"}}
 				if s.readOnly() {
-					choices = choices[2:]
+					choices = choices[3:]
 				}
 			case taskMode, workTaskMode:
 				choices = taskRemoveChoices
@@ -472,8 +489,12 @@ func (s *Session) CompletionHelp(line string) []Completion {
 		case len(words) == 2 && s.mode == configMode && (command == "tag" || command == "user"):
 			choices = s.resourceChoices(command, editResourceDescriptions[command])
 		case len(words) == 3 && command == "no" && s.mode == configMode:
-			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "ssh", "theme", "color"})
-			if kind == "task" {
+			kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "theme", "color"})
+			if kind == "access-list" {
+				for _, list := range s.runtime.Running().AccessLists {
+					choices = append(choices, Completion{list.Name, "Delete this access list"})
+				}
+			} else if kind == "task" {
 				choices = s.taskChoices(taskDeleteDescription)
 			} else if kind == "logging" {
 				choices = []Completion{{"on", "Disable logging"}}
@@ -744,7 +765,11 @@ func (s *Session) FlashCompletion(line string) ([]Completion, error) {
 
 func (s *Session) taskChoices(description string) []Completion {
 	var choices []Completion
-	for _, task := range s.runtime.Running().Tasks {
+	cfg := s.runtime.Running()
+	for _, task := range cfg.Tasks {
+		if s.projectAccess(cfg, task.Project) == auth.AccessNone {
+			continue
+		}
 		if s.mode == workProjectMode && !strings.EqualFold(taskProject(task), s.name) {
 			continue
 		}
@@ -758,6 +783,9 @@ func (s *Session) resourceChoices(kind, description string) []Completion {
 	cfg := s.runtime.Running()
 	if kind == "project" {
 		for _, project := range cfg.Projects {
+			if s.projectAccess(cfg, project.Name) == auth.AccessNone {
+				continue
+			}
 			choices = append(choices, Completion{project.Name, description})
 		}
 	} else if kind == "tag" {

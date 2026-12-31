@@ -13,6 +13,8 @@ type User struct {
 	Privilege    Privilege
 	PasswordHash string
 	SSHKeys      []string
+	// AccessGroups names the access lists that grant project access, in order.
+	AccessGroups []string
 	// Theme is a personal flash theme path; empty uses the shared theme.
 	Theme      string
 	InfobarTop bool

@@ -55,6 +55,46 @@ Use the status and summary views to list available resources.
 Application help and usage texts are maintained in
 `internal/interpreter/help_text.go`.
 
+## Project access lists
+
+Administrators control which projects other users can reach with access
+lists, modeled on Cisco ACLs. A list holds numbered `permit` and `deny`
+entries; the first match wins and an implicit `deny project any` ends every
+list:
+
+```text
+NATT(config)# access-list WEB-TEAM
+NATT(config-acl)# remark Web developers
+NATT(config-acl)# 10 permit project web
+NATT(config-acl)# 20 permit project homelab read-only
+NATT(config-acl)# 30 deny project secret
+NATT(config-acl)# 40 permit project any read-only
+NATT(config-acl)# exit
+NATT(config)# user anna
+NATT(config-user)# access-group WEB-TEAM
+```
+
+`permit` allows viewing and editing tasks; `read-only` allows viewing only.
+Without a sequence number, entries are numbered in steps of 10. Remove an
+entry with `no <sequence>`. A user can have several access groups, which are
+checked in order. Administrators bypass access lists, and the default project
+is always accessible. A user without an `access-group` sees no other project
+(default deny). `no access-list <name>` is refused while a user still uses it,
+and `rename project` updates matching entries. `any` is reserved and cannot be
+a project name.
+
+Projects and tasks a user cannot reach are hidden from `show`, `use project`
+and completion. Administrators can inspect the result:
+
+```text
+NATT# show access-list [<name>]
+NATT# show access-list check anna project web
+permit (access list WEB-TEAM, sequence 10)
+```
+
+Access lists and groups are saved by `write memory` and appear in
+`show running-config`.
+
 ## Simultaneous sessions
 
 The SSH server allows four interactive sessions by default. An administrator

@@ -106,6 +106,9 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 			if findTask(cfg, id) != nil {
 				return fmt.Errorf("next task ID %d is already in use", id)
 			}
+			if err := s.requireProjectWrite(*cfg, projectName); err != nil {
+				return err
+			}
 			cfg.NextTaskID = id + 1
 			owner := ""
 			if s.principal != "" {
@@ -141,6 +144,9 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 	}
 	cfg := s.runtime.Running()
 	task := findTask(&cfg, id)
+	if task != nil && s.projectAccess(cfg, task.Project) == auth.AccessNone {
+		task = nil
+	}
 	if task == nil || s.mode == workProjectMode && !strings.EqualFold(taskProject(*task), s.name) {
 		return Result{}, fmt.Errorf("task %d not found", id)
 	}
@@ -183,6 +189,9 @@ func (s *Session) configureTask(words []string) error {
 			return fmt.Errorf("task %d not found", s.taskID)
 		}
 		if err := s.authorizeTask(cfg, task, false); err != nil {
+			return err
+		}
+		if err := s.requireProjectWrite(*cfg, task.Project); err != nil {
 			return err
 		}
 		switch words[0] {
@@ -277,6 +286,9 @@ func (s *Session) configureTask(words []string) error {
 			}
 			for _, project := range cfg.Projects {
 				if strings.EqualFold(project.Name, value) {
+					if err := s.requireProjectWrite(*cfg, project.Name); err != nil {
+						return err
+					}
 					task.Project = project.Name
 					return nil
 				}
@@ -335,6 +347,9 @@ func (s *Session) removeTaskField(words []string) error {
 			return fmt.Errorf("task %d not found", s.taskID)
 		}
 		if err := s.authorizeTask(cfg, task, false); err != nil {
+			return err
+		}
+		if err := s.requireProjectWrite(*cfg, task.Project); err != nil {
 			return err
 		}
 		switch field {
@@ -400,6 +415,9 @@ func (s *Session) SetTaskNotes(lines []string) (resultErr error) {
 		if err := s.authorizeTask(cfg, task, false); err != nil {
 			return err
 		}
+		if err := s.requireProjectWrite(*cfg, task.Project); err != nil {
+			return err
+		}
 		task.Notes = append([]string(nil), lines...)
 		return nil
 	}); err != nil {
@@ -425,6 +443,9 @@ func (s *Session) requestDeleteTask(words []string) (Result, error) {
 		return Result{}, fmt.Errorf("task %d not found", id)
 	}
 	if err := s.authorizeTask(&cfg, task, true); err != nil {
+		return Result{}, err
+	}
+	if err := s.requireProjectWrite(cfg, task.Project); err != nil {
 		return Result{}, err
 	}
 	return Result{ConfirmDeleteTask: id}, nil
@@ -453,6 +474,9 @@ func (s *Session) ConfirmDeleteTask(id int) (result Result, resultErr error) {
 		for i := range cfg.Tasks {
 			if cfg.Tasks[i].ID == id {
 				if err := s.authorizeTask(cfg, &cfg.Tasks[i], true); err != nil {
+					return err
+				}
+				if err := s.requireProjectWrite(*cfg, cfg.Tasks[i].Project); err != nil {
 					return err
 				}
 				cfg.Tasks = append(cfg.Tasks[:i], cfg.Tasks[i+1:]...)

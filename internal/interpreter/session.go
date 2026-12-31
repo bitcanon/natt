@@ -24,6 +24,7 @@ const (
 	workProjectMode
 	workTaskMode
 	userMode
+	aclMode
 )
 
 // Store provides startup-config persistence.
@@ -223,6 +224,8 @@ func (s *Session) PromptWithSpans() (string, []OutputSpan) {
 		suffixRole = model.RolePromptProjectName
 	case userMode:
 		label, suffix, hasSuffix = "config", "user", true
+	case aclMode:
+		label, suffix, hasSuffix = "config", "acl", true
 	}
 	if s.InChat() {
 		label, suffix, hasSuffix = "chat", s.chatRecipient, true
@@ -300,6 +303,9 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 	}
 	if len(words) == 0 {
 		return Result{}, nil
+	}
+	if s.mode == aclMode && isNumber(words[0]) {
+		return Result{}, s.configureACL(words)
 	}
 	words[0], err = resolve(words[0], s.keywords())
 	if err != nil {
@@ -412,7 +418,7 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		}
 	case "no":
 		if s.mode == configMode && len(words) >= 2 {
-			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "logging", "ssh", "theme", "color"})
+			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "theme", "color"})
 			if err != nil {
 				return Result{}, err
 			}
@@ -581,7 +587,7 @@ func (s *Session) keywords() []string {
 		if !s.loading {
 			common = append(common, "color")
 		}
-		return append(common, "project", "tag", "task", "user", "rename", "hostname", "logging", "ssh", "theme", "infobar", "no")
+		return append(common, "project", "tag", "task", "user", "access-list", "rename", "hostname", "logging", "ssh", "theme", "infobar", "no")
 	case projectMode:
 		if !s.loading {
 			common = append(common, "show")
@@ -590,7 +596,9 @@ func (s *Session) keywords() []string {
 	case tagMode:
 		return append(common, "description", "no")
 	case userMode:
-		return append(common, "privilege", "password", "ssh-key", "theme", "infobar", "no")
+		return append(common, "privilege", "password", "ssh-key", "access-group", "theme", "infobar", "no")
+	case aclMode:
+		return append(common, "remark", "permit", "deny", "no")
 	case taskMode, workTaskMode:
 		if !s.loading {
 			common = append(common, "show")

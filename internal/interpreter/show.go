@@ -14,7 +14,7 @@ import (
 func (s *Session) show(args []string) (Result, error) {
 	if len(args) == 0 {
 		if s.mode == execMode && !s.readOnly() {
-			return usageResult(strings.TrimSuffix(showHelp, "\n") + " | flash: | logging\n"), nil
+			return usageResult(strings.TrimSuffix(showHelp, "\n") + " | flash: | logging | access-list\n"), nil
 		}
 		return usageResult(showHelp), nil
 	}
@@ -26,13 +26,17 @@ func (s *Session) show(args []string) (Result, error) {
 	}
 	choices := []string{"version", "status", "project", "task", "tag", "running-config", "startup-config"}
 	if s.mode == execMode && !s.readOnly() {
-		choices = append(choices, "flash:", "logging")
+		choices = append(choices, "flash:", "logging", "access-list")
 	}
 	command, err := resolve(args[0], choices)
 	if err != nil {
 		return Result{}, err
 	}
 	cfg := s.runtime.Running()
+	if command == "access-list" {
+		return s.showAccessLists(cfg, args[1:])
+	}
+	cfg = s.visible(cfg)
 	switch command {
 	case "logging":
 		return s.showLogging(args[1:])
@@ -226,6 +230,7 @@ func (s *Session) formatDisplayConfig(cfg model.Config) string {
 }
 
 var runningConfigSections = []Completion{
+	{"access-list", "Show access list configuration"},
 	{"hostname", "Show the hostname"},
 	{"logging", "Show logging configuration"},
 	{"next-task-id", "Show the next task ID"},
@@ -252,7 +257,7 @@ func (s *Session) showRunningSection(cfg model.Config, args []string) (Result, e
 	if err != nil {
 		return Result{}, err
 	}
-	resource := section == "project" || section == "tag" || section == "task" || section == "user"
+	resource := section == "project" || section == "tag" || section == "task" || section == "user" || section == "access-list"
 	if len(args) > 2 || !resource && len(args) != 1 {
 		return Result{}, fmt.Errorf("usage: show running-config <section> [<name>|<id>]")
 	}

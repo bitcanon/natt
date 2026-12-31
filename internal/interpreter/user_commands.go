@@ -85,6 +85,11 @@ func (s *Session) configureUser(words []string) error {
 			user.Privilege = model.Privilege(role)
 			return nil
 		})
+	case "access-group":
+		if len(words) != 2 {
+			return fmt.Errorf(usageAccessGroup)
+		}
+		return s.addAccessGroup(words[1])
 	case "password":
 		if len(words) != 3 {
 			return fmt.Errorf("usage: password | password encrypted <hash>")
@@ -197,9 +202,9 @@ func (s *Session) setUserTheme(path string) error {
 
 func (s *Session) removeUserField(words []string) error {
 	if len(words) == 0 {
-		return fmt.Errorf("usage: no password | ssh-key <public-key> | theme")
+		return fmt.Errorf("usage: no password | ssh-key <public-key> | access-group [<name>] | theme")
 	}
-	field, err := resolve(words[0], []string{"password", "ssh-key", "theme"})
+	field, err := resolve(words[0], []string{"password", "ssh-key", "access-group", "theme"})
 	if err != nil {
 		return err
 	}
@@ -211,6 +216,9 @@ func (s *Session) removeUserField(words []string) error {
 	}
 	if s.readOnly() {
 		return fmt.Errorf("%w: administrator privilege required", errPermission)
+	}
+	if field == "access-group" {
+		return s.removeAccessGroup(words[1:])
 	}
 	if field == "password" {
 		if len(words) != 1 {

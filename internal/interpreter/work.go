@@ -3,6 +3,8 @@ package interpreter
 import (
 	"fmt"
 	"strings"
+
+	"github.com/bitcanon/natt/internal/auth"
 )
 
 func (s *Session) useProject(args []string) error {
@@ -13,6 +15,9 @@ func (s *Session) useProject(args []string) error {
 		return err
 	}
 	cfg := s.runtime.Running()
+	if s.projectAccess(cfg, args[1]) == auth.AccessNone {
+		return fmt.Errorf("project %q not found", args[1])
+	}
 	if strings.EqualFold(args[1], "default") {
 		if hasDefaultProject(cfg) {
 			return fmt.Errorf("rename the existing project %q before working with default tasks", "default")
@@ -36,7 +41,7 @@ func (s *Session) showWorkProject(args []string) (Result, error) {
 	if _, err := resolve(args[0], []string{"task"}); err != nil {
 		return Result{}, err
 	}
-	cfg := s.runtime.Running()
+	cfg := s.visible(s.runtime.Running())
 	if len(args) >= 2 && matchesKeyword(args[1], "status") {
 		return showTasks(cfg, args[2:], s.name, s.principal)
 	}

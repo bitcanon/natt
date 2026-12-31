@@ -273,8 +273,9 @@ func TestSSHServerSessions(t *testing.T) {
 	cfg.Version = "test"
 	cfg.Users = []model.User{
 		{Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: adminHash},
-		{Name: "reader", Privilege: model.PrivilegeReadOnly, PasswordHash: readerHash, SSHKeys: []string{key}},
+		{Name: "reader", Privilege: model.PrivilegeReadOnly, PasswordHash: readerHash, SSHKeys: []string{key}, AccessGroups: []string{"VIEW"}},
 	}
+	cfg.AccessLists = []model.AccessList{{Name: "VIEW", Entries: []model.AccessEntry{{Seq: 10, Permit: true, Project: model.AnyProject, ReadOnly: true}}}}
 	store := storage.File{Path: filepath.Join(t.TempDir(), "startup.config")}
 	if err := store.Save(cfg); err != nil {
 		t.Fatal(err)

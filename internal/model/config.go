@@ -17,6 +17,7 @@ type Config struct {
 	Tags              []Tag
 	Tasks             []Task
 	Users             []User
+	AccessLists       []AccessList
 	NextTaskID        int
 }
 
@@ -37,12 +38,17 @@ func (c Config) Clone() Config {
 	copy.Tags = append([]Tag(nil), c.Tags...)
 	copy.Tasks = append([]Task(nil), c.Tasks...)
 	copy.Users = append([]User(nil), c.Users...)
+	copy.AccessLists = append([]AccessList(nil), c.AccessLists...)
 	for i := range copy.Tasks {
 		copy.Tasks[i].Tags = append([]string(nil), c.Tasks[i].Tags...)
 		copy.Tasks[i].Notes = append([]string(nil), c.Tasks[i].Notes...)
 	}
 	for i := range copy.Users {
 		copy.Users[i].SSHKeys = append([]string(nil), c.Users[i].SSHKeys...)
+		copy.Users[i].AccessGroups = append([]string(nil), c.Users[i].AccessGroups...)
+	}
+	for i := range copy.AccessLists {
+		copy.AccessLists[i].Entries = append([]AccessEntry(nil), c.AccessLists[i].Entries...)
 	}
 	return copy
 }
@@ -94,5 +100,22 @@ func (c *Config) Normalize() {
 			c.Users[i].SSHKeys = nil
 		}
 		sort.Strings(c.Users[i].SSHKeys)
+		if len(c.Users[i].AccessGroups) == 0 {
+			c.Users[i].AccessGroups = nil
+		}
+	}
+	if len(c.AccessLists) == 0 {
+		c.AccessLists = nil
+	}
+	sort.Slice(c.AccessLists, func(i, j int) bool {
+		return strings.ToLower(c.AccessLists[i].Name) < strings.ToLower(c.AccessLists[j].Name)
+	})
+	for i := range c.AccessLists {
+		if len(c.AccessLists[i].Entries) == 0 {
+			c.AccessLists[i].Entries = nil
+		}
+		sort.Slice(c.AccessLists[i].Entries, func(a, b int) bool {
+			return c.AccessLists[i].Entries[a].Seq < c.AccessLists[i].Entries[b].Seq
+		})
 	}
 }
