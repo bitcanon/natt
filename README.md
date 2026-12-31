@@ -56,6 +56,24 @@ Use the status and summary views to list available resources.
 Application help and usage texts are maintained in
 `internal/interpreter/help_text.go`.
 
+## Project details
+
+Administrators can set `owner <user>`, `priority low|normal|high`,
+`due <YYYY-MM-DD>`, and `url <http-or-https-url>` in project configuration
+or project work mode. The owner must be an existing user who can work on
+tasks. Use `no owner`, `no priority`, `no due`, or `no url` to clear these
+settings; priority then defaults to normal.
+
+`show project <name>` and `show` in a project display its details, a
+progress bar calculated from its completed and total tasks, and a table of
+all associated tasks, including completed tasks. The compact table shows each
+task's ID, status, priority, due date, assignee, and title. A project with no tasks
+displays an empty bar and `no tasks`. The implicit default project's work-mode
+`show` displays progress and tasks for unassigned tasks. Bar segments are
+rounded to the nearest block, with one remaining until all tasks are complete.
+Existing flash themes are not overwritten on upgrade; add the new
+`project-progress-*` roles to an existing theme to color the progress bar.
+
 ## Project access lists
 
 Administrators control which projects other users can reach with access
@@ -317,6 +335,11 @@ Values can be `#RRGGBB`, a basic color (`black`, `red`, `green`, `yellow`,
 - `project-name`: Project name
 - `project-description`: Project description
 - `project-color`: Project color value
+- `project-owner`: Project owner
+- `project-url`: Project URL
+- `project-progress-done`: Completed portion of a project progress bar
+- `project-progress-remaining`: Remaining portion of a project progress bar
+- `project-progress-text`: Project progress summary
 - `tag-name`: Tag name
 - `tag-description`: Tag description
 - `task-id`: Task number
@@ -455,8 +478,8 @@ Inside project, tag, task, user, or access-list configuration mode, `show`
 displays the current item without leaving the mode, including unsaved changes.
 User credentials follow the same redaction rules as `show running-config`.
 In project mode, use `sh` for `show` or `st` for `status`; `s` is ambiguous.
-Project details also show administrators which users have effective read/write
-or read-only access. This user-access information is hidden from non-admins.
+Project details show all viewers the users with effective access. Administrators
+also see whether each user's access is read/write or read-only.
 
 Other show commands include `show`, `show version`, `show status`,
 `show project status [filter]`, `show project <name>`,

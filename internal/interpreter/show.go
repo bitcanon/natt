@@ -37,6 +37,7 @@ func (s *Session) show(args []string) (Result, error) {
 	if command == "access-list" {
 		return s.showAccessLists(cfg, args[1:])
 	}
+	membershipCfg := cfg
 	cfg = s.visible(cfg)
 	switch command {
 	case "logging":
@@ -90,7 +91,7 @@ func (s *Session) show(args []string) (Result, error) {
 		}
 		for _, project := range cfg.Projects {
 			if strings.EqualFold(project.Name, args[1]) {
-				return showProject(cfg, project, !s.readOnly()), nil
+				return showProject(cfg, membershipCfg, project, !s.readOnly()), nil
 			}
 		}
 		return Result{}, fmt.Errorf("project %q not found", args[1])
@@ -144,20 +145,83 @@ func (s *Session) show(args []string) (Result, error) {
 	return Result{}, fmt.Errorf("unknown show command %q", command)
 }
 
-func showProject(cfg model.Config, project model.Project, includeUsers bool) Result {
+func showProject(cfg, membershipCfg model.Config, project model.Project, includeAccess bool) Result {
 	var out outputBuilder
+	tasks := projectOverviewTasks(cfg, project.Name)
 	out.field("Project: ", project.Name, model.RoleProjectName)
 	out.WriteByte('\n')
 	out.field("Description: ", project.Description, model.RoleProjectDescription)
 	out.field("Status:      ", string(project.Status), statusRole(string(project.Status)))
 	out.field("Color:       ", project.Color, model.RoleProjectColor)
-	if includeUsers {
-		writeProjectUsers(&out, cfg, project.Name)
+	out.field("Owner:       ", dash(project.Owner), model.RoleProjectOwner)
+	priority := project.Priority
+	if priority == "" {
+		priority = model.PriorityNormal
 	}
+	out.field("Priority:    ", string(priority), priorityRole(string(priority)))
+	out.field("Due:         ", dash(project.Due), dueDateRole(project.Due, time.Now()))
+	out.field("URL:         ", dash(project.URL), model.RoleProjectURL)
+	writeProjectProgress(&out, tasks)
+	writeProjectUsers(&out, membershipCfg, project.Name, includeAccess)
+	writeProjectTasks(&out, tasks)
 	return out.result()
 }
 
-func writeProjectUsers(out *outputBuilder, cfg model.Config, project string) {
+func projectOverviewTasks(cfg model.Config, project string) []model.Task {
+	var tasks []model.Task
+	for _, task := range cfg.Tasks {
+		if strings.EqualFold(task.Project, project) {
+			tasks = append(tasks, task)
+		}
+	}
+	return tasks
+}
+
+func writeProjectProgress(out *outputBuilder, tasks []model.Task) {
+	total, completed := len(tasks), 0
+	for _, task := range tasks {
+		if task.Status == model.TaskCompleted {
+			completed++
+		}
+	}
+	const width = 20
+	filled := 0
+	if total > 0 {
+		filled = (completed*width + total/2) / total
+		if completed < total && filled == width {
+			filled--
+		}
+	}
+	out.styled("Progress:", model.RoleShowFieldName)
+	out.WriteString("    ")
+	out.styled(strings.Repeat("█", filled), model.RoleProjectProgressDone)
+	out.styled(strings.Repeat("░", width-filled), model.RoleProjectProgressLeft)
+	out.WriteString("  ")
+	if total == 0 {
+		out.styled("no tasks", model.RoleProjectProgressText)
+	} else {
+		out.styled(fmt.Sprintf("%d%%", completed*100/total), model.RoleProjectProgressText)
+	}
+	out.WriteByte('\n')
+	if total > 0 {
+		out.WriteString("             ")
+		out.styled(fmt.Sprintf("%d completed · %d remaining", completed, total-completed), model.RoleProjectProgressText)
+		out.WriteByte('\n')
+	}
+}
+
+func writeProjectTasks(out *outputBuilder, tasks []model.Task) {
+	out.WriteByte('\n')
+	if len(tasks) == 0 {
+		out.field("Tasks: ", "-", "")
+		return
+	}
+	out.styled("Tasks:", model.RoleShowFieldName)
+	out.WriteByte('\n')
+	out.appendResult(formatTaskTable(tasks, true, false))
+}
+
+func writeProjectUsers(out *outputBuilder, cfg model.Config, project string, includeAccess bool) {
 	out.styled("Users:", model.RoleShowFieldName)
 	out.WriteString("       ")
 	count := 0
@@ -171,13 +235,15 @@ func writeProjectUsers(out *outputBuilder, cfg model.Config, project string) {
 			out.WriteString(", ")
 		}
 		out.styled(user.Name, model.RoleShowClientUser)
-		out.WriteString(" (")
-		if access == auth.AccessRead {
-			out.styled("read-only", model.RoleMessageWarning)
-		} else {
-			out.styled("read/write", model.RoleMessageSuccess)
+		if includeAccess {
+			out.WriteString(" (")
+			if access == auth.AccessRead {
+				out.styled("read-only", model.RoleMessageWarning)
+			} else {
+				out.styled("read/write", model.RoleMessageSuccess)
+			}
+			out.WriteByte(')')
 		}
-		out.WriteByte(')')
 		count++
 	}
 	if count == 0 {
@@ -202,15 +268,17 @@ func (s *Session) showCurrentProject() (Result, error) {
 		}
 		var out outputBuilder
 		out.field("Project: ", "default", model.RoleProjectName)
-		if !s.readOnly() {
-			writeProjectUsers(&out, cfg, "default")
-		}
+		tasks := projectOverviewTasks(s.visible(cfg), "")
+		writeProjectProgress(&out, tasks)
+		writeProjectUsers(&out, cfg, "default", !s.readOnly())
+		writeProjectTasks(&out, tasks)
 		return out.result(), nil
 	}
+	membershipCfg := cfg
 	cfg = s.visible(cfg)
 	for _, project := range cfg.Projects {
 		if strings.EqualFold(project.Name, s.name) {
-			return showProject(cfg, project, !s.readOnly()), nil
+			return showProject(cfg, membershipCfg, project, !s.readOnly()), nil
 		}
 	}
 	return Result{}, fmt.Errorf("project %q not found", s.name)

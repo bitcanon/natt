@@ -17,6 +17,11 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Fatalf("missing config: %#v, %v", cfg, err)
 	}
 	cfg := model.Config{Version: "v1", Hostname: "ROUTER", Projects: []model.Project{{Name: "home", Status: model.ProjectActive, Description: "test"}}, Tags: []model.Tag{{Name: "network"}}}
+	cfg.Users = []model.User{{Name: "alice", Privilege: model.PrivilegeUser}}
+	cfg.Projects[0].Owner = "alice"
+	cfg.Projects[0].Priority = model.PriorityHigh
+	cfg.Projects[0].Due = "2028-02-29"
+	cfg.Projects[0].URL = "https://example.com/project"
 	cfg.Theme = "flash:themes/natt.theme"
 	cfg.Normalize()
 	if err := store.Save(cfg); err != nil {
@@ -42,6 +47,16 @@ func TestSaveAndLoad(t *testing.T) {
 	bad.Projects[0].Status = "invalid"
 	if err := store.Save(bad); err == nil {
 		t.Fatal("invalid configuration saved")
+	}
+	for _, invalid := range []model.Config{
+		func() model.Config { c := cfg.Clone(); c.Projects[0].Owner = "missing"; return c }(),
+		func() model.Config { c := cfg.Clone(); c.Projects[0].Priority = "urgent"; return c }(),
+		func() model.Config { c := cfg.Clone(); c.Projects[0].Due = "2027-02-29"; return c }(),
+		func() model.Config { c := cfg.Clone(); c.Projects[0].URL = "invalid"; return c }(),
+	} {
+		if err := store.Save(invalid); err == nil {
+			t.Fatal("invalid project properties were saved")
+		}
 	}
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != string(before) {

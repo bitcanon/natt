@@ -28,6 +28,13 @@ func validTaskDate(value string) bool {
 	return err == nil && date.Format("2006-01-02") == value
 }
 
+func validHTTPURL(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && parsed.Hostname() != "" &&
+		(strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")) &&
+		!strings.ContainsAny(value, " \t\r\n")
+}
+
 func noteNumber(value string) (int, error) {
 	if value == "" || strings.Trim(value, "0123456789") != "" {
 		return 0, fmt.Errorf("invalid note line %q", value)
@@ -272,8 +279,7 @@ func (s *Session) configureTask(words []string) error {
 			}
 			task.CompletedDate = value
 		case "url":
-			parsed, err := url.Parse(value)
-			if err != nil || parsed.Hostname() == "" || !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") || strings.ContainsAny(value, " \t\r\n") {
+			if !validHTTPURL(value) {
 				return fmt.Errorf("invalid URL %q; expected an HTTP or HTTPS URL", value)
 			}
 			task.URL = value

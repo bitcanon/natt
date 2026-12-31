@@ -341,3 +341,64 @@ func TestAccessListOutputColorSpans(t *testing.T) {
 	execute(t, s, "conf t", "access-list TEAM")
 	check("show")
 }
+
+func TestProjectProgressColorSpans(t *testing.T) {
+	project := model.Project{Name: "café", Status: model.ProjectActive, Owner: "Alice", Priority: model.PriorityHigh, Due: "2099-01-01", URL: "https://example.com"}
+	cfg := model.Default()
+	cfg.Tasks = []model.Task{
+		{Project: "CAFÉ", Status: model.TaskCompleted},
+		{Project: "café", Status: model.TaskPending},
+	}
+	result := showProject(cfg, cfg, project, false)
+	if strings.Contains(result.Output, "\x1b") {
+		t.Fatal("plain output contains ANSI escapes")
+	}
+	want := map[string]string{
+		model.RoleProjectOwner:        "Alice",
+		model.RoleProjectURL:          "https://example.com",
+		model.RolePriorityHigh:        "high",
+		model.RoleDueFuture:           "2099-01-01",
+		model.RoleProjectProgressDone: "██████████",
+		model.RoleProjectProgressLeft: "░░░░░░░░░░",
+		model.RoleProjectProgressText: "50%1 completed · 1 remaining",
+	}
+	found := map[string]string{}
+	last := 0
+	for _, span := range result.Spans {
+		if span.Start < last || span.End > len(result.Output) || span.Start >= span.End {
+			t.Fatalf("invalid span: %+v", span)
+		}
+		if _, ok := want[span.Role]; ok {
+			found[span.Role] += result.Output[span.Start:span.End]
+		}
+		last = span.End
+	}
+	if !reflect.DeepEqual(found, want) {
+		t.Fatalf("styled text = %v, want %v", found, want)
+	}
+	cfg.Tasks = append(cfg.Tasks, model.Task{Project: "café", Status: model.TaskPending})
+	result = showProject(cfg, cfg, project, false)
+	if !strings.Contains(result.Output, strings.Repeat("█", 7)+strings.Repeat("░", 13)+"  33%\n             1 completed · 2 remaining") {
+		t.Fatalf("fractional progress: %q", result.Output)
+	}
+	cfg.Tasks = append(cfg.Tasks,
+		model.Task{Project: "café", Status: model.TaskCompleted},
+		model.Task{Project: "café", Status: model.TaskPending},
+		model.Task{Project: "café", Status: model.TaskPending},
+		model.Task{Project: "café", Status: model.TaskPending},
+		model.Task{Project: "café", Status: model.TaskPending})
+	result = showProject(cfg, cfg, project, false)
+	if !strings.Contains(result.Output, "█████░░░░░░░░░░░░░░░  25%\n             2 completed · 6 remaining") {
+		t.Fatalf("quarter progress: %q", result.Output)
+	}
+	tasks := make([]model.Task, 200)
+	for i := range tasks {
+		tasks[i].Status = model.TaskCompleted
+	}
+	tasks[199].Status = model.TaskPending
+	var progress outputBuilder
+	writeProjectProgress(&progress, tasks)
+	if got := progress.String(); !strings.Contains(got, "███████████████████░  99%\n") {
+		t.Fatalf("almost-complete progress: %q", got)
+	}
+}

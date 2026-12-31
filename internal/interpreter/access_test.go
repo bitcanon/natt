@@ -266,20 +266,61 @@ func TestProjectDetailsShowAuthorizedUsers(t *testing.T) {
 	}
 }
 
-func TestProjectDetailsHideUsersFromNonAdmins(t *testing.T) {
+func TestProjectDetailsShowMembersToAllUsers(t *testing.T) {
 	r := accessRuntime(t)
-	for _, name := range []string{"anna", "admin"} {
+	execute(t, New(r, "v1"), "conf t", "user viewer", "privilege read-only", "access-group TEAM", "end")
+	for _, name := range []string{"anna", "viewer", "admin"} {
 		s := remoteSession(t, r, name)
 		result, err := s.Execute("show project web")
-		if err != nil || (name == "admin") != strings.Contains(result.Output, "Users:") {
+		want := "Users:       admin, anna, viewer\n"
+		if name == "admin" {
+			want = "Users:       admin (read/write), anna (read/write), viewer (read-only)\n"
+		}
+		if err != nil || !strings.Contains(result.Output, want) ||
+			strings.Contains(result.Output, "bob") ||
+			name != "admin" && (strings.Contains(result.Output, "read-only") || strings.Contains(result.Output, "read/write")) {
 			t.Fatalf("%s project details = %q, %v", name, result.Output, err)
 		}
 		if name == "anna" {
 			execute(t, s, "use project web")
 			result, err = s.Execute("show")
-			if err != nil || strings.Contains(result.Output, "Users:") {
+			if err != nil || !strings.Contains(result.Output, want) {
 				t.Fatalf("non-admin work project details = %q, %v", result.Output, err)
 			}
+			execute(t, s, "end", "use project default")
+			result, err = s.Execute("show")
+			if err != nil || !strings.Contains(result.Output, "Users:       admin, anna, bob, viewer\n") {
+				t.Fatalf("default project members = %q, %v", result.Output, err)
+			}
+		}
+	}
+}
+
+func TestProjectPropertiesRespectAccess(t *testing.T) {
+	r := accessRuntime(t)
+	if err := r.Update(func(cfg *model.Config) error {
+		cfg.Tasks = []model.Task{
+			{ID: 1, Title: "web task", Project: "web", Status: model.TaskCompleted, Priority: model.PriorityNormal},
+			{ID: 2, Title: "secret task", Project: "secret", Status: model.TaskPending, Priority: model.PriorityNormal},
+		}
+		cfg.NextTaskID = 3
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := remoteSession(t, r, "anna")
+	result, err := s.Execute("show project web")
+	if err != nil || !strings.Contains(result.Output, "100%") || !strings.Contains(result.Output, "web task") ||
+		strings.Contains(result.Output, "secret task") || !strings.Contains(result.Output, "Users:       admin, anna\n") {
+		t.Fatalf("accessible project: %q, %v", result.Output, err)
+	}
+	if _, err := s.Execute("show project secret"); err == nil {
+		t.Fatal("inaccessible project details were visible")
+	}
+	execute(t, s, "use project web")
+	for _, line := range []string{"owner anna", "priority high", "due 2028-01-01", "url https://example.com", "no owner"} {
+		if _, err := s.Execute(line); err == nil {
+			t.Errorf("non-admin could execute %q", line)
 		}
 	}
 }

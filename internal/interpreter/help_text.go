@@ -68,7 +68,14 @@ var projectStatusChoices = []Completion{
 	{"archived", "Set the project status to archived"},
 }
 var removeResourceChoices = []Completion{{"project", "Delete a project"}, {"tag", "Delete a tag"}, {"task", "Delete a task"}, {"access-list", "Delete an access list"}, {"user", "Delete a user"}}
-var removeProjectFieldChoices = []Completion{{"description", "Remove the description"}, {"color", "Remove the color"}}
+var removeProjectFieldChoices = []Completion{
+	{"description", "Remove the description"},
+	{"color", "Remove the color"},
+	{"owner", "Remove the project owner"},
+	{"priority", "Reset priority to normal"},
+	{"due", "Remove the due date"},
+	{"url", "Remove the project URL"},
+}
 var removeTagFieldChoices = []Completion{{"description", "Remove the description"}}
 var projectStatusFilterChoices = []Completion{
 	{"active", "show active projects"},
@@ -88,6 +95,11 @@ var taskPriorityChoices = []Completion{
 	{"low", "Set the task priority to low"},
 	{"normal", "Set the task priority to normal"},
 	{"high", "Set the task priority to high"},
+}
+var projectPriorityChoices = []Completion{
+	{"low", "Set the project priority to low"},
+	{"normal", "Set the project priority to normal"},
+	{"high", "Set the project priority to high"},
 }
 var taskStatusFilterChoices = []Completion{
 	{"all", "Show all tasks"},

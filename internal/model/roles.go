@@ -79,33 +79,38 @@ const (
 	RoleShowClientCurrent = "show-client-current"
 
 	// Projects, tags and tasks
-	RoleProjectName        = "project-name"
-	RoleProjectDescription = "project-description"
-	RoleProjectColor       = "project-color"
-	RoleTagName            = "tag-name"
-	RoleTagDescription     = "tag-description"
-	RoleTaskID             = "task-id"
-	RoleTaskTitle          = "task-title"
-	RoleTaskProject        = "task-project"
-	RoleTaskOwner          = "task-owner"
-	RoleTaskAssignee       = "task-assignee"
-	RoleTaskCompletedDate  = "task-completed-date"
-	RoleTaskURL            = "task-url"
-	RoleTaskTicketID       = "task-ticket-id"
-	RoleTaskTags           = "task-tags"
-	RoleTaskNoteNumber     = "task-note-number"
-	RoleTaskNoteText       = "task-note-text"
-	RoleStatusActive       = "status-active"
-	RoleStatusArchived     = "status-archived"
-	RoleStatusCompleted    = "status-completed"
-	RoleStatusInProgress   = "status-in-progress"
-	RoleStatusPending      = "status-pending"
-	RolePriorityHigh       = "priority-high"
-	RolePriorityNormal     = "priority-normal"
-	RolePriorityLow        = "priority-low"
-	RoleDueOverdue         = "due-overdue"
-	RoleDueToday           = "due-today"
-	RoleDueFuture          = "due-future"
+	RoleProjectName         = "project-name"
+	RoleProjectDescription  = "project-description"
+	RoleProjectColor        = "project-color"
+	RoleProjectOwner        = "project-owner"
+	RoleProjectURL          = "project-url"
+	RoleProjectProgressDone = "project-progress-done"
+	RoleProjectProgressLeft = "project-progress-remaining"
+	RoleProjectProgressText = "project-progress-text"
+	RoleTagName             = "tag-name"
+	RoleTagDescription      = "tag-description"
+	RoleTaskID              = "task-id"
+	RoleTaskTitle           = "task-title"
+	RoleTaskProject         = "task-project"
+	RoleTaskOwner           = "task-owner"
+	RoleTaskAssignee        = "task-assignee"
+	RoleTaskCompletedDate   = "task-completed-date"
+	RoleTaskURL             = "task-url"
+	RoleTaskTicketID        = "task-ticket-id"
+	RoleTaskTags            = "task-tags"
+	RoleTaskNoteNumber      = "task-note-number"
+	RoleTaskNoteText        = "task-note-text"
+	RoleStatusActive        = "status-active"
+	RoleStatusArchived      = "status-archived"
+	RoleStatusCompleted     = "status-completed"
+	RoleStatusInProgress    = "status-in-progress"
+	RoleStatusPending       = "status-pending"
+	RolePriorityHigh        = "priority-high"
+	RolePriorityNormal      = "priority-normal"
+	RolePriorityLow         = "priority-low"
+	RoleDueOverdue          = "due-overdue"
+	RoleDueToday            = "due-today"
+	RoleDueFuture           = "due-future"
 
 	// show running-config, show startup-config and more
 	RoleConfigHeader    = "config-header"
@@ -229,6 +234,11 @@ var roleGroups = []RoleGroup{
 		{RoleProjectName, "Project name"},
 		{RoleProjectDescription, "Project description"},
 		{RoleProjectColor, "Project color value"},
+		{RoleProjectOwner, "Project owner"},
+		{RoleProjectURL, "Project URL"},
+		{RoleProjectProgressDone, "Completed portion of a project progress bar"},
+		{RoleProjectProgressLeft, "Remaining portion of a project progress bar"},
+		{RoleProjectProgressText, "Project progress summary"},
 		{RoleTagName, "Tag name"},
 		{RoleTagDescription, "Tag description"},
 		{RoleTaskID, "Task number"},

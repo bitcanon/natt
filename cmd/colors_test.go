@@ -104,6 +104,34 @@ func TestAccessListShowColors(t *testing.T) {
 	}
 }
 
+func TestProjectProgressRendering(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "web", Status: model.ProjectActive}}
+	cfg.Tasks = []model.Task{
+		{ID: 1, Project: "web", Status: model.TaskCompleted},
+		{ID: 2, Project: "web", Status: model.TaskPending},
+	}
+	state := nruntime.New(cfg)
+	state.SetTheme("", map[string]string{
+		model.RoleProjectProgressDone: "green", model.RoleProjectProgressLeft: "blue",
+		model.RoleProjectProgressText: "yellow",
+	})
+	session := interpreter.New(state, "v1")
+	result, err := session.Execute("show project web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	colored := renderSpans(result.Output, result.Spans, session.Colors(), colorprofile.ANSI)
+	if !strings.Contains(colored, "\x1b[32m██████████\x1b[0m\x1b[34m░░░░░░░░░░\x1b[0m") ||
+		!strings.Contains(colored, "\x1b[33m50%\x1b[0m") ||
+		!strings.Contains(colored, "\x1b[33m1 completed · 1 remaining\x1b[0m") || ansi.Strip(colored) != result.Output {
+		t.Fatalf("colored progress = %q", colored)
+	}
+	if got := renderSpans(result.Output, result.Spans, session.Colors(), colorprofile.NoTTY); got != result.Output {
+		t.Fatalf("colorless progress = %q", got)
+	}
+}
+
 func TestCustomFlashListingColors(t *testing.T) {
 	flash := testThemeFlash(t)
 	filename := filepath.Join(flash.Directory, "backup.config")

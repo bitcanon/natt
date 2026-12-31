@@ -120,6 +120,13 @@ func statusChoices(s *Session) []Completion {
 	return projectStatusChoices
 }
 
+func priorityChoices(s *Session) []Completion {
+	if s.mode == projectMode || s.mode == workProjectMode {
+		return projectPriorityChoices
+	}
+	return taskPriorityChoices
+}
+
 var (
 	aclListGrammar = &commandGrammar{
 		usage: usageAccessList, argumentHelp: true,
@@ -202,14 +209,14 @@ var commandDefinitions = []commandDefinition{
 	{name: "ssh", description: "Configure the SSH server", admin: modeConfig},
 	{name: "logging", description: "Configure event logging", admin: modeConfig},
 	{name: "title", description: "Set the task title", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "title"), true, true, false, nil)},
-	{name: "priority", description: "Set the task priority", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "priority"), false, false, false, func(*Session) []Completion { return taskPriorityChoices })},
-	{name: "due", description: "Set the due date", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(usageDue, true, false, false, nil)},
+	{name: "priority", description: "Set the task priority", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "priority"), false, false, false, priorityChoices)},
+	{name: "due", description: "Set the due date", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(usageDue, true, false, false, nil)},
 	{name: "completed-date", description: "Set the completion date", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(usageCompletedDate, true, false, false, nil)},
-	{name: "url", description: "Set the task URL", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "url"), true, false, false, nil)},
+	{name: "url", description: "Set the task URL", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "url"), true, false, false, nil)},
 	{name: "ticket-id", description: "Set the ticket ID", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "ticket-id"), true, false, false, nil)},
 	{name: "notes", description: "Set the task notes", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask},
 	{name: "assign", description: "Assign the task to a user", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "assign"), false, false, false, namedResources("user", "Select this user"))},
-	{name: "owner", description: "Set the task owner", admin: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "owner"), false, false, false, namedResources("user", "Select this user"))},
+	{name: "owner", description: "Set the task owner", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "owner"), false, false, false, namedResources("user", "Select this user"))},
 }
 
 func commandByName(name string) *commandDefinition {
@@ -244,7 +251,8 @@ func (s *Session) availableCommands() []*commandDefinition {
 			}
 		}
 		if role == model.PrivilegeAdmin && s.mode == workProjectMode && strings.EqualFold(s.name, "default") &&
-			(command.name == "description" || command.name == "status" || command.name == "color" || command.name == "no") {
+			(command.name == "description" || command.name == "status" || command.name == "color" || command.name == "no" ||
+				command.name == "owner" || command.name == "priority" || command.name == "due" || command.name == "url") {
 			continue
 		}
 		available = append(available, command)
@@ -275,6 +283,16 @@ func (s *Session) commandDescription(name string) string {
 	}
 	if name == "color" && s.mode == configMode {
 		return "Preview a shared temporary color"
+	}
+	if s.mode == projectMode || s.mode == workProjectMode {
+		switch name {
+		case "owner":
+			return "Set the project owner"
+		case "priority":
+			return "Set the project priority"
+		case "url":
+			return "Set the project URL"
+		}
 	}
 	if name == "task" && s.mode == workProjectMode {
 		return workTaskDescription

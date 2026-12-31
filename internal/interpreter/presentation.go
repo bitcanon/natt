@@ -62,6 +62,16 @@ func (b *outputBuilder) result() Result {
 	return Result{Output: b.String(), Spans: b.spans}
 }
 
+func (b *outputBuilder) appendResult(result Result) {
+	start := b.Len()
+	b.WriteString(result.Output)
+	for _, span := range result.Spans {
+		span.Start += start
+		span.End += start
+		b.spans = append(b.spans, span)
+	}
+}
+
 func messageResult(text, role string) Result {
 	var out outputBuilder
 	out.styled(text, role)
@@ -111,11 +121,18 @@ func dueRole(task model.Task, now time.Time) string {
 		}
 		return model.RoleDueOverdue
 	}
+	return dueDateRole(task.Due, now)
+}
+
+func dueDateRole(due string, now time.Time) string {
+	if !validTaskDate(due) {
+		return ""
+	}
 	today := now.Format("2006-01-02")
 	switch {
-	case task.Due < today:
+	case due < today:
 		return model.RoleDueOverdue
-	case task.Due == today:
+	case due == today:
 		return model.RoleDueToday
 	default:
 		return model.RoleDueFuture

@@ -25,15 +25,15 @@ func TestCommandAvailability(t *testing.T) {
 	}{
 		{"admin exec", "", "", execMode, false, "chat configure copy delete dir end exit more quit reload show use write"},
 		{"admin config", "", "", configMode, false, "access-list chat color do end exit hostname infobar logging no project rename ssh tag task theme user"},
-		{"admin project", "", "", projectMode, false, "chat color description do end exit no show status"},
+		{"admin project", "", "", projectMode, false, "chat color description do due end exit no owner priority show status url"},
 		{"admin tag", "", "", tagMode, false, "chat description do end exit no show"},
 		{"admin user-mode", "", "", userMode, false, "access-group chat do end exit infobar no password privilege show ssh-key theme"},
 		{"admin acl", "", "", aclMode, false, "chat deny do end exit no permit remark show"},
 		{"admin task", "", "", taskMode, false, "assign chat completed-date do due end exit no notes owner priority project show status tag ticket-id title url"},
-		{"admin work project", "", "home", workProjectMode, false, "chat color description do end exit no show status task"},
+		{"admin work project", "", "home", workProjectMode, false, "chat color description do due end exit no owner priority show status task url"},
 		{"admin work task", "", "", workTaskMode, false, "assign chat completed-date do due end exit no notes owner priority project show status tag ticket-id title url"},
 		{"admin loading config", "", "", configMode, true, "access-list end exit hostname infobar logging no project rename ssh tag task theme user"},
-		{"admin loading project", "", "", projectMode, true, "color description end exit no status"},
+		{"admin loading project", "", "", projectMode, true, "color description due end exit no owner priority status url"},
 		{"admin loading acl", "", "", aclMode, true, "deny end exit no permit remark"},
 		{"admin default project", "", "default", workProjectMode, false, "chat do end exit show task"},
 		{"user exec", "user", "", execMode, false, "chat configure end exit quit show use"},
@@ -108,6 +108,11 @@ func TestConfiguredGrammarPreviewMatchesExecution(t *testing.T) {
 		{[]string{"conf t"}, "hostname invalid!", false},
 		{[]string{"conf t", "project web"}, "status archived", true},
 		{[]string{"conf t", "project web"}, "status unknown", false},
+		{[]string{"conf t", "project web"}, "priority high", true},
+		{[]string{"conf t", "project web"}, "priority urgent", false},
+		{[]string{"conf t", "project web"}, "due 2025-02-29", false},
+		{[]string{"conf t", "project web"}, "url https://example.com", true},
+		{[]string{"conf t", "project web"}, "owner missing", false},
 		{[]string{"conf t", "task new example"}, `title "new title"`, true},
 		{[]string{"conf t", "task new example"}, `title "unterminated`, false},
 		{[]string{"conf t", "task new example"}, "due 2025-02-29", false},
@@ -306,5 +311,33 @@ func TestShowCurrentItemsUnavailableDuringConfigLoad(t *testing.T) {
 		if _, err := ParseConfig(strings.NewReader("version v1\n" + text + "show\n!\nend\n")); err == nil {
 			t.Errorf("configuration accepted interactive show: %q", text)
 		}
+	}
+}
+
+func TestProjectPropertyCompletionAndHelp(t *testing.T) {
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "Alice", Privilege: model.PrivilegeUser}}
+	s := New(nruntime.New(cfg), "v1")
+	execute(t, s, "conf t", "project web")
+	if got := s.CompletionHelp("priority "); !reflect.DeepEqual(got, []Completion{
+		{"high", "Set the project priority to high"},
+		{"low", "Set the project priority to low"},
+		{"normal", "Set the project priority to normal"},
+	}) {
+		t.Fatalf("priority choices: %v", got)
+	}
+	if got := s.Complete("owner "); !reflect.DeepEqual(got, []string{"Alice"}) {
+		t.Fatalf("owner choices: %v", got)
+	}
+	for _, field := range []string{"owner", "priority", "due", "url"} {
+		if got := s.Complete("no " + field); !reflect.DeepEqual(got, []string{field}) {
+			t.Errorf("no %s choices: %v", field, got)
+		}
+	}
+	if got := s.CompletionUsage("due "); got != usageDue {
+		t.Fatalf("due usage: %q", got)
+	}
+	if got := s.ArgumentHelp("url "); !reflect.DeepEqual(got, []Completion{{"url", "Set the project URL"}}) {
+		t.Fatalf("url help: %v", got)
 	}
 }

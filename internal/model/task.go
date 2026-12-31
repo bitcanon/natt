@@ -9,7 +9,7 @@ const (
 	TaskCompleted  TaskStatus = "completed"
 )
 
-// TaskPriority is the priority of a task.
+// TaskPriority is the priority shared by tasks and projects.
 type TaskPriority string
 
 const (

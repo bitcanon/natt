@@ -234,6 +234,40 @@ func (s *Session) setField(field, value string) error {
 							p.Description = value
 						case "color":
 							p.Color = value
+						case "owner":
+							if value != "" {
+								user := auth.FindUser(*c, value)
+								if user == nil && !s.loading {
+									return fmt.Errorf("user %q not found", value)
+								}
+								if user != nil {
+									if !s.loading && user.Privilege == model.PrivilegeReadOnly {
+										return fmt.Errorf("user %q has read-only access and cannot own projects", user.Name)
+									}
+									value = user.Name
+								}
+							}
+							p.Owner = value
+						case "priority":
+							if value == "" {
+								p.Priority = ""
+								break
+							}
+							priority, err := resolve(value, []string{"low", "normal", "high"})
+							if err != nil {
+								return fmt.Errorf("invalid priority %q; expected low, normal, or high", value)
+							}
+							p.Priority = model.TaskPriority(priority)
+						case "due":
+							if value != "" && !validTaskDate(value) {
+								return fmt.Errorf("invalid due date %q; expected YYYY-MM-DD", value)
+							}
+							p.Due = value
+						case "url":
+							if value != "" && !validHTTPURL(value) {
+								return fmt.Errorf("invalid URL %q; expected an HTTP or HTTPS URL", value)
+							}
+							p.URL = value
 						case "status":
 							status, err := resolve(value, []string{"active", "completed", "archived"})
 							if err != nil {
@@ -300,6 +334,11 @@ func (s *Session) remove(words []string) error {
 								return fmt.Errorf("user %q owns or is assigned task %d; reassign it first", user.Name, task.ID)
 							}
 						}
+						for _, project := range cfg.Projects {
+							if strings.EqualFold(project.Owner, user.Name) {
+								return fmt.Errorf("user %q owns project %q; reassign it first", user.Name, project.Name)
+							}
+						}
 						cfg.Users = append(cfg.Users[:i], cfg.Users[i+1:]...)
 						return nil
 					}
@@ -340,7 +379,7 @@ func (s *Session) remove(words []string) error {
 	}
 	choices := []string{"description"}
 	if s.mode == projectMode || s.mode == workProjectMode {
-		choices = append(choices, "color")
+		choices = append(choices, "color", "owner", "priority", "due", "url")
 	}
 	if len(words) != 1 {
 		return fmt.Errorf(usageNoSetting)

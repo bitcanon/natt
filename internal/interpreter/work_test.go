@@ -300,7 +300,7 @@ func TestDefaultProjectWorkMode(t *testing.T) {
 	if err != nil || !strings.Contains(result.Output, "default task") || strings.Contains(result.Output, "other task") || !result.PageOutput {
 		t.Fatalf("default tasks: %q, %v", result.Output, err)
 	}
-	for _, command := range []string{"description forbidden", "status completed", "color blue", "no description", "task new forbidden"} {
+	for _, command := range []string{"description forbidden", "status completed", "color blue", "owner user", "priority high", "due 2028-01-01", "url https://example.com", "no description", "task new forbidden"} {
 		if _, err := s.Execute(command); err == nil {
 			t.Errorf("%q unexpectedly succeeded", command)
 		}
@@ -315,4 +315,115 @@ func TestDefaultProjectWorkMode(t *testing.T) {
 	if _, err := s.Execute("use project default"); err == nil || !strings.Contains(err.Error(), "rename") {
 		t.Fatal("legacy default project should require migration")
 	}
+}
+
+func TestProjectProgressFollowsTaskStatus(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "web", Status: model.ProjectActive}, {Name: "empty", Status: model.ProjectActive}, {Name: "other", Status: model.ProjectActive}}
+	cfg.Tasks = []model.Task{
+		{ID: 1, Title: "first", Project: "web", Status: model.TaskPending, Priority: model.PriorityNormal},
+		{ID: 2, Title: "second", Project: "WEB", Status: model.TaskPending, Priority: model.PriorityNormal},
+		{ID: 3, Title: "other", Project: "other", Status: model.TaskCompleted, Priority: model.PriorityNormal},
+		{ID: 4, Title: "default", Status: model.TaskPending, Priority: model.PriorityNormal},
+	}
+	cfg.NextTaskID = 5
+	s := New(nruntime.New(cfg), "v1")
+	check := func(command, expected string) {
+		t.Helper()
+		result, err := s.Execute(command)
+		if err != nil || !strings.Contains(result.Output, expected) {
+			t.Fatalf("%s: %q, %v; want %q", command, result.Output, err, expected)
+		}
+	}
+	check("show project empty", "░░░░░░░░░░░░░░░░░░░░  no tasks")
+	check("show project empty", "Tasks: -\n")
+	check("show project web", "░░░░░░░░░░░░░░░░░░░░  0%\n             0 completed · 2 remaining")
+	execute(t, s, "conf t", "task 1", "status completed", "end")
+	check("show project web", "██████████░░░░░░░░░░  50%\n             1 completed · 1 remaining")
+	overview, err := s.Execute("show project web")
+	if err != nil || !overview.PageOutput || !strings.Contains(overview.Output, "completed") ||
+		!strings.Contains(overview.Output, "pending") || !strings.Contains(overview.Output, "first") ||
+		!strings.Contains(overview.Output, "second") || strings.Contains(overview.Output, "other") ||
+		strings.Contains(overview.Output, "default") || !strings.Contains(overview.Output, "Total: 2 tasks") {
+		t.Fatalf("project task overview = %q, %v", overview.Output, err)
+	}
+	execute(t, s, "conf t", "task 2", "status completed", "end")
+	check("show project web", "████████████████████  100%\n             2 completed · 0 remaining")
+	execute(t, s, "conf t", "task 1", "status in-progress", "end")
+	check("show project web", "██████████░░░░░░░░░░  50%\n             1 completed · 1 remaining")
+	execute(t, s, "use project default")
+	check("show", "░░░░░░░░░░░░░░░░░░░░  0%\n             0 completed · 1 remaining")
+	overview, err = s.Execute("show")
+	if err != nil || !strings.Contains(overview.Output, "default") || strings.Contains(overview.Output, "first") ||
+		!strings.Contains(overview.Output, "Total: 1 tasks") {
+		t.Fatalf("default task overview = %q, %v", overview.Output, err)
+	}
+	execute(t, s, "task 4", "status completed", "exit")
+	check("show", "████████████████████  100%\n             1 completed · 0 remaining")
+}
+
+func TestProjectTaskOverviewColumns(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "networking", Status: model.ProjectActive}}
+	cfg.Tasks = []model.Task{
+		{ID: 7, Title: "Fix DNS", Project: "networking", Status: model.TaskInProgress, Priority: model.PriorityHigh, Due: "2099-01-05", Owner: "hidden-owner", Assignee: "Åsa"},
+		{ID: 8, Title: "Completed task", Project: "NETWORKING", Status: model.TaskCompleted, Priority: model.PriorityLow},
+		{ID: 9, Title: "Default task", Status: model.TaskPending, Priority: model.PriorityNormal},
+	}
+	cfg.NextTaskID = 10
+	s := New(nruntime.New(cfg), "v1")
+	result, err := s.Execute("show project networking")
+	header := "ID  STATUS      PRIORITY DUE        ASSIGNEE TITLE\n"
+	if err != nil || !strings.Contains(result.Output, header) ||
+		!strings.Contains(result.Output, "7   in-progress high     2099-01-05 Åsa      Fix DNS\n") ||
+		!strings.Contains(result.Output, "8   completed   low      -          -        Completed task\n") ||
+		strings.Contains(result.Output, "hidden-owner") || strings.Contains(result.Output, "Default task") {
+		t.Fatalf("compact project tasks = %q, %v", result.Output, err)
+	}
+	wantSpans := map[string]string{
+		"7": model.RoleTaskID, "in-progress": model.RoleStatusInProgress, "high": model.RolePriorityHigh,
+		"2099-01-05": model.RoleDueFuture, "Åsa": model.RoleTaskAssignee, "Fix DNS": model.RoleTaskTitle,
+	}
+	taskStart := strings.Index(result.Output, "Tasks:\n")
+	for _, span := range result.Spans {
+		if span.Start >= taskStart && span.Start >= 0 && span.End <= len(result.Output) {
+			text := result.Output[span.Start:span.End]
+			if role, ok := wantSpans[text]; ok && span.Role == role {
+				delete(wantSpans, text)
+			}
+		}
+	}
+	if len(wantSpans) != 0 {
+		t.Fatalf("missing compact task spans: %v", wantSpans)
+	}
+	full, err := s.Execute("show task status all")
+	if err != nil || !strings.Contains(full.Output, "PROJECT") || !strings.Contains(full.Output, "OWNER") ||
+		!strings.Contains(full.Output, "hidden-owner") || !strings.Contains(full.Output, "Default task") {
+		t.Fatalf("full task listing changed = %q, %v", full.Output, err)
+	}
+	execute(t, s, "use project default")
+	def, err := s.Execute("show")
+	if err != nil || !strings.Contains(def.Output, header) || !strings.Contains(def.Output, "Default task") ||
+		strings.Contains(def.Output, "Fix DNS") {
+		t.Fatalf("default project tasks = %q, %v", def.Output, err)
+	}
+}
+
+func TestProjectPropertyChangesRespectEditLocks(t *testing.T) {
+	cfg := model.Default()
+	cfg.Projects = []model.Project{{Name: "web", Status: model.ProjectActive}}
+	cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin}}
+	r := nruntime.New(cfg)
+	first, second := remoteSession(t, r, "admin"), remoteSession(t, r, "admin")
+	defer first.Close()
+	defer second.Close()
+	execute(t, first, "use project web", "priority high")
+	execute(t, second, "use project web")
+	for _, line := range []string{"owner admin", "priority low", "due 2028-01-01", "url https://example.com", "no priority"} {
+		if _, err := second.Execute(line); err == nil || !strings.Contains(err.Error(), "being edited") {
+			t.Errorf("%q did not respect lock: %v", line, err)
+		}
+	}
+	execute(t, first, "end")
+	execute(t, second, "priority low")
 }

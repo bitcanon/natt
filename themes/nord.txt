@@ -59,6 +59,11 @@ color show-client-current #a3be8c
 color project-name #a3be8c
 color project-description #81a1c1
 color project-color #81a1c1
+color project-owner #ebcb8b
+color project-url #81a1c1
+color project-progress-done #a3be8c
+color project-progress-remaining #4c566a
+color project-progress-text #ebcb8b
 color tag-name #81a1c1
 color tag-description #81a1c1
 color task-id #b48ead

@@ -205,7 +205,10 @@ func TestShowCurrentItem(t *testing.T) {
 			t.Fatal("show accepted extra arguments")
 		}
 	}
-	check("Project: Home Lab\n\nDescription: Updated project\nStatus:      active\nColor:       \nUsers:       -\n", "Show the current project")
+	check("Project: Home Lab\n\nDescription: Updated project\nStatus:      active\nColor:       \nOwner:       -\nPriority:    normal\nDue:         -\nURL:         -\n"+
+		"Progress:    ░░░░░░░░░░░░░░░░░░░░  0%\n             0 completed · 1 remaining\nUsers:       -\n\n"+
+		"Tasks:\nID  STATUS      PRIORITY DUE        ASSIGNEE TITLE\n--- ----------- -------- ---------- -------- --------------------------\n"+
+		"1   pending     normal   -          -        Original\n\nTotal: 1 tasks\n", "Show the current project")
 	execute(t, s, "exit", "task 1", "title Updated task", "priority high")
 	taskOutput := "Task: 1\n\nTitle:     Updated task\nStatus:    pending\nPriority:  high\nProject:   Home Lab\nDue:       -\nCompleted: -\nURL:       -\nTicket ID: -\nTags:      -\nNotes:     -\n"
 	check(taskOutput, "Show the current task")
@@ -764,5 +767,81 @@ func TestShowTagsTable(t *testing.T) {
 		"\nTotal: 2 tags\n"
 	if got := showTagSummary(tags).Output; got != want {
 		t.Fatalf("wide tag table:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestProjectPropertiesAndUserDeletion(t *testing.T) {
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "Alice", Privilege: model.PrivilegeUser}, {Name: "viewer", Privilege: model.PrivilegeReadOnly}}
+	r := nruntime.New(cfg)
+	s := New(r, "v1")
+	execute(t, s, "conf t", "project web", "owner ALICE", "priority high", "due 2028-02-29", "url https://example.com/project")
+
+	want := model.Project{Name: "web", Status: model.ProjectActive, Owner: "Alice", Priority: model.PriorityHigh, Due: "2028-02-29", URL: "https://example.com/project"}
+	if got := r.Running().Projects[0]; got != want {
+		t.Fatalf("project = %+v, want %+v", got, want)
+	}
+	checkShow := func(line string) {
+		t.Helper()
+		result, err := s.Execute(line)
+		if err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		for _, field := range []string{"Owner:       Alice", "Priority:    high", "Due:         2028-02-29", "URL:         https://example.com/project"} {
+			if !strings.Contains(result.Output, field) {
+				t.Errorf("%s missing %q: %q", line, field, result.Output)
+			}
+		}
+	}
+	checkShow("show")
+	for _, line := range []string{
+		"owner missing", "owner viewer", "priority urgent", "due 2027-02-29",
+		"url ftp://example.com", `url "https://example.com/a b"`, "url https://", "due 2028-02-29 extra",
+	} {
+		before := r.Running()
+		if _, err := s.Execute(line); err == nil || !reflect.DeepEqual(before, r.Running()) {
+			t.Errorf("%q accepted or changed configuration: %v", line, err)
+		}
+	}
+	execute(t, s, "end")
+	checkShow("show project web")
+	execute(t, s, "use project web")
+	checkShow("show")
+	execute(t, s, "end", "conf t")
+	if _, err := s.Execute("no user alice"); err == nil || !strings.Contains(err.Error(), "owns project") {
+		t.Fatalf("deleting project owner: %v", err)
+	}
+	execute(t, s, "end", "use project web", "no owner", "no priority", "no due", "no url")
+	if got := r.Running().Projects[0]; got.Owner != "" || got.Priority != "" || got.Due != "" || got.URL != "" {
+		t.Fatalf("fields were not cleared: %+v", got)
+	}
+	result, err := s.Execute("show")
+	if err != nil || !strings.Contains(result.Output, "Priority:    normal\n") {
+		t.Fatalf("default priority: %q, %v", result.Output, err)
+	}
+	execute(t, s, "owner Alice", "priority low", "due 2028-01-01", "url http://example.com", "no owner", "end", "conf t", "no user alice")
+}
+
+func TestProjectPropertiesConfigRoundTrip(t *testing.T) {
+	text := "version v1\nproject web\n owner ALICE\n priority high\n due 2028-02-29\n url \"https://example.com/path?q=1\"\n!\nuser Alice\n privilege user\n!\nend\n"
+	cfg, err := ParseConfig(strings.NewReader(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Projects[0]; got.Owner != "Alice" || got.Priority != model.PriorityHigh || got.Due != "2028-02-29" || got.URL != "https://example.com/path?q=1" {
+		t.Fatalf("parsed project: %+v", got)
+	}
+	roundTrip, err := ParseConfig(strings.NewReader(Format(cfg)))
+	if err != nil || !reflect.DeepEqual(roundTrip, cfg) {
+		t.Fatalf("round trip: %+v, %v", roundTrip, err)
+	}
+	legacy, err := ParseConfig(strings.NewReader("version v1\nproject legacy\n status active\n!\nend\n"))
+	if err != nil || legacy.Projects[0].Priority != "" || legacy.Projects[0].Owner != "" {
+		t.Fatalf("legacy project: %+v, %v", legacy, err)
+	}
+	for _, field := range []string{"owner missing", "priority urgent", "due 2027-02-29", "url ftp://example.com"} {
+		if _, err := ParseConfig(strings.NewReader("version v1\nproject web\n " + field + "\n!\nend\n")); err == nil {
+			t.Errorf("configuration accepted %q", field)
+		}
 	}
 }

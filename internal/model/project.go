@@ -15,4 +15,8 @@ type Project struct {
 	Description string
 	Status      ProjectStatus
 	Color       string
+	Owner       string
+	Priority    TaskPriority
+	Due         string
+	URL         string
 }

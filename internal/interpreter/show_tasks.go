@@ -125,9 +125,7 @@ func showTasks(cfg model.Config, args []string, projectScope, me string) (Result
 	for _, task := range cfg.Tasks {
 		multiUser = multiUser || task.Owner != "" || task.Assignee != ""
 	}
-	var rows [][]string
-	dueRoles := make(map[string]string)
-	now := time.Now()
+	var tasks []model.Task
 	for _, task := range cfg.Tasks {
 		if projectScope != "" && !strings.EqualFold(taskProject(task), projectScope) {
 			continue
@@ -157,42 +155,60 @@ func showTasks(cfg model.Config, args []string, projectScope, me string) (Result
 				continue
 			}
 		}
-		due := task.Due
-		if due == "" {
-			due = "-"
-		}
+		tasks = append(tasks, task)
+	}
+	return formatTaskTable(tasks, false, multiUser), nil
+}
+
+func formatTaskTable(tasks []model.Task, compact, multiUser bool) Result {
+	columns := []tableColumn{{"ID", 3}, {"STATUS", 11}, {"PRIORITY", 8}}
+	if !compact {
+		columns = append(columns, tableColumn{"PROJECT", 9})
+	}
+	columns = append(columns, tableColumn{"DUE", 10})
+	if !compact && multiUser {
+		columns = append(columns, tableColumn{"OWNER", 5}, tableColumn{"ASSIGNEE", 8})
+	} else if compact {
+		columns = append(columns, tableColumn{"ASSIGNEE", 8})
+	}
+	columns = append(columns, tableColumn{"TITLE", 26})
+
+	var rows [][]string
+	dueRoles := make(map[string]string)
+	now := time.Now()
+	for _, task := range tasks {
 		id := strconv.Itoa(task.ID)
-		row := []string{id, string(task.Status), string(task.Priority), taskProject(task), due}
-		if multiUser {
+		row := []string{id, string(task.Status), string(task.Priority)}
+		if !compact {
+			row = append(row, taskProject(task))
+		}
+		row = append(row, dash(task.Due))
+		if !compact && multiUser {
 			row = append(row, dash(task.Owner), dash(task.Assignee))
+		} else if compact {
+			row = append(row, dash(task.Assignee))
 		}
 		rows = append(rows, append(row, task.Title))
 		dueRoles[id] = dueRole(task, now)
 	}
-	columns := []tableColumn{{"ID", 3}, {"STATUS", 11}, {"PRIORITY", 8}, {"PROJECT", 9}, {"DUE", 10}}
-	if multiUser {
-		columns = append(columns, tableColumn{"OWNER", 5}, tableColumn{"ASSIGNEE", 8})
-	}
-	columns = append(columns, tableColumn{"TITLE", 26})
 	return formatTable(columns, rows, func(column int, row []string) string {
-		switch column {
-		case 0:
+		switch columns[column].name {
+		case "ID":
 			return model.RoleTaskID
-		case 1:
+		case "STATUS":
 			return statusRole(row[column])
-		case 2:
+		case "PRIORITY":
 			return priorityRole(row[column])
-		case 3:
+		case "PROJECT":
 			return model.RoleTaskProject
-		case 4:
+		case "DUE":
 			return dueRoles[row[0]]
-		}
-		if multiUser && column == 5 {
+		case "OWNER":
 			return model.RoleTaskOwner
-		}
-		if multiUser && column == 6 {
+		case "ASSIGNEE":
 			return model.RoleTaskAssignee
+		default:
+			return model.RoleTaskTitle
 		}
-		return model.RoleTaskTitle
-	}, "tasks"), nil
+	}, "tasks")
 }

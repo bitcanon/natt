@@ -494,13 +494,7 @@ func showProjectAccess(cfg model.Config, users []model.User) Result {
 					return model.RoleShowFieldValue
 				}
 			}, "projects")
-		start := out.Len()
-		out.WriteString(table.Output)
-		for _, span := range table.Spans {
-			span.Start += start
-			span.End += start
-			out.spans = append(out.spans, span)
-		}
+		out.appendResult(table)
 	}
 	return out.result()
 }

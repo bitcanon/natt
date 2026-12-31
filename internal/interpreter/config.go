@@ -162,6 +162,16 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 	if len(cfg.Tasks) > 0 && hasDefaultProject(cfg) {
 		return model.Config{}, fmt.Errorf("rename the existing project %q before loading tasks", "default")
 	}
+	for i := range cfg.Projects {
+		project := &cfg.Projects[i]
+		if project.Owner != "" {
+			user := auth.FindUser(cfg, project.Owner)
+			if user == nil {
+				return model.Config{}, fmt.Errorf("project %q references unknown user %q", project.Name, project.Owner)
+			}
+			project.Owner = user.Name
+		}
+	}
 	for _, task := range cfg.Tasks {
 		for _, name := range []string{task.Owner, task.Assignee} {
 			if name != "" && auth.FindUser(cfg, name) == nil {
@@ -248,6 +258,18 @@ func Format(cfg model.Config) string {
 		fmt.Fprintf(&out, " status %s\n", p.Status)
 		if p.Color != "" {
 			fmt.Fprintf(&out, " color %s\n", configWord(p.Color))
+		}
+		if p.Owner != "" {
+			fmt.Fprintf(&out, " owner %s\n", configWord(p.Owner))
+		}
+		if p.Priority != "" {
+			fmt.Fprintf(&out, " priority %s\n", p.Priority)
+		}
+		if p.Due != "" {
+			fmt.Fprintf(&out, " due %s\n", configWord(p.Due))
+		}
+		if p.URL != "" {
+			fmt.Fprintf(&out, " url %s\n", strconv.Quote(p.URL))
 		}
 		out.WriteString("!\n")
 	}
