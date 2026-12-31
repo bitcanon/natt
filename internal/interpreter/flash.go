@@ -368,7 +368,7 @@ func (s *Session) moreFlash(args []string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	result := configResult(content)
+	result := configResult(content, nil)
 	result.PageOutput = true
 	return result, nil
 }

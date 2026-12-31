@@ -165,6 +165,50 @@ func TestThemeCompletionAndInspection(t *testing.T) {
 	if err != nil || len(choices) < 2 {
 		t.Fatalf("theme listing completion = %v, %v", choices, err)
 	}
+	choices, err = session.FlashCompletion("theme flash:themes/mand")
+	if err != nil || len(choices) != 1 || choices[0].Value != "flash:themes/mandalorian.theme" {
+		t.Fatalf("Mandalorian theme completion = %v, %v", choices, err)
+	}
+	if _, err := session.Execute("theme flash:themes/mandalorian.theme"); err != nil ||
+		session.Colors().Color(model.RoleProjectProgressDone) == "" ||
+		session.Colors().Color(model.RoleMessageError) == "" {
+		t.Fatalf("select Mandalorian theme: %v", err)
+	}
+	colors := session.Colors()
+	idColor := colors.Color(model.RoleTaskID)
+	for _, role := range []string{model.RoleTaskTitle, model.RoleTableHeader, model.RoleStatusPending, model.RolePriorityNormal} {
+		if idColor == "" || idColor == colors.Color(role) {
+			t.Errorf("task IDs are not distinct from %s", role)
+		}
+	}
+	for _, theme := range []struct{ prefix, name string }{
+		{"aur", "aurora"},
+		{"prof", "professional"},
+	} {
+		path := "flash:themes/" + theme.name + ".theme"
+		choices, err = session.FlashCompletion("theme flash:themes/" + theme.prefix)
+		if err != nil || len(choices) != 1 || choices[0].Value != path {
+			t.Fatalf("%s theme completion = %v, %v", theme.name, choices, err)
+		}
+		if _, err := session.Execute("theme " + path); err != nil {
+			t.Fatalf("select %s theme: %v", theme.name, err)
+		}
+		colors = session.Colors()
+		for _, roles := range [][]string{
+			{model.RoleTaskID, model.RoleTaskTitle, model.RoleTableHeader, model.RoleStatusPending, model.RolePriorityNormal},
+			{model.RoleStatusPending, model.RoleStatusInProgress, model.RoleStatusCompleted},
+			{model.RolePriorityHigh, model.RolePriorityNormal, model.RolePriorityLow},
+		} {
+			seen := make(map[string]bool)
+			for _, role := range roles {
+				color := colors.Color(role)
+				if color == "" || seen[color] {
+					t.Errorf("%s role %s lacks a distinct color in %v", theme.name, role, roles)
+				}
+				seen[color] = true
+			}
+		}
+	}
 	if err := os.Rename(filepath.Join(flash.Directory, "themes"), filepath.Join(flash.Directory, "moved-themes")); err != nil {
 		t.Fatal(err)
 	}

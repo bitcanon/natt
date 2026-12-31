@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -181,8 +182,9 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 			resultErr = errors.Join(resultErr, fmt.Errorf("unlock flash storage: %w", err))
 		}
 	}()
+	var startupErrors []string
 	if err := flash.EnsureThemes(); err != nil {
-		return err
+		startupErrors = append(startupErrors, fmt.Sprintf("prepare bundled themes: %v", err))
 	}
 	store := storage.FlashStartup{Flash: flash}
 	if err := migrateStartup(paths.LegacyStartupConfig, flashDirectory, store); err != nil {
@@ -196,20 +198,36 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 	if startup.Theme != "" {
 		palette, err := flash.LoadTheme(startup.Theme)
 		if err != nil {
-			return err
+			startupErrors = append(startupErrors, fmt.Sprintf("load startup theme: %v; using colorless output", err))
+			state.SetTheme("", nil)
+		} else {
+			state.SetTheme(startup.Theme, palette)
 		}
-		state.SetTheme(startup.Theme, palette)
+	}
+	for _, user := range startup.Users {
+		if user.Theme == "" {
+			continue
+		}
+		if _, err := flash.LoadTheme(user.Theme); err != nil {
+			startupErrors = append(startupErrors, fmt.Sprintf("load theme for user %q: %v; using shared theme", user.Name, err))
+		}
 	}
 	state.SetLogger(&storage.LogBuffer{Flash: flash})
 	if err := state.ResizeLog(state.Running().Logging.Size); err != nil {
-		return fmt.Errorf("resize log buffer: %w", err)
+		log.Printf("resize log buffer: %v", err)
+	}
+	for _, message := range startupErrors {
+		log.Print(message)
+		if err := state.Log(3, "SYS", "STARTUP_ERROR", message); err != nil {
+			log.Printf("record startup error: %v", err)
+		}
 	}
 	if err := state.Log(5, "SYS", "START", "NATT started"); err != nil {
-		return fmt.Errorf("log startup: %w", err)
+		log.Printf("log startup: %v", err)
 	}
 	defer func() {
 		if err := state.Log(5, "SYS", "STOP", "NATT stopped"); err != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("log shutdown: %w", err))
+			log.Printf("log shutdown: %v", err)
 		}
 	}()
 	session := interpreter.New(state, appVersion())

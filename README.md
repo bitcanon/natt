@@ -215,14 +215,20 @@ NATT(config)*# end
 NATT*# write memory
 ```
 
-The bundled `natt`, `natt-dark`, `dracula`, `nord`, `gruvbox`, and
+The bundled `natt`, `natt-dark`, `mandalorian`, `aurora`, `professional`,
+`dracula`, `nord`, `gruvbox`, and
 `catppuccin-mocha` themes are embedded in the executable. At startup, missing
 theme files are copied to `flash:themes/`; existing files are never overwritten.
 Use `theme ?` for available files, `dir flash:themes/` to list them, and
 `more flash:themes/natt.theme` to read one. `no theme` restores colorless output.
+For the metallic blue-and-red Mandalorian palette with bright task IDs, select
+`theme flash:themes/mandalorian.theme` on a black or dark terminal background.
+For luminous teal and violet with gold task IDs, select
+`theme flash:themes/aurora.theme` on a black or dark terminal background.
+For a crisp blue-and-steel palette with bright gold IDs, select
+`theme flash:themes/professional.theme` on a black or dark terminal background.
 Running-config contains only the selected `theme flash:themes/...` line.
-Every themable element has its own role; no role is shared between elements
-and there are no fallbacks. Roles missing from a theme stay uncolored.
+Roles missing from a theme stay uncolored.
 
 For example, preview independent listing colors in configuration mode:
 
@@ -247,6 +253,11 @@ color priority-high bright-red
 
 Values can be `#RRGGBB`, a basic color (`black`, `red`, `green`, `yellow`,
 `blue`, `magenta`, `cyan`, `white`), or a `bright-` variant. Supported roles:
+
+In running- and startup-config displays, project, tag, and task values use
+their resource, status, priority, and due-date roles; user names use
+`show-client-user`. Other configuration tokens, and files displayed with
+`more`, use the generic configuration roles.
 
 <!-- roles:start -->
 **Prompt**
@@ -368,12 +379,12 @@ Values can be `#RRGGBB`, a basic color (`black`, `red`, `green`, `yellow`,
 
 **Configuration display**
 
-- `config-header`: Building configuration... and size lines
+- `config-header`: Building configuration... and size line labels
 - `config-separator`: The ! separator line
 - `config-command`: Command words, including no
 - `config-argument`: Unquoted arguments
 - `config-string`: Quoted string arguments
-- `config-number`: Numeric arguments
+- `config-number`: Numbers, version, byte count and access-list sequence numbers
 
 **Logging**
 
@@ -412,11 +423,15 @@ Due-date roles use the server's local calendar day (or the local machine's in
 their due date and `due-overdue` when completed afterward. Completed tasks
 without a recorded completion date have no due-date color.
 
-Reselect the theme or restart NATT after editing a file. Invalid or missing
-theme files are reported without applying a partial configuration. Legacy
-global `color` commands and named `theme` settings in startup-config are no
-longer supported; remove them and select a theme file instead. Project `color`
-fields remain separate.
+Reselect the theme or restart NATT after editing a file. Selecting an invalid
+or missing theme interactively fails without changing the current theme. At
+startup, NATT reports the error and uses colorless output for an unavailable
+global theme, or the shared theme for an unavailable personal theme. The saved
+selection is left unchanged, so restoring the file makes it available again on
+restart. Theme-seeding errors are also reported without preventing startup.
+Legacy global `color` commands and named `theme` settings in startup-config are
+no longer supported; remove them and select a theme file instead. Project
+`color` fields remain separate.
 
 To preview changes without editing a file, use global configuration mode:
 
@@ -438,6 +453,8 @@ Use `write memory` separately to persist the selection. An empty palette cannot
 be saved as a theme.
 
 The embedded palette source files are in [themes/](themes/), including
+[Aurora](themes/aurora.txt),
+[Professional](themes/professional.txt),
 [Catppuccin Mocha](themes/catppuccin-mocha.txt)
 ([palette](https://github.com/catppuccin/catppuccin)),
 [Dracula](themes/dracula.txt) ([palette](https://draculatheme.com/contribute)),
@@ -549,8 +566,8 @@ paged when necessary. The status reports the number of entries currently
 retained, not a lifetime message count.
 
 Subject to the configured severity level, the log records application start
-and graceful stop, SSH authentication, configuration saves and reloads, and
-changes to projects, tasks and tags.
+and graceful stop, recoverable startup errors, SSH authentication,
+configuration saves and reloads, and changes to projects, tasks and tags.
 Task/project and task/tag relationship changes and confirmed cascade deletions
 are recorded. These events describe changes to running-config, whether or not
 they are later saved. No-op changes are not logged. Entries identify the actor
@@ -577,14 +594,16 @@ NATT(config)# no logging on
 Logging is enabled by default, at `informational` level with a 1 MiB buffer.
 Valid levels from most to least severe are `emergencies`, `alerts`, `critical`,
 `errors`, `warnings`, `notifications`, `informational`, and `debugging`.
-Only messages at the selected severity or higher are recorded. Currently NATT
-generates buffered events at two levels:
+Only messages at the selected severity or higher are recorded. Recoverable
+startup errors are also reported on stderr, including when the log buffer is
+unavailable; a log-buffer failure does not prevent startup.
 
 | Configured level | Events recorded |
 |---|---|
-| `emergencies`, `alerts`, `critical`, `errors` | None of the events currently generated |
-| `warnings` | Failed SSH logins |
-| `notifications`, `informational`, `debugging` | Failed and successful SSH logins, configuration and resource events, and application start/stop |
+| `emergencies`, `alerts`, `critical` | None of the events currently generated |
+| `errors` | Recoverable startup errors |
+| `warnings` | Recoverable startup errors and failed SSH logins |
+| `notifications`, `informational`, `debugging` | Recoverable startup errors, failed and successful SSH logins, configuration and resource events, and application start/stop |
 
 For example, `logging buffered warnings` stops recording project and task
 changes. Changing the level does not remove existing entries.

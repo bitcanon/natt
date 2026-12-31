@@ -1,8 +1,8 @@
 package model
 
-// Color roles name exactly one visual element each. Add a role here, use it
-// in exactly one kind of output, and the tests will require it in every
-// bundled theme and in the README. Never reuse a role for a different element.
+// Color roles name semantic elements, which may appear in multiple views.
+// New roles must be used by the renderer and included in every bundled theme
+// and the README.
 const (
 	// Shell prompt, e.g. NATT(config-project)*#
 	RolePromptHostname      = "prompt-hostname"
@@ -265,12 +265,12 @@ var roleGroups = []RoleGroup{
 		{RoleDueFuture, "Future date, or completed on time"},
 	}},
 	{"Configuration display", []Role{
-		{RoleConfigHeader, "Building configuration... and size lines"},
+		{RoleConfigHeader, "Building configuration... and size line labels"},
 		{RoleConfigSeparator, "The ! separator line"},
 		{RoleConfigCommand, "Command words, including no"},
 		{RoleConfigArgument, "Unquoted arguments"},
 		{RoleConfigString, "Quoted string arguments"},
-		{RoleConfigNumber, "Numeric arguments"},
+		{RoleConfigNumber, "Numbers, version, byte count and access-list sequence numbers"},
 	}},
 	{"Logging", []Role{
 		{RoleLogSummaryLabel, "Labels of the logging summary"},

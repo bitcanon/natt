@@ -167,6 +167,109 @@ func TestDueRolesUseLocalCalendarDates(t *testing.T) {
 	}
 }
 
+func TestConfigurationResourceColors(t *testing.T) {
+	cfg := model.Default()
+	cfg.Version = "26.12.1"
+	cfg.Projects = []model.Project{{Name: "nät ops", Status: model.ProjectActive, Priority: model.PriorityHigh, Due: "2099-01-01"}}
+	cfg.Tags = []model.Tag{{Name: "networking", Description: "Network work"}}
+	cfg.Users = []model.User{{Name: "123", Privilege: model.PrivilegeUser}, {Name: "mikael", Privilege: model.PrivilegeAdmin}}
+	cfg.AccessLists = []model.AccessList{{Name: "NETOPS", Entries: []model.AccessEntry{
+		{Seq: 10, Permit: true, Project: "networking"}, {Seq: 20, Project: "security"},
+	}}}
+	cfg.Tasks = []model.Task{
+		{ID: 8, Title: `Review "firewall" rules`, Status: model.TaskPending, Priority: model.PriorityHigh,
+			Owner: "mikael", Assignee: "olle", Project: "nät ops", Tags: []string{"networking", "security"},
+			Due: "2099-01-05", TicketID: "NET-8", Notes: []string{"Review NAT"}},
+		{ID: 9, Title: "Completed", Status: model.TaskCompleted, Priority: model.PriorityLow,
+			Due: "2000-01-02", CompletedDate: "2000-01-01"},
+	}
+	cfg.NextTaskID = 10
+	s := New(nruntime.New(cfg), "v1")
+	check := func(result Result, line, value, role string) {
+		t.Helper()
+		start := strings.Index(result.Output, line)
+		if start < 0 {
+			t.Fatalf("missing line %q in %q", line, result.Output)
+		}
+		offset := strings.Index(line, value)
+		if offset < 0 {
+			t.Fatalf("missing value %q in test line %q", value, line)
+		}
+		start += offset
+		for _, span := range result.Spans {
+			if span.Start == start && span.End == start+len(value) && span.Role == role {
+				return
+			}
+		}
+		t.Errorf("missing role %q for %q in %q: %+v", role, value, line, result.Spans)
+	}
+	for _, command := range []string{"show running-config", "show running-config task 8", "show startup-config"} {
+		t.Run(command, func(t *testing.T) {
+			result, err := s.Execute(command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []struct{ line, value, role string }{
+				{"task 8\n", "8", model.RoleTaskID},
+				{` title "Review \"firewall\" rules"`, `"Review \"firewall\" rules"`, model.RoleTaskTitle},
+				{" status pending\n", "pending", model.RoleStatusPending},
+				{" priority high\n", "high", model.RolePriorityHigh},
+				{" owner mikael\n", "mikael", model.RoleTaskOwner},
+				{" assign olle\n", "olle", model.RoleTaskAssignee},
+				{` project "nät ops"`, `"nät ops"`, model.RoleTaskProject},
+				{" tag networking security\n", "networking", model.RoleTaskTags},
+				{" tag networking security\n", "security", model.RoleTaskTags},
+				{" due 2099-01-05\n", "2099-01-05", model.RoleDueFuture},
+				{` ticket-id "NET-8"`, `"NET-8"`, model.RoleTaskTicketID},
+				{` notes 1 "Review NAT"`, "1", model.RoleTaskNoteNumber},
+				{` notes 1 "Review NAT"`, `"Review NAT"`, model.RoleTaskNoteText},
+			} {
+				check(result, want.line, want.value, want.role)
+			}
+			check(result, "task 8\n", "task", model.RoleConfigCommand)
+			if command != "show running-config task 8" {
+				header := strings.SplitN(result.Output, "\n", 3)[1]
+				size := strings.TrimSuffix(strings.TrimPrefix(header, "Current configuration : "), " bytes")
+				check(result, header+"\n", size, model.RoleConfigNumber)
+				check(result, "version 26.12.1\n", "26.12.1", model.RoleConfigNumber)
+				check(result, "ssh max-sessions 4\n", "4", model.RoleConfigNumber)
+				check(result, "logging buffered size 1048576\n", "1048576", model.RoleConfigNumber)
+				check(result, "next-task-id 10\n", "10", model.RoleConfigNumber)
+				check(result, " 10 permit project networking\n", "10", model.RoleConfigNumber)
+				check(result, " 10 permit project networking\n", "permit", model.RoleConfigCommand)
+				check(result, " 20 deny project security\n", "20", model.RoleConfigNumber)
+				check(result, "user 123\n", "123", model.RoleShowClientUser)
+				check(result, "user mikael\n", "mikael", model.RoleShowClientUser)
+				check(result, " due 2000-01-02\n", "2000-01-02", model.RoleDueFuture)
+				check(result, " completed-date 2000-01-01\n", "2000-01-01", model.RoleTaskCompletedDate)
+				check(result, " status completed\n", "completed", model.RoleStatusCompleted)
+				check(result, " priority low\n", "low", model.RolePriorityLow)
+				check(result, `project "nät ops"`, `"nät ops"`, model.RoleProjectName)
+				check(result, " status active\n", "active", model.RoleStatusActive)
+				check(result, " due 2099-01-01\n", "2099-01-01", model.RoleDueFuture)
+				check(result, "tag networking\n", "networking", model.RoleTagName)
+			}
+		})
+	}
+	user, err := s.Execute("show running-config user 123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(user, "user 123\n", "123", model.RoleShowClientUser)
+	acl, err := s.Execute("show running-config access-list NETOPS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(acl, " 10 permit project networking\n", "10", model.RoleConfigNumber)
+	raw := "task 8\n priority high\n"
+	result := configResult(raw, nil)
+	if result.Output != raw {
+		t.Fatalf("generic configuration text changed: %q", result.Output)
+	}
+	check(result, "task 8\n", "8", model.RoleConfigNumber)
+	check(result, " priority high\n", "high", model.RoleConfigArgument)
+}
+
 func TestCompletedTaskDueColorsInDetailsAndTables(t *testing.T) {
 	cfg := model.Default()
 	cfg.Projects = []model.Project{{Name: "home", Status: model.ProjectActive}}

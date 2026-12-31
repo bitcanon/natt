@@ -46,7 +46,7 @@ func (s *Session) show(args []string) (Result, error) {
 		if len(args) > 1 {
 			return s.showRunningSection(cfg, args[1:])
 		}
-		return configResult(s.displayConfig(cfg)), nil
+		return configResult(s.displayConfig(cfg), &cfg), nil
 	case "task":
 		if len(args) >= 2 && matchesKeyword(args[1], "status") {
 			return showTasks(cfg, args[2:], "", s.principal)
@@ -127,7 +127,8 @@ func (s *Session) show(args []string) (Result, error) {
 	case "flash:":
 		return s.dirFlash([]string{"flash:"})
 	case "startup-config":
-		return configResult(s.displayConfig(s.runtime.Startup())), nil
+		startup := s.runtime.Startup()
+		return configResult(s.displayConfig(startup), &startup), nil
 	case "version":
 		return s.showVersion(cfg), nil
 	case "status":
@@ -451,7 +452,7 @@ func (s *Session) showRunningSection(cfg model.Config, args []string) (Result, e
 		}
 		return Result{}, fmt.Errorf("%s %q not found", section, name)
 	}
-	return configResult(out.String()), nil
+	return configResult(out.String(), &cfg), nil
 }
 
 func showProjects(projects []model.Project, filter string) Result {

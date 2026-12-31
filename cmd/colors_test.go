@@ -68,6 +68,167 @@ func TestColorRendering(t *testing.T) {
 	}
 }
 
+func TestMandalorianRunningConfigColors(t *testing.T) {
+	flash := testThemeFlash(t)
+	palette, err := flash.LoadTheme("flash:themes/mandalorian.theme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := model.Default()
+	cfg.Version = "26.12.1"
+	cfg.Projects = []model.Project{{Name: "testing", Status: model.ProjectActive}}
+	cfg.Tags = []model.Tag{{Name: "automation"}}
+	cfg.Users = []model.User{{Name: "mikael", Privilege: model.PrivilegeAdmin}}
+	cfg.AccessLists = []model.AccessList{{Name: "NETOPS", Entries: []model.AccessEntry{
+		{Seq: 10, Permit: true, Project: "networking"},
+	}}}
+	cfg.Tasks = []model.Task{
+		{ID: 8, Title: "Review firewall rules", Status: model.TaskPending,
+			Priority: model.PriorityHigh, Project: "testing", Owner: "mikael", Notes: []string{"Review NAT"}},
+		{ID: 39, Title: "Install outlets", Status: model.TaskPending, Priority: model.PriorityNormal,
+			Project: "testing", Tags: []string{"household", "networking"}, Due: "2099-01-05"},
+		{ID: 40, Title: "Document network", Status: model.TaskCompleted, Priority: model.PriorityLow, Project: "testing"},
+		{ID: 41, Title: "Check DNS", Status: model.TaskInProgress, Priority: model.PriorityNormal,
+			Project: "testing", Due: "2000-01-01"},
+	}
+	cfg.NextTaskID = 45
+	state := nruntime.New(cfg)
+	state.SetTheme("flash:themes/mandalorian.theme", palette)
+	session := interpreter.New(state, "v1")
+	result, err := session.Execute("show running-config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	colored := renderSpans(result.Output, result.Spans, session.Colors(), colorprofile.TrueColor)
+	for _, want := range []string{
+		"\x1b[38;2;255;230;109m8\x1b[0m",
+		"\x1b[38;2;255;230;109m45\x1b[0m",
+		"\x1b[38;2;255;230;109m10\x1b[0m",
+		"\x1b[38;2;255;230;109m26.12.1\x1b[0m",
+		"\x1b[38;2;255;230;109m1048576\x1b[0m",
+		"\x1b[38;2;255;230;109m1\x1b[0m",
+		"\x1b[38;2;255;118;132mhigh\x1b[0m",
+		"\x1b[38;2;255;155;114mmikael\x1b[0m",
+		"\x1b[38;2;169;216;242mpending\x1b[0m",
+		"\x1b[38;2;121;217;190mcompleted\x1b[0m",
+		"\x1b[38;2;83;199;255min-progress\x1b[0m",
+		"\x1b[38;2;135;201;255mnormal\x1b[0m",
+		"\x1b[38;2;160;185;255mlow\x1b[0m",
+		"\x1b[38;2;220;232;240mtesting\x1b[0m",
+		"\x1b[38;2;220;232;240mautomation\x1b[0m",
+		"\x1b[38;2;220;232;240mhousehold\x1b[0m \x1b[38;2;220;232;240mnetworking\x1b[0m",
+		"\x1b[38;2;121;217;190m2099-01-05\x1b[0m",
+	} {
+		if !strings.Contains(colored, want) {
+			t.Errorf("missing distinctive color %q in %q", want, colored)
+		}
+	}
+	if strings.Count(colored, "\x1b[38;2;255;155;114mmikael\x1b[0m") != 2 {
+		t.Fatalf("username and task owner are not both highlighted: %q", colored)
+	}
+	if ansi.Strip(colored) != result.Output {
+		t.Fatal("color rendering changed configuration text")
+	}
+	project, err := session.Execute("show project testing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	colored = renderSpans(project.Output, project.Spans, session.Colors(), colorprofile.TrueColor)
+	for _, want := range []string{
+		"\x1b[38;2;169;216;242mpending\x1b[0m",
+		"\x1b[38;2;121;217;190mcompleted\x1b[0m",
+		"\x1b[38;2;83;199;255min-progress\x1b[0m",
+		"\x1b[38;2;135;201;255mnormal\x1b[0m",
+		"\x1b[38;2;160;185;255mlow\x1b[0m",
+	} {
+		if !strings.Contains(colored, want) {
+			t.Errorf("missing project task color %q in %q", want, colored)
+		}
+	}
+	if ansi.Strip(colored) != project.Output {
+		t.Fatal("color rendering changed project text")
+	}
+	projectStatus, err := session.Execute("show project status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	colored = renderSpans(projectStatus.Output, projectStatus.Spans, session.Colors(), colorprofile.TrueColor)
+	if !strings.Contains(colored, "\x1b[38;2;83;199;255mactive\x1b[0m") || ansi.Strip(colored) != projectStatus.Output {
+		t.Fatalf("project status color or text changed unexpectedly: %q", colored)
+	}
+	tasks, err := session.Execute("show task status all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	colored = renderSpans(tasks.Output, tasks.Spans, session.Colors(), colorprofile.TrueColor)
+	for _, want := range []string{
+		"\x1b[38;2;169;216;242mpending\x1b[0m",
+		"\x1b[38;2;121;217;190mcompleted\x1b[0m",
+		"\x1b[38;2;83;199;255min-progress\x1b[0m",
+		"\x1b[38;2;255;118;132mhigh\x1b[0m",
+		"\x1b[38;2;135;201;255mnormal\x1b[0m",
+		"\x1b[38;2;160;185;255mlow\x1b[0m",
+		"\x1b[38;2;255;83;100m2000-01-01\x1b[0m",
+		"\x1b[38;2;121;217;190m2099-01-05\x1b[0m",
+	} {
+		if !strings.Contains(colored, want) {
+			t.Errorf("missing task table color %q in %q", want, colored)
+		}
+	}
+	if ansi.Strip(colored) != tasks.Output {
+		t.Fatal("color rendering changed task table text")
+	}
+}
+
+func TestBundledThemeTaskTableRendering(t *testing.T) {
+	for _, theme := range []struct {
+		name string
+		want []string
+	}{
+		{"aurora", []string{
+			"\x1b[38;2;88;230;193mSTATUS\x1b[0m",
+			"\x1b[38;2;255;208;117m42\x1b[0m",
+			"\x1b[38;2;200;183;255mpending\x1b[0m",
+			"\x1b[38;2;255;113;138mhigh\x1b[0m",
+			"\x1b[38;2;145;232;167m2099-12-31\x1b[0m",
+		}},
+		{"professional", []string{
+			"\x1b[38;2;87;191;255mSTATUS\x1b[0m",
+			"\x1b[38;2;255;209;102m42\x1b[0m",
+			"\x1b[38;2;210;224;237mpending\x1b[0m",
+			"\x1b[38;2;255;102;92mhigh\x1b[0m",
+			"\x1b[38;2;114;214;160m2099-12-31\x1b[0m",
+		}},
+	} {
+		t.Run(theme.name, func(t *testing.T) {
+			flash := testThemeFlash(t)
+			cfg := model.Default()
+			cfg.Tasks = []model.Task{{ID: 42, Title: "Explore the stars", Status: model.TaskPending,
+				Priority: model.PriorityHigh, Due: "2099-12-31"}}
+			session := interpreter.New(nruntime.New(cfg), "v1")
+			session.SetFlashStore(flash)
+			for _, command := range []string{"configure terminal", "theme flash:themes/" + theme.name + ".theme", "end"} {
+				if _, err := session.Execute(command); err != nil {
+					t.Fatalf("%s: %v", command, err)
+				}
+			}
+			result, err := session.Execute("show task status all")
+			if err != nil {
+				t.Fatal(err)
+			}
+			colored := renderSpans(result.Output, result.Spans, session.Colors(), colorprofile.TrueColor)
+			for _, want := range theme.want {
+				if !strings.Contains(colored, want) {
+					t.Errorf("missing %s color %q in %q", theme.name, want, colored)
+				}
+			}
+			if ansi.Strip(colored) != result.Output {
+				t.Fatalf("%s colors changed task table text", theme.name)
+			}
+		})
+	}
+}
+
 func TestAccessListShowColors(t *testing.T) {
 	state := nruntime.New(model.Default())
 	state.SetTheme("", map[string]string{
