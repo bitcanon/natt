@@ -18,7 +18,10 @@ const LogFlashName = "logging"
 // LogBuffer stores complete log lines in a bounded flash file.
 type LogBuffer struct {
 	Flash Flash
-	mu    sync.Mutex
+	// Syslog, when set, also receives each recorded event as a line prefixed
+	// with a syslog priority (<PRI>), which journald and rsyslog understand.
+	Syslog io.Writer
+	mu     sync.Mutex
 }
 
 func (b *LogBuffer) read() (lines []string, resultErr error) {
@@ -74,6 +77,12 @@ func (b *LogBuffer) Record(settings model.Logging, severity int, facility, event
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.Syslog != nil {
+		// Facility user (1) << 3 plus severity.
+		if _, err := fmt.Fprintf(b.Syslog, "<%d>natt: %%%s-%d-%s: %s\n", 8+severity, facility, severity, event, message); err != nil {
+			return fmt.Errorf("write syslog event: %w", err)
+		}
+	}
 	lines, err := b.read()
 	if err != nil {
 		return err
