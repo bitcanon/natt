@@ -3,7 +3,9 @@ package interpreter
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 )
@@ -102,6 +104,7 @@ func (s *Session) Status() SessionStatus {
 			}
 		}
 	}
+	s.appendDueNotice(&out)
 	return SessionStatus{Text: out.String(), Spans: out.spans, LockHolder: lockHolder}
 }
 
@@ -202,4 +205,43 @@ func (s *Session) withProjectEdit(change func() error) error {
 		s.runtime.ReleaseEdit(s.id, key)
 	}
 	return err
+}
+
+// appendDueNotice adds a short count of the user's overdue and due-today
+// open tasks. It stays silent when there is nothing to report.
+func (s *Session) appendDueNotice(out *outputBuilder) {
+	if s.principal == "" {
+		return
+	}
+	cfg := s.runtime.Running()
+	if user := auth.FindUser(cfg, s.principal); user == nil || user.InfobarDueOff {
+		return
+	}
+	now := time.Now()
+	overdue, today := 0, 0
+	for _, task := range cfg.Tasks {
+		if task.Status == model.TaskCompleted ||
+			(!strings.EqualFold(task.Owner, s.principal) && !strings.EqualFold(task.Assignee, s.principal)) {
+			continue
+		}
+		switch dueDateRole(task.Due, now) {
+		case model.RoleDueOverdue:
+			overdue++
+		case model.RoleDueToday:
+			today++
+		}
+	}
+	if overdue == 0 && today == 0 {
+		return
+	}
+	out.styled(" - ", model.RoleInfobarPunctuation)
+	if overdue > 0 {
+		out.styled(fmt.Sprintf("%d overdue", overdue), model.RoleDueOverdue)
+	}
+	if today > 0 {
+		if overdue > 0 {
+			out.styled(", ", model.RoleInfobarPunctuation)
+		}
+		out.styled(fmt.Sprintf("%d due today", today), model.RoleDueToday)
+	}
 }

@@ -549,3 +549,37 @@ func TestShowTasksTable(t *testing.T) {
 		t.Fatalf("default project filter: %v\n%q\nwant:\n%q", err, result.Output, want)
 	}
 }
+
+func TestOverdueFilterAndInfobarNotice(t *testing.T) {
+	now := time.Now()
+	day := func(offset int) string { return now.AddDate(0, 0, offset).Format("2006-01-02") }
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin}}
+	cfg.Tasks = []model.Task{
+		{ID: 1, Title: "late", Owner: "admin", Status: model.TaskPending, Priority: model.PriorityNormal, Due: day(-3)},
+		{ID: 2, Title: "today", Owner: "admin", Status: model.TaskPending, Priority: model.PriorityNormal, Due: day(0)},
+		{ID: 3, Title: "later", Owner: "admin", Status: model.TaskPending, Priority: model.PriorityNormal, Due: day(5)},
+		{ID: 4, Title: "done", Owner: "admin", Status: model.TaskCompleted, Priority: model.PriorityNormal, Due: day(-9)},
+	}
+	s := remoteSession(t, nruntime.New(cfg), "admin")
+	defer s.Close()
+	result, err := s.Execute("show task status overdue")
+	if err != nil || !strings.Contains(result.Output, "late") || strings.Contains(result.Output, "today") ||
+		strings.Contains(result.Output, "later") || strings.Contains(result.Output, "done") {
+		t.Fatalf("overdue filter: %q, %v", result.Output, err)
+	}
+	if got := s.Status().Text; got != "admin (SSH) - 1 overdue, 1 due today" {
+		t.Fatalf("status: %q", got)
+	}
+	execute(t, s, "configure terminal", "no infobar due")
+	if got := s.Status().Text; got != "admin (SSH)" {
+		t.Fatalf("hidden status: %q", got)
+	}
+	if !strings.Contains(Format(s.runtime.Running()), " no infobar due\n") {
+		t.Fatal("setting not serialized")
+	}
+	execute(t, s, "infobar due")
+	if got := s.Status().Text; got != "admin (SSH) - 1 overdue, 1 due today" {
+		t.Fatalf("re-enabled status: %q", got)
+	}
+}

@@ -1,6 +1,7 @@
 package interpreter
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -141,12 +142,18 @@ func (s *Session) InfobarTop() bool {
 }
 
 func (s *Session) configureInfobar(args []string, name string) error {
+	if len(args) == 0 {
+		return fmt.Errorf(usageInfobar)
+	}
+	if word, err := resolve(args[0], []string{"top", "bottom", "due"}); err == nil && word == "due" {
+		return s.configureInfobarDue(args[1:], name, true)
+	}
 	if len(args) != 1 {
-		return fmt.Errorf("usage: infobar top|bottom")
+		return fmt.Errorf(usageInfobar)
 	}
 	position, err := resolve(args[0], []string{"top", "bottom"})
 	if err != nil {
-		return fmt.Errorf("usage: infobar top|bottom")
+		return fmt.Errorf(usageInfobar)
 	}
 	return s.runtime.Update(func(cfg *model.Config) error {
 		if name == "" {
@@ -158,6 +165,27 @@ func (s *Session) configureInfobar(args []string, name string) error {
 			return fmt.Errorf("user %q not found", name)
 		}
 		user.InfobarTop = position == "top"
+		return nil
+	})
+}
+
+func (s *Session) configureInfobarDue(rest []string, name string, show bool) error {
+	usage := usageInfobar
+	if !show {
+		usage = "usage: no infobar due"
+	}
+	if show && len(rest) != 0 || !show && (len(rest) != 1 || !matchesKeyword(rest[0], "due")) {
+		return errors.New(usage)
+	}
+	if name == "" {
+		return fmt.Errorf("the due notice is only available to signed-in users")
+	}
+	return s.runtime.Update(func(cfg *model.Config) error {
+		user := auth.FindUser(*cfg, name)
+		if user == nil {
+			return fmt.Errorf("user %q not found", name)
+		}
+		user.InfobarDueOff = !show
 		return nil
 	})
 }
@@ -206,11 +234,14 @@ func (s *Session) setUserTheme(path string) error {
 
 func (s *Session) removeUserField(words []string) error {
 	if len(words) == 0 {
-		return fmt.Errorf("usage: no password | ssh-key <public-key> | access-group [<name>] | theme | email | notify time|timezone")
+		return fmt.Errorf("usage: no password | ssh-key <public-key> | access-group [<name>] | theme | email | notify time|timezone | infobar due")
 	}
-	field, err := resolve(words[0], []string{"password", "ssh-key", "access-group", "theme", "email", "notify"})
+	field, err := resolve(words[0], []string{"password", "ssh-key", "access-group", "theme", "email", "notify", "infobar"})
 	if err != nil {
 		return err
+	}
+	if field == "infobar" {
+		return s.configureInfobarDue(words[1:], s.name, false)
 	}
 	if field == "email" || field == "notify" {
 		if s.readOnly() {
