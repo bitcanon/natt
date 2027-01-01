@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
@@ -339,5 +340,33 @@ func TestProjectPropertyCompletionAndHelp(t *testing.T) {
 	}
 	if got := s.ArgumentHelp("url "); !reflect.DeepEqual(got, []Completion{{"url", "Set the project URL"}}) {
 		t.Fatalf("url help: %v", got)
+	}
+}
+
+func TestRelativeDueDate(t *testing.T) {
+	now := time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)
+	for in, want := range map[string]string{
+		"today": "2027-01-31", "tomorrow": "2027-02-01", "in 1 day": "2027-02-01",
+		"in 5 days": "2027-02-05", "in 1 week": "2027-02-07", "in 2 weeks": "2027-02-14",
+		"in 1 month": "2027-03-03", "on monday": "2027-02-01", "on sunday": "2027-02-07", "on friday": "2027-02-05", "in 1 year": "2028-01-31", "2025-01-02": "2025-01-02",
+	} {
+		if got, err := relativeDueDate(in, now); err != nil || got != want {
+			t.Fatalf("%q = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"in x days", "in 1 fortnight", "in -1 day", "on someday"} {
+		if _, err := relativeDueDate(in, now); err == nil {
+			t.Fatalf("%q accepted", in)
+		}
+	}
+	s := New(nruntime.New(model.Default()), "v1")
+	execute(t, s, "conf t", "project web", "due in 2 weeks", "exit", "task new example", "due tomorrow")
+}
+
+func TestDueWeekdayCompletion(t *testing.T) {
+	s := New(nruntime.New(model.Default()), "v1")
+	execute(t, s, "conf t", "task new example")
+	if got := s.Complete("due on mon"); !reflect.DeepEqual(got, []string{"monday"}) {
+		t.Fatalf("completion = %v", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/bitcanon/natt/internal/auth"
@@ -219,7 +220,7 @@ func (s *Session) configure(words []string) error {
 		return fmt.Errorf(usageValue, words[0])
 	}
 	value := strings.Join(words[1:], " ")
-	if words[0] != "description" && len(words) != 2 {
+	if words[0] != "description" && words[0] != "due" && len(words) != 2 {
 		return fmt.Errorf(usageValue, words[0])
 	}
 	return s.setField(words[0], value)
@@ -262,9 +263,14 @@ func (s *Session) setField(field, value string) error {
 							}
 							p.Priority = model.TaskPriority(priority)
 						case "due":
-							if value != "" && !validTaskDate(value) {
+							due, err := relativeDueDate(value, time.Now())
+							if err != nil {
+								return err
+							}
+							if due != "" && !validTaskDate(due) {
 								return fmt.Errorf("invalid due date %q; expected YYYY-MM-DD", value)
 							}
+							value = due
 							p.Due = value
 						case "url":
 							if value != "" && !validHTTPURL(value) {

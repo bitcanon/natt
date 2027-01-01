@@ -78,6 +78,11 @@ or project work mode. The owner must be an existing user who can work on
 tasks. Use `no owner`, `no priority`, `no due`, or `no url` to clear these
 settings; priority then defaults to normal.
 
+Besides `YYYY-MM-DD`, `due` (for projects and tasks) accepts `today`,
+`tomorrow`, `in <n> days|weeks|months|years` (for example `due in 2 weeks`),
+and `on <weekday>` (for example `due on friday`, always the next such day,
+never today), resolved to a date when the command runs.
+
 `show project <name>` and `show` in a project display its details, a
 progress bar calculated from its completed and total tasks, and a table of
 all associated tasks, including completed tasks. The compact table shows each
