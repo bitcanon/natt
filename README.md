@@ -835,7 +835,7 @@ confirming deletes the project and those tasks from running-config.
 
 `show task status` lists pending and in-progress tasks. Use `show task status all`,
 `show task status pending`, `show task status in-progress`, or `show task status completed` to
-choose a status. `show task status overdue` lists open tasks past their due date. `show task status project <name>` and `show task status tag <name>` filter
+choose a status. `show task status overdue` lists open tasks past their due date. `show task status today` lists open tasks due today, and `week` lists open tasks due in the next 7 days; `mine today|week` or `user <name> today|week` limits either to one person's tasks. `show task status project <name>` and `show task status tag <name>` filter
 the open tasks. `status completed` completes a task; `status pending` reopens
 it. `no task <id>` in configuration mode requests confirmation before deletion.
 

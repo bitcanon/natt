@@ -28,7 +28,7 @@ const (
 	usageNoTaskField    = "usage: no project | tag <name> | priority | due | url | ticket-id | notes [<line>] | assign"
 	usageNotes          = "usage: notes edit | notes <text> | notes <line> <text>"
 	usageRenameProject  = "usage: rename project <old-name> <new-name>"
-	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|overdue|project <name>|tag <name>|mine|user <name>]"
+	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|overdue|today|week|project <name>|tag <name>|mine [today|week]|user <name> [today|week]]"
 	usageShowTask       = "usage: show task status [filter] | <id>"
 	usageUseProject     = "usage: use project <name>"
 	usageWorkTask       = "usage: task <id> | task add <title>"
@@ -108,6 +108,8 @@ var taskStatusFilterChoices = []Completion{
 	{"in-progress", "Show tasks in progress"},
 	{"completed", "Show completed tasks"},
 	{"overdue", "Show open tasks past their due date"},
+	{"today", "Show open tasks due today"},
+	{"week", "Show open tasks due in the next 7 days"},
 	{"project", "Filter tasks by project"},
 	{"tag", "Filter tasks by tag"},
 	{"mine", "Show tasks you own or are assigned"},

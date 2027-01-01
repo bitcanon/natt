@@ -753,8 +753,10 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				}
 				sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
 				if sub == "task" && matchesKeyword(words[2], "status") {
-					filter, _ := resolve(words[3], []string{"all", "pending", "in-progress", "completed", "overdue", "project", "tag", "mine", "user"})
+					filter, _ := resolve(words[3], []string{"all", "pending", "in-progress", "completed", "overdue", "today", "week", "project", "tag", "mine", "user"})
 					switch filter {
+					case "mine":
+						choices = []Completion{{"today", "Show only tasks due today"}, {"week", "Show only tasks due in the next 7 days"}}
 					case "project":
 						choices = append([]Completion{{"default", taskFilterProjectDescription}}, s.resourceChoices("project", taskFilterProjectDescription)...)
 					case "tag":
