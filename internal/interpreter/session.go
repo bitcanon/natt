@@ -345,6 +345,10 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		return result, err
 	case "copy":
 		return s.copyConfig(words[1:])
+	case "export":
+		return s.exportTasks(words[1:])
+	case "import":
+		return s.importTasks(words[1:])
 	case "dir":
 		return s.dirFlash(words[1:])
 	case "more":

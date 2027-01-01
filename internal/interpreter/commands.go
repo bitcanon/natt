@@ -192,6 +192,8 @@ var commandDefinitions = []commandDefinition{
 	{name: "reload", description: "Reload the startup configuration", admin: modeExec},
 	{name: "quit", description: "Exit the interactive shell", admin: modeExec, user: modeExec, view: modeAll},
 	{name: "copy", description: "Copy a configuration", admin: modeExec},
+	{name: "export", description: "Export tasks to JSON, CSV or Markdown", admin: modeExec},
+	{name: "import", description: "Import tasks from JSON, CSV or Markdown", admin: modeExec},
 	{name: "dir", description: "List files in flash", admin: modeExec},
 	{name: "delete", description: "Delete a file from flash", admin: modeExec},
 	{name: "more", description: "Display a file from flash", admin: modeExec},

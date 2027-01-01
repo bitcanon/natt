@@ -244,6 +244,10 @@ func (s *Session) FallbackCompletionUsage(line string) string {
 		return usageWrite
 	case "copy":
 		return "usage: copy running-config startup-config|[flash:]<name> | copy flash:<name> startup-config|running-config|[flash:]<name>"
+	case "export":
+		return usageExport
+	case "import":
+		return usageImport
 	case "dir":
 		return "usage: dir flash:[<directory>/]"
 	case "more":
@@ -574,6 +578,10 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				} else if len(words) == 5 && matchesKeyword(words[2], "last") {
 					choices = []Completion{{"reverse", "Show newest entries first"}}
 				}
+			case len(words) == 2 && (command == "export" || command == "import"):
+				choices = []Completion{{"tasks", "Exchange tasks"}}
+			case len(words) == 3 && (command == "export" || command == "import"):
+				choices = transferFormatChoices
 			case len(words) == 2 && command == "write":
 				for _, choice := range writeChoices {
 					if choice.Value != "erase" || s.principal == "" {
