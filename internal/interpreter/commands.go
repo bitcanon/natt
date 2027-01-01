@@ -36,6 +36,7 @@ type commandGrammar struct {
 	suppressUsage bool
 	repeatLast    bool
 	arguments     []commandArgument
+	completeArgs  func(*Session, []string) []Completion
 	execute       func(*Session, []string) (Result, error)
 	canExecute    func(*Session, []string) bool
 }
@@ -87,6 +88,22 @@ func configuredGrammar(usage string, argumentHelp, suppressUsage, repeatLast boo
 	}
 	if choices != nil {
 		g.arguments = []commandArgument{{choices: choices}}
+	}
+	return g
+}
+
+var weekdayChoices = []Completion{
+	{"monday", "Next Monday"}, {"tuesday", "Next Tuesday"}, {"wednesday", "Next Wednesday"},
+	{"thursday", "Next Thursday"}, {"friday", "Next Friday"}, {"saturday", "Next Saturday"}, {"sunday", "Next Sunday"},
+}
+
+func dueGrammar() *commandGrammar {
+	g := configuredGrammar(usageDue, true, false, false, nil)
+	g.completeArgs = func(_ *Session, args []string) []Completion {
+		if len(args) == 2 && strings.EqualFold(args[0], "on") {
+			return weekdayChoices
+		}
+		return nil
 	}
 	return g
 }
@@ -212,7 +229,7 @@ var commandDefinitions = []commandDefinition{
 	{name: "email", description: "Set the user's e-mail address", admin: modeUser},
 	{name: "title", description: "Set the task title", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "title"), true, true, false, nil)},
 	{name: "priority", description: "Set the task priority", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "priority"), false, false, false, priorityChoices)},
-	{name: "due", description: "Set the due date", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(usageDue, true, false, false, nil)},
+	{name: "due", description: "Set the due date", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: dueGrammar()},
 	{name: "completed-date", description: "Set the completion date", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(usageCompletedDate, true, false, false, nil)},
 	{name: "url", description: "Set the task URL", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "url"), true, false, false, nil)},
 	{name: "ticket-id", description: "Set the ticket ID", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "ticket-id"), true, false, false, nil)},
@@ -322,6 +339,11 @@ func (s *Session) interactiveGrammar(name string) *commandGrammar {
 }
 
 func (g *commandGrammar) complete(s *Session, args []string) []Completion {
+	if g.completeArgs != nil {
+		if choices := g.completeArgs(s, args); choices != nil {
+			return choices
+		}
+	}
 	if len(args) == 0 || len(g.arguments) == 0 || len(args) > len(g.arguments) && !g.repeatLast {
 		return nil
 	}

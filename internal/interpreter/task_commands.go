@@ -28,6 +28,46 @@ func validTaskDate(value string) bool {
 	return err == nil && date.Format("2006-01-02") == value
 }
 
+// relativeDueDate converts "today", "tomorrow" and "in <n> day(s)/week(s)/
+// month(s)/year(s)" into a YYYY-MM-DD date relative to now. Other values are
+// returned unchanged.
+func relativeDueDate(value string, now time.Time) (string, error) {
+	words := strings.Fields(strings.ToLower(value))
+	const layout = "2006-01-02"
+	switch {
+	case len(words) == 1 && words[0] == "today":
+		return now.Format(layout), nil
+	case len(words) == 1 && words[0] == "tomorrow":
+		return now.AddDate(0, 0, 1).Format(layout), nil
+	case len(words) == 2 && words[0] == "on":
+		for day := time.Sunday; day <= time.Saturday; day++ {
+			if strings.ToLower(day.String()) == words[1] {
+				// Always the next occurrence: a matching weekday today means +7 days.
+				ahead := (int(day)-int(now.Weekday())+6)%7 + 1
+				return now.AddDate(0, 0, ahead).Format(layout), nil
+			}
+		}
+		return "", fmt.Errorf("invalid due date %q; expected a weekday such as \"on friday\"", value)
+	case len(words) == 3 && words[0] == "in":
+		amount, err := strconv.Atoi(words[1])
+		if err != nil || amount < 0 || strings.Trim(words[1], "0123456789") != "" {
+			return "", fmt.Errorf("invalid due date %q; expected YYYY-MM-DD, today, tomorrow, or in <n> days/weeks/months/years", value)
+		}
+		switch strings.TrimSuffix(words[2], "s") {
+		case "day":
+			return now.AddDate(0, 0, amount).Format(layout), nil
+		case "week":
+			return now.AddDate(0, 0, 7*amount).Format(layout), nil
+		case "month":
+			return now.AddDate(0, amount, 0).Format(layout), nil
+		case "year":
+			return now.AddDate(amount, 0, 0).Format(layout), nil
+		}
+		return "", fmt.Errorf("invalid due date %q; expected YYYY-MM-DD, today, tomorrow, or in <n> days/weeks/months/years", value)
+	}
+	return value, nil
+}
+
 func validHTTPURL(value string) bool {
 	parsed, err := url.Parse(value)
 	return err == nil && parsed.Hostname() != "" &&
@@ -183,7 +223,7 @@ func (s *Session) configureTask(words []string) error {
 		}
 		return fmt.Errorf(usageValue, words[0])
 	}
-	if words[0] != "title" && words[0] != "notes" && words[0] != "tag" && len(words) != 2 {
+	if words[0] != "title" && words[0] != "notes" && words[0] != "tag" && words[0] != "due" && len(words) != 2 {
 		if words[0] == "completed-date" {
 			return fmt.Errorf(usageCompletedDate)
 		}
@@ -266,10 +306,14 @@ func (s *Session) configureTask(words []string) error {
 			}
 			task.Priority = model.TaskPriority(priority)
 		case "due":
-			if !validTaskDate(value) {
+			due, err := relativeDueDate(value, time.Now())
+			if err != nil {
+				return err
+			}
+			if !validTaskDate(due) {
 				return fmt.Errorf("invalid due date %q; expected YYYY-MM-DD", value)
 			}
-			task.Due = value
+			task.Due = due
 		case "completed-date":
 			if !validTaskDate(value) {
 				return fmt.Errorf("invalid completion date %q; expected YYYY-MM-DD", value)
