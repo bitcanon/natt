@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"fmt"
 	"os"
 	"os/exec"
@@ -157,6 +159,115 @@ esac
 
 func strconvShellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func TestInstallScriptDownloadsLatestRelease(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("installer requires Bash and tar")
+	}
+	for _, tool := range []string{"bash", "tar"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s unavailable", tool)
+		}
+	}
+	content, err := os.ReadFile("script/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	definitions, _, ok := strings.Cut(string(content), "\nUNINSTALL=0\n")
+	if !ok {
+		t.Fatal("installer definitions not found")
+	}
+	for _, tc := range []struct {
+		name, machine, arch, latest, failStage, entry string
+		symlink                                       bool
+		fail                                          bool
+	}{
+		{name: "amd64", machine: "x86_64", arch: "amd64", entry: "natt"},
+		{name: "386", machine: "i686", arch: "386", entry: "natt"},
+		{name: "arm64", machine: "aarch64", arch: "arm64", entry: "natt"},
+		{name: "unsupported architecture", machine: "armv7l", fail: true, entry: "natt"},
+		{name: "invalid latest release", machine: "x86_64", latest: "https://github.com/bitcanon/natt/releases/latest", fail: true, entry: "natt"},
+		{name: "lookup failure", machine: "x86_64", failStage: "lookup", fail: true, entry: "natt"},
+		{name: "download failure", machine: "x86_64", failStage: "download", fail: true, entry: "natt"},
+		{name: "missing binary", machine: "x86_64", fail: true, entry: "other"},
+		{name: "symlink binary", machine: "x86_64", fail: true, entry: "natt", symlink: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			archive := filepath.Join(dir, "fixture.tgz")
+			file, err := os.Create(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gz := gzip.NewWriter(file)
+			tw := tar.NewWriter(gz)
+			data := []byte("release binary")
+			header := &tar.Header{Name: tc.entry, Mode: 0o755, Size: int64(len(data))}
+			if tc.symlink {
+				header.Typeflag, header.Linkname, header.Size = tar.TypeSymlink, "other", 0
+			}
+			if err := tw.WriteHeader(header); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.symlink {
+				if _, err := tw.Write(data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, close := range []func() error{tw.Close, gz.Close, file.Close} {
+				if err := close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			destination := filepath.Join(dir, "download")
+			if err := os.Mkdir(destination, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			latest := tc.latest
+			if latest == "" {
+				latest = "https://github.com/bitcanon/natt/releases/tag/v27.01.2"
+			}
+			log := filepath.Join(dir, "requests")
+			env := []string{"MACHINE=" + tc.machine, "LATEST=" + latest, "FAIL_STAGE=" + tc.failStage, "ARCHIVE=" + archive, "CURL_LOG=" + log}
+			mocks := `
+uname() { printf '%s\n' "$MACHINE"; }
+curl() {
+  local output url
+  for url in "$@"; do :; done
+  printf '%s\n' "$url" >> "$CURL_LOG"
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == --output ]]; then output="$2"; shift; fi
+    shift
+  done
+  if [[ "$url" == */latest ]]; then
+    if [[ "$FAIL_STAGE" == lookup ]]; then echo "release lookup failed" >&2; return 22; fi
+    printf '%s' "$LATEST"
+  else
+    if [[ "$FAIL_STAGE" == download ]]; then echo "release download failed" >&2; return 22; fi
+    cp "$ARCHIVE" "$output"
+  fi
+}
+download_release "$1"
+`
+			output, err := fixtureCommand(dir, env, "bash", "-c", definitions+mocks, "installer-test", destination)
+			if (err != nil) != tc.fail {
+				t.Fatalf("download error = %v, want failure = %v\n%s", err, tc.fail, output)
+			}
+			if tc.fail {
+				return
+			}
+			got, err := os.ReadFile(filepath.Join(destination, "natt"))
+			if err != nil || string(got) != string(data) {
+				t.Fatalf("downloaded binary = %q, %v", got, err)
+			}
+			requests, err := os.ReadFile(log)
+			want := "https://github.com/bitcanon/natt/releases/download/v27.01.2/natt-linux-" + tc.arch + "-27.01.2.tgz"
+			if err != nil || !strings.Contains(string(requests), want) {
+				t.Fatalf("wrong release asset: %s, %v; want %s", requests, err, want)
+			}
+		})
+	}
 }
 
 func TestReleaseScriptCommitsVersionBeforeTag(t *testing.T) {

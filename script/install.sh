@@ -1,25 +1,22 @@
 #!/usr/bin/env bash
 # Install or update the NATT SSH server as a systemd service.
-# Run as root from a checkout of the repository; re-run to update.
+# Run as root; re-run to update to the latest GitHub release.
 set -euo pipefail
 
-PROJDIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVICE_NAME="${SERVICE_NAME:-natt}"
 SERVICE_USER="${SERVICE_USER:-natt}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 DATA_DIR="${DATA_DIR:-/var/lib/natt}"
 LISTEN="${LISTEN:-}"
-PULL=0
 
 usage() {
   cat <<EOF
-Usage: sudo $0 [--pull] [--listen ADDR] [--uninstall]
+Usage: sudo $0 [--listen ADDR] [--uninstall]
 
-Builds natt, installs it to ${INSTALL_DIR}, and sets up the systemd service
+Downloads the latest NATT release, installs it to ${INSTALL_DIR}, and sets up the systemd service
 "${SERVICE_NAME}" running as user "${SERVICE_USER}". If the service already
 exists, the binary is replaced and the service is restarted (config is kept).
 
-  --pull          git pull --ff-only before building
   --listen ADDR   SSH listen address (default 0.0.0.0:2222; an existing
                   service keeps its address unless this is given)
   --uninstall     Stop and remove the service and binary (data is kept)
@@ -29,10 +26,43 @@ Environment: SERVICE_NAME, SERVICE_USER, INSTALL_DIR, DATA_DIR, LISTEN,
 EOF
 }
 
+download_release() {
+  local directory="$1" arch releases latest version archive tool
+  case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;;
+    i386|i486|i586|i686) arch=386 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) echo "unsupported CPU architecture: $(uname -m)" >&2; return 1 ;;
+  esac
+  for tool in curl tar; do
+    if ! command -v "$tool" >/dev/null; then
+      echo "$tool is required to download and extract the NATT release" >&2
+      return 1
+    fi
+  done
+  releases="https://github.com/bitcanon/natt/releases"
+  latest="$(curl --fail --silent --show-error --location \
+    --output /dev/null --write-out '%{url_effective}' "${releases}/latest")" || return 1
+  version="${latest#"${releases}/tag/v"}"
+  if [[ "$latest" == "$version" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "cannot determine the latest NATT release from: $latest" >&2
+    return 1
+  fi
+  archive="natt-linux-${arch}-${version}.tgz"
+  echo "Downloading NATT ${version} for linux/${arch}..."
+  curl --fail --silent --show-error --location \
+    --output "${directory}/release.tgz" "${releases}/download/v${version}/${archive}" || return 1
+  tar --extract --gzip --file "${directory}/release.tgz" --directory "$directory" \
+    --no-same-owner --no-same-permissions natt || return 1
+  if [[ ! -s "${directory}/natt" || ! -f "${directory}/natt" || -L "${directory}/natt" ]]; then
+    echo "release archive does not contain a regular natt binary" >&2
+    return 1
+  fi
+}
+
 UNINSTALL=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --pull) PULL=1 ;;
     --listen) LISTEN="${2:?--listen requires a value}"; shift ;;
     --uninstall) UNINSTALL=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -61,26 +91,6 @@ if [[ $UNINSTALL -eq 1 ]]; then
   exit 0
 fi
 
-# Run go and git as the checkout owner so root does not create root-owned files.
-OWNER="$(stat -c %U "$PROJDIR")"
-as_owner() {
-  if [[ "$OWNER" != root ]]; then
-    runuser -u "$OWNER" -- "$@"
-  else
-    "$@"
-  fi
-}
-
-if ! as_owner bash -c 'command -v go' >/dev/null; then
-  echo "Go is required to build natt (see go.mod for the minimum version)" >&2
-  exit 1
-fi
-
-cd "$PROJDIR"
-if [[ $PULL -eq 1 ]]; then
-  as_owner git pull --ff-only
-fi
-
 UPDATING=0
 [[ -f "$UNIT" ]] && UPDATING=1
 if [[ -z "$LISTEN" ]]; then
@@ -91,12 +101,9 @@ if [[ -z "$LISTEN" ]]; then
   LISTEN="${LISTEN:-0.0.0.0:2222}"
 fi
 
-echo "Building natt..."
-TMPBIN="$(mktemp "${TMPDIR:-/tmp}/natt.XXXXXX")"
-trap 'rm -f "$TMPBIN"' EXIT
-chmod 755 "$TMPBIN"
-chown "$OWNER" "$TMPBIN"
-as_owner go build -trimpath -o "$TMPBIN" .
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/natt.XXXXXX")"
+trap 'rm -f "$WORKDIR/natt" "$WORKDIR/release.tgz"; rmdir "$WORKDIR"' EXIT
+download_release "$WORKDIR"
 
 if ! id "$SERVICE_USER" >/dev/null 2>&1; then
   useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin "$SERVICE_USER"
@@ -104,7 +111,7 @@ fi
 install -d -o "$SERVICE_USER" -m 700 "$DATA_DIR"
 
 install -d "$INSTALL_DIR"
-install -m 755 -o root -g root "$TMPBIN" "${BINARY}.new"
+install -m 755 -o root -g root "$WORKDIR/natt" "${BINARY}.new"
 mv -f "${BINARY}.new" "$BINARY"
 
 # NATT stores its state under $XDG_CONFIG_HOME/natt.
