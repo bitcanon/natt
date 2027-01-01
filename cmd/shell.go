@@ -733,11 +733,18 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 	if len(matches) == 0 {
 		return m, nil
 	}
-	if len(matches) == 1 {
+	tokenStart := func() int {
 		start := position
 		for start > 0 && !unicode.IsSpace(line[start-1]) {
+			if line[start-1] == '|' && len(m.session.Complete(string(line[:start])+" ")) > 0 {
+				break
+			}
 			start--
 		}
+		return start
+	}
+	if len(matches) == 1 {
+		start := tokenStart()
 		end := position
 		for end < len(line) && !unicode.IsSpace(line[end]) {
 			end++
@@ -769,10 +776,7 @@ func (m shellModel) complete(help bool) (tea.Model, tea.Cmd) {
 			}
 			prefix = prefix[:i]
 		}
-		start := position
-		for start > 0 && !unicode.IsSpace(line[start-1]) {
-			start--
-		}
+		start := tokenStart()
 		typed := line[start:position]
 		if len(prefix) > len(typed) && strings.IndexFunc(string(prefix), unicode.IsSpace) < 0 && !strings.ContainsAny(string(prefix), "'\"\\") {
 			extension := string(prefix[len(typed):])

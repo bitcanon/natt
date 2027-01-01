@@ -6,7 +6,13 @@ import (
 	"strings"
 )
 
-const usagePipe = "usage: <command> | include|exclude|begin|find <text>"
+const usagePipe = "usage: <command> | include|exclude|begin <text>"
+
+var pipeFilterChoices = []Completion{
+	{"begin", "Show lines starting at the first match"},
+	{"exclude", "Exclude matching lines"},
+	{"include", "Include matching lines"},
+}
 
 type outputFilter struct {
 	kind string
@@ -15,6 +21,14 @@ type outputFilter struct {
 
 // splitPipe splits an unquoted "| filter text" suffix from a command line.
 func splitPipe(line string) (string, *outputFilter, error) {
+	if i := pipeIndex(line); i >= 0 {
+		filter, err := parseFilter(line[i+1:])
+		return line[:i], filter, err
+	}
+	return line, nil, nil
+}
+
+func pipeIndex(line string) int {
 	var quote rune
 	escaped := false
 	for i, r := range line {
@@ -30,11 +44,10 @@ func splitPipe(line string) (string, *outputFilter, error) {
 		case r == '"' || r == '\'':
 			quote = r
 		case r == '|':
-			filter, err := parseFilter(line[i+1:])
-			return line[:i], filter, err
+			return i
 		}
 	}
-	return line, nil, nil
+	return -1
 }
 
 func parseFilter(text string) (*outputFilter, error) {
@@ -42,7 +55,11 @@ func parseFilter(text string) (*outputFilter, error) {
 	if len(fields) < 2 {
 		return nil, fmt.Errorf(usagePipe)
 	}
-	kind, err := resolve(fields[0], []string{"include", "exclude", "begin", "find"})
+	kinds := make([]string, len(pipeFilterChoices))
+	for i, choice := range pipeFilterChoices {
+		kinds[i] = choice.Value
+	}
+	kind, err := resolve(fields[0], kinds)
 	if err != nil {
 		return nil, fmt.Errorf(usagePipe)
 	}
@@ -72,7 +89,7 @@ func (f *outputFilter) apply(result Result) Result {
 		switch f.kind {
 		case "exclude":
 			keep = !match
-		case "begin", "find":
+		case "begin":
 			started = started || match
 			keep = started
 		}

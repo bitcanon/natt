@@ -635,6 +635,12 @@ Other show commands include `show`, `show version`, `show status`,
 `show task status [filter]`, `show task <id>`, `show tag summary`,
 `show tag <name>`, `show running-config`, and `show startup-config`.
 
+Append `| include <expression>`, `| exclude <expression>`, or
+`| begin <expression>` to filter output by a case-insensitive regular
+expression. `begin` shows the first matching line and everything after it.
+For example, `show running-config | include port` shows lines containing
+`port`.
+
 Use `show run task 9`, `show run project networking`, `show run tag automation`,
 or `show run user admin` to display an individual running-configuration section.
 Omit the name or ID to display all sections of that type. Global settings can

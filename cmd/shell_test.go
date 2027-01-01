@@ -1006,6 +1006,37 @@ func TestAmbiguousCompletionExtendsCommonPrefix(t *testing.T) {
 	}
 }
 
+func TestPipeTabCompletion(t *testing.T) {
+	session := interpreter.New(nruntime.New(model.Default()), "dev")
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{"show running-config | inc", "show running-config | include "},
+		{"show running-config | ex", "show running-config | exclude "},
+		{"show running-config | b", "show running-config | begin "},
+		{"show running-config|inc", "show running-config|include "},
+		{"show running-config |inc", "show running-config |include "},
+	} {
+		input := textinput.New()
+		input.Focus()
+		input.SetValue(tc.input)
+		input.CursorEnd()
+		updated, _ := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		if got := updated.(shellModel).input.Value(); got != tc.want {
+			t.Errorf("Tab after %q = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+	input := textinput.New()
+	input.Focus()
+	input.SetValue("show running-config|inc port")
+	input.SetCursor(len([]rune("show running-config|inc")))
+	updated, _ := (shellModel{session: session, input: input}).Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := updated.(shellModel).input.Value(); got != "show running-config|include port" {
+		t.Fatalf("Tab with trailing expression = %q", got)
+	}
+}
+
 func TestClearScreenPreservesInput(t *testing.T) {
 	session := interpreter.New(nruntime.New(model.Default()), "dev")
 	for _, confirm := range []bool{false, true} {

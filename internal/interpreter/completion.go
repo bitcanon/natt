@@ -64,6 +64,9 @@ func (s *Session) Complete(line string) []string {
 
 // CompletionUsage returns the usage hint for a contextual help request.
 func (s *Session) CompletionUsage(line string) string {
+	if !s.InChat() && pipeIndex(line) >= 0 {
+		return ""
+	}
 	if privileged, rest, ok := s.doShowCompletion(line); ok {
 		return privileged.CompletionUsage(rest)
 	}
@@ -196,6 +199,9 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 // FallbackCompletionUsage describes a recognized command when no specific
 // completion or executable form is available at the cursor.
 func (s *Session) FallbackCompletionUsage(line string) string {
+	if !s.InChat() && pipeIndex(line) >= 0 {
+		return usagePipe
+	}
 	if privileged, rest, ok := s.doShowCompletion(line); ok {
 		return privileged.FallbackCompletionUsage(rest)
 	}
@@ -329,6 +335,9 @@ func (s *Session) FallbackCompletionUsage(line string) string {
 
 // ContextHelp returns concise syntax help while preserving dynamic Tab completion.
 func (s *Session) ContextHelp(line string) []Completion {
+	if !s.InChat() && pipeIndex(line) >= 0 {
+		return s.CompletionHelp(line)
+	}
 	if privileged, rest, ok := s.doShowCompletion(line); ok {
 		return privileged.ContextHelp(rest)
 	}
@@ -485,6 +494,22 @@ func (completionStore) Save(model.Config) error       { return nil }
 
 // CompletionHelp returns matching choices and their contextual descriptions.
 func (s *Session) CompletionHelp(line string) []Completion {
+	if i := pipeIndex(line); i >= 0 && !s.InChat() {
+		if strings.TrimSpace(line[:i]) == "" {
+			return nil
+		}
+		suffix := strings.TrimLeft(line[i+1:], " \t")
+		if strings.IndexAny(suffix, " \t\r\n") >= 0 {
+			return nil
+		}
+		var matches []Completion
+		for _, choice := range pipeFilterChoices {
+			if strings.HasPrefix(choice.Value, strings.ToLower(suffix)) {
+				matches = append(matches, choice)
+			}
+		}
+		return matches
+	}
 	if privileged, rest, ok := s.doShowCompletion(line); ok {
 		return privileged.CompletionHelp(rest)
 	}
