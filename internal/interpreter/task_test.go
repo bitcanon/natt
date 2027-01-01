@@ -568,6 +568,18 @@ func TestOverdueFilterAndInfobarNotice(t *testing.T) {
 		strings.Contains(result.Output, "later") || strings.Contains(result.Output, "done") {
 		t.Fatalf("overdue filter: %q, %v", result.Output, err)
 	}
+	for _, cmd := range []string{"show task status today", "show task status mine today"} {
+		result, err = s.Execute(cmd)
+		if err != nil || !strings.Contains(result.Output, "today") || strings.Contains(result.Output, "late") ||
+			strings.Contains(result.Output, "later") || strings.Contains(result.Output, "done") {
+			t.Fatalf("%s: %q, %v", cmd, result.Output, err)
+		}
+	}
+	result, err = s.Execute("show task status mine week")
+	if err != nil || !strings.Contains(result.Output, "today") || !strings.Contains(result.Output, "later") ||
+		strings.Contains(result.Output, "late\n") || strings.Contains(result.Output, "done") {
+		t.Fatalf("week filter: %q, %v", result.Output, err)
+	}
 	if got := s.Status().Text; got != "admin (SSH) - 1 overdue, 1 due today" {
 		t.Fatalf("status: %q", got)
 	}

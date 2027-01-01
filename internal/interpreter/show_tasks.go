@@ -106,11 +106,19 @@ func taskData(task model.Task) TaskData {
 
 func showTasks(cfg model.Config, args []string, projectScope, me string) (Result, error) {
 	filter, value := "", ""
+	dueRange := ""
 	if len(args) > 0 {
 		var err error
-		filter, err = resolve(args[0], []string{"all", "pending", "in-progress", "completed", "overdue", "project", "tag", "mine", "user"})
+		filter, err = resolve(args[0], []string{"all", "pending", "in-progress", "completed", "overdue", "today", "week", "project", "tag", "mine", "user"})
 		if err != nil {
 			return Result{}, err
+		}
+		// "mine today|week" and "user <name> today|week" narrow the owner filter by due date.
+		if filter == "mine" && len(args) == 2 || filter == "user" && len(args) == 3 {
+			if r, err := resolve(args[len(args)-1], []string{"today", "week"}); err == nil {
+				dueRange = r
+				args = args[:len(args)-1]
+			}
 		}
 		if filter == "mine" {
 			if me == "" || len(args) != 1 {
@@ -155,6 +163,7 @@ func showTasks(cfg model.Config, args []string, projectScope, me string) (Result
 	}
 	var tasks []model.Task
 	today := time.Now().Format("2006-01-02")
+	weekEnd := time.Now().AddDate(0, 0, 6).Format("2006-01-02")
 	for _, task := range cfg.Tasks {
 		if projectScope != "" && !strings.EqualFold(taskProject(task), projectScope) {
 			continue
@@ -171,8 +180,15 @@ func showTasks(cfg model.Config, args []string, projectScope, me string) (Result
 			if !validTaskDate(task.Due) || task.Due >= today {
 				continue
 			}
+		case "today", "week":
+			if !dueInRange(task.Due, filter, today, weekEnd) {
+				continue
+			}
 		case "mine", "user":
 			if !strings.EqualFold(task.Owner, value) && !strings.EqualFold(task.Assignee, value) {
+				continue
+			}
+			if dueRange != "" && !dueInRange(task.Due, dueRange, today, weekEnd) {
 				continue
 			}
 		case "project":
@@ -250,4 +266,16 @@ func formatTaskTable(tasks []model.Task, compact, multiUser bool) Result {
 			return model.RoleTaskTitle
 		}
 	}, "tasks")
+}
+
+// dueInRange reports whether due falls on today, or within today through
+// weekEnd (the next seven days) for the "week" range.
+func dueInRange(due, rng, today, weekEnd string) bool {
+	if !validTaskDate(due) {
+		return false
+	}
+	if rng == "today" {
+		return due == today
+	}
+	return due >= today && due <= weekEnd
 }
