@@ -96,6 +96,37 @@ type shellModel struct {
 	cursorColor   color.Color
 	commandFailed bool
 	pendingChat   *nruntime.ChatMessage
+	sshNotice     *sshPasswordNotice
+}
+
+type sshPasswordNotice struct {
+	state   *nruntime.Runtime
+	running *initialPasswordGuard
+	startup initialPasswordGuard
+	local   bool
+}
+
+func (n *sshPasswordNotice) text() string {
+	if n == nil {
+		return ""
+	}
+	blocked, err := n.running.check(n.state.Running())
+	if err != nil {
+		return "SSH status unavailable: admin password check failed"
+	}
+	if blocked {
+		return "SSH disabled: change admin password"
+	}
+	if n.local {
+		blocked, err := n.startup.check(n.state.Startup())
+		if err != nil {
+			return "SSH status unavailable: admin password check failed"
+		}
+		if blocked {
+			return "SSH disabled: save configuration"
+		}
+	}
+	return ""
 }
 
 type pagePrintedMsg struct{}
@@ -109,7 +140,7 @@ const (
 	pageLine
 )
 
-func runShell(session *interpreter.Session) error {
+func runShell(session *interpreter.Session, state *nruntime.Runtime) error {
 	currentUser, err := user.Current()
 	if err != nil {
 		return fmt.Errorf("find current user for local shell: %w", err)
@@ -125,7 +156,10 @@ func runShell(session *interpreter.Session) error {
 	input := newShellInput(session)
 	output, writer := newShellOutput(os.Stdout)
 	defer close(output.done)
-	m := shellModel{session: session, input: input, output: output, colorProfile: localColorProfile()}
+	m := shellModel{
+		session: session, input: input, output: output, colorProfile: localColorProfile(),
+		sshNotice: &sshPasswordNotice{state: state, running: &initialPasswordGuard{}, local: true},
+	}
 	m.setSessionPrompt()
 	m.syncPromptStyle()
 	if _, err := tea.NewProgram(m, tea.WithOutput(writer)).Run(); err != nil {
@@ -803,8 +837,19 @@ func (m shellModel) View() tea.View {
 	}
 	border := m.colorText(borderText, model.RoleInfobarBorder)
 	header := border + m.render(status.Text, status.Spans)
-	if m.width > 0 && ansi.StringWidth(header) > m.width && status.LockHolder != "" {
-		header = border + m.colorText("locked by "+status.LockHolder, model.RoleInfobarLockNotice)
+	notice := m.sshNotice.text()
+	if notice != "" {
+		header += m.colorText(" - ", model.RoleInfobarPunctuation) + m.colorText(notice, model.RoleMessageWarning)
+	}
+	if m.width > 0 && ansi.StringWidth(header) > m.width {
+		if status.LockHolder != "" {
+			header = border + m.colorText("locked by "+status.LockHolder, model.RoleInfobarLockNotice)
+			if notice != "" {
+				header += m.colorText(" - ", model.RoleInfobarPunctuation) + m.colorText(notice, model.RoleMessageWarning)
+			}
+		} else if notice != "" {
+			header = border + m.colorText(notice, model.RoleMessageWarning)
+		}
 	}
 	if m.width > 0 {
 		header = ansi.Truncate(header, m.width, "…")

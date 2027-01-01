@@ -43,11 +43,12 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 	scanner := bufio.NewScanner(strings.NewReader(text))
 	scanner.Buffer(make([]byte, 4096), 4*1024*1024)
 	line, seenVersion, seenNextID, ended := offset, false, false, false
+	legacySMTP, nestedSMTP, explicitSMTP := false, false, false
 	var projects, tags, users, lists []string
 	for scanner.Scan() {
 		line++
 		text := scanner.Text()
-		if strings.TrimSpace(text) == "!" && (s.mode == projectMode || s.mode == tagMode || s.mode == taskMode || s.mode == userMode || s.mode == aclMode) {
+		if strings.TrimSpace(text) == "!" && (s.mode == projectMode || s.mode == tagMode || s.mode == taskMode || s.mode == userMode || s.mode == aclMode || s.mode == notifyMode || s.mode == smtpMode) {
 			if _, err := s.Execute("exit"); err != nil {
 				return model.Config{}, fmt.Errorf("line %d: %w", line, err)
 			}
@@ -127,8 +128,25 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 			len(words) == 3 && strings.EqualFold(words[1], "ssh") && strings.EqualFold(words[2], "max-sessions") ||
 			len(words) == 2 && strings.EqualFold(words[1], "theme"))
 		validNo = validNo || s.mode == userMode && len(words) == 3 && strings.EqualFold(words[1], "infobar") && strings.EqualFold(words[2], "due")
+		validNo = validNo || s.mode == userMode && len(words) == 3 && strings.EqualFold(words[1], "notify") && strings.EqualFold(words[2], "enable")
+		validNo = validNo || (s.mode == notifyMode || s.mode == smtpMode) && len(words) == 2 && strings.EqualFold(words[1], "enable")
+		validNo = validNo || s.mode == notifyMode && len(words) == 3 && strings.EqualFold(words[1], "smtp") && strings.EqualFold(words[2], "enable")
+		validNo = validNo || s.mode == configMode && len(words) == 4 && strings.EqualFold(words[1], "notify") && strings.EqualFold(words[2], "smtp") && strings.EqualFold(words[3], "enable")
 		if command == "exit" || command == "no" && !validNo || command == "rename" || command == "task" {
 			return model.Config{}, fmt.Errorf("line %d: command %q is not valid in a configuration file", line, words[0])
+		}
+		if s.mode == configMode && command == "notify" && len(words) >= 3 && matchesKeyword(words[1], "smtp") {
+			legacySMTP = true
+			explicitSMTP = explicitSMTP || len(words) == 3 && matchesKeyword(words[2], "enable")
+		}
+		if s.mode == notifyMode && command == "smtp" ||
+			s.mode == configMode && command == "notify" && len(words) == 2 && matchesKeyword(words[1], "smtp") {
+			nestedSMTP = true
+		}
+		if s.mode == smtpMode && (command == "enable" || command == "no" && len(words) == 2 && matchesKeyword(words[1], "enable")) ||
+			s.mode == notifyMode && command == "no" && len(words) == 3 && matchesKeyword(words[1], "smtp") && matchesKeyword(words[2], "enable") ||
+			s.mode == configMode && command == "no" && len(words) == 4 && matchesKeyword(words[1], "notify") && matchesKeyword(words[2], "smtp") && matchesKeyword(words[3], "enable") {
+			explicitSMTP = true
 		}
 		if s.mode == configMode && len(words) == 2 && (command == "project" || command == "tag" || command == "user" || command == "access-list") {
 			seen := &projects
@@ -158,6 +176,11 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 	}
 	if !seenVersion || !ended {
 		return model.Config{}, fmt.Errorf("line %d: configuration requires version and end", line)
+	}
+	if legacySMTP && !nestedSMTP && !explicitSMTP {
+		if err := r.Update(func(cfg *model.Config) error { cfg.Notify.SMTPEnabled = true; return nil }); err != nil {
+			return model.Config{}, fmt.Errorf("migrate legacy SMTP settings: %w", err)
+		}
 	}
 	cfg := r.Running()
 	if len(cfg.Tasks) > 0 && hasDefaultProject(cfg) {
@@ -251,7 +274,7 @@ func Format(cfg model.Config) string {
 			fmt.Fprintf(&out, " email %s\n", configWord(user.Email))
 		}
 		if user.NotifyOff {
-			out.WriteString(" notify off\n")
+			out.WriteString(" no notify enable\n")
 		}
 		if user.NotifyTime != "" {
 			fmt.Fprintf(&out, " notify time %s\n", user.NotifyTime)
@@ -337,28 +360,45 @@ func Format(cfg model.Config) string {
 }
 
 func formatNotify(out *strings.Builder, n model.Notify) {
+	hasSMTP := n.SMTPEnabled || n.Host != "" || n.Port != 0 || n.Security != model.SMTPStartTLS ||
+		n.Username != "" || n.From != "" || n.EffectiveFromName() != model.DefaultNotifyFromName
+	if !n.Enabled && !hasSMTP && n.Time == model.DefaultNotifyTime && n.Timezone == "" {
+		return
+	}
+	out.WriteString("notify\n")
 	if n.Enabled {
-		out.WriteString("notify on\n")
+		out.WriteString(" enable\n")
 	}
-	if n.Host != "" {
-		fmt.Fprintf(out, "notify smtp host %s\n", configWord(n.Host))
-	}
-	if n.Port != 0 {
-		fmt.Fprintf(out, "notify smtp port %d\n", n.Port)
-	}
-	if n.Security != model.SMTPStartTLS {
-		fmt.Fprintf(out, "notify smtp security %s\n", n.Security)
-	}
-	if n.Username != "" {
-		fmt.Fprintf(out, "notify smtp username %s\n", configWord(n.Username))
-	}
-	if n.From != "" {
-		fmt.Fprintf(out, "notify smtp from %s\n", configWord(n.From))
+	if hasSMTP {
+		out.WriteString(" smtp\n")
+		if n.SMTPEnabled {
+			out.WriteString("  enable\n")
+		}
+		if n.Host != "" {
+			fmt.Fprintf(out, "  host %s\n", configWord(n.Host))
+		}
+		if n.Port != 0 {
+			fmt.Fprintf(out, "  port %d\n", n.Port)
+		}
+		if n.Security != model.SMTPStartTLS {
+			fmt.Fprintf(out, "  security %s\n", n.Security)
+		}
+		if n.Username != "" {
+			fmt.Fprintf(out, "  username %s\n", configWord(n.Username))
+		}
+		if n.From != "" {
+			fmt.Fprintf(out, "  from %s\n", configWord(n.From))
+		}
+		if n.EffectiveFromName() != model.DefaultNotifyFromName {
+			fmt.Fprintf(out, "  from-name %s\n", configWord(n.FromName))
+		}
+		out.WriteString(" !\n")
 	}
 	if n.Time != model.DefaultNotifyTime {
-		fmt.Fprintf(out, "notify time %s\n", n.Time)
+		fmt.Fprintf(out, " time %s\n", n.Time)
 	}
 	if n.Timezone != "" {
-		fmt.Fprintf(out, "notify timezone %s\n", configWord(n.Timezone))
+		fmt.Fprintf(out, " timezone %s\n", configWord(n.Timezone))
 	}
+	out.WriteString("!\n")
 }

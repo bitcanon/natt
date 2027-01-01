@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata" // IANA zones must resolve on hosts without a zoneinfo database.
+	"unicode"
+	"unicode/utf8"
 )
 
 // SMTPSecurity selects how the SMTP connection is protected.
@@ -17,7 +19,10 @@ const (
 	SMTPNone     SMTPSecurity = "none"
 )
 
-const DefaultNotifyTime = "08:00"
+const (
+	DefaultNotifyTime     = "08:00"
+	DefaultNotifyFromName = "NATT Notification"
+)
 
 // SMTPSecurities lists the supported security modes.
 func SMTPSecurities() []SMTPSecurity { return []SMTPSecurity{SMTPStartTLS, SMTPTLS, SMTPNone} }
@@ -25,12 +30,14 @@ func SMTPSecurities() []SMTPSecurity { return []SMTPSecurity{SMTPStartTLS, SMTPT
 // Notify configures the daily e-mail digest. The SMTP password is never part
 // of the configuration; the server reads it from the environment.
 type Notify struct {
-	Enabled  bool
-	Host     string
-	Port     int
-	Security SMTPSecurity
-	Username string
-	From     string
+	Enabled     bool
+	SMTPEnabled bool
+	Host        string
+	Port        int
+	Security    SMTPSecurity
+	Username    string
+	From        string
+	FromName    string
 	// Time is the local HH:MM send time; Timezone is an IANA name, where
 	// empty means the server's local zone.
 	Time     string
@@ -45,6 +52,17 @@ func (n *Notify) Normalize() {
 	if n.Time == "" {
 		n.Time = DefaultNotifyTime
 	}
+	if n.FromName == "" {
+		n.FromName = DefaultNotifyFromName
+	}
+}
+
+// EffectiveFromName returns the configured sender name or its default.
+func (n Notify) EffectiveFromName() string {
+	if n.FromName == "" {
+		return DefaultNotifyFromName
+	}
+	return n.FromName
 }
 
 // EffectivePort returns the configured port or the default for the security mode.
@@ -66,6 +84,15 @@ func ValidEmail(value string) error {
 	addr, err := mail.ParseAddress(value)
 	if err != nil || addr.Address != value || addr.Name != "" || len(value) > 254 {
 		return fmt.Errorf("invalid e-mail address %q", value)
+	}
+	return nil
+}
+
+// ValidFromName validates a display name for an e-mail From header.
+func ValidFromName(value string) error {
+	if len(value) > 255 || strings.TrimSpace(value) == "" || !utf8.ValidString(value) ||
+		strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return fmt.Errorf("invalid SMTP sender name")
 	}
 	return nil
 }

@@ -22,8 +22,9 @@ func newGenerateCommand(configFile *string) *cobra.Command {
 	demo := &cobra.Command{
 		Use: "exampleconfig [name]", Short: "Save a demo configuration with users, projects, tags and tasks to flash",
 		Long: "Save a demo configuration to flash:<name>.config (default: demo) without changing the\n" +
-			"startup-config. Every demo account uses the password \"" + initialAdminPassword + "\". Load it in the shell with\n" +
-			"\"copy flash:demo.config running-config\".",
+			"startup-config. Every demo account uses the password \"" + initialAdminPassword + "\". Load it in a local shell with\n" +
+			"\"copy flash:demo.config running-config\", then change the admin password and save before\n" +
+			"starting SSH. Change or remove the other demo passwords before exposing the server.",
 		Aliases: []string{"example-config"}, Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := "demo"
@@ -45,7 +46,10 @@ func newGenerateCommand(configFile *string) *cobra.Command {
 			if err := (storage.Flash{Directory: settings.flash}).Save(name, cfg, force); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Saved flash:%[1]s.config. In the shell: copy flash:%[1]s.config running-config\n", name)
+			fmt.Fprintf(cmd.OutOrStdout(), "Saved flash:%[1]s.config (not yet active).\n"+
+				"In a local shell: copy flash:%[1]s.config running-config\n"+
+				"Then change the admin password and save before starting SSH.\n"+
+				"Change or remove the other demo passwords before exposing the server.\n", name)
 			return nil
 		},
 	}

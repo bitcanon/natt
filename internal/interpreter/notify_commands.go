@@ -10,11 +10,45 @@ import (
 )
 
 const (
-	usageNotify     = "usage: notify on | notify smtp host|port|security|username|from <value> | notify time <HH:MM> | notify timezone <zone>"
-	usageUserNotify = "usage: notify on|off | notify time <HH:MM> | notify timezone <zone>"
-	usageNoNotify   = "usage: no notify on | smtp username | time | timezone"
+	usageNotify     = "usage: notify [enable | smtp | time <HH:MM> | timezone <zone>]"
+	usageTestNotify = "usage: notify test [<user>]"
+	usageUserNotify = "usage: notify enable | notify time <HH:MM> | notify timezone <zone>"
+	usageNoNotify   = "usage: no notify enable | smtp <setting> | time | timezone"
 	usageEmail      = "usage: email <address>"
 )
+
+type testNotificationRequest struct {
+	config model.Config
+	user   model.User
+}
+
+func (s *Session) testNotification(words []string) (Result, error) {
+	if len(words) < 1 || len(words) > 2 || !matchesKeyword(words[0], "test") {
+		return Result{}, fmt.Errorf(usageTestNotify)
+	}
+	name := s.principal
+	if name == "" {
+		name = s.localUser
+	}
+	if len(words) == 2 {
+		if s.role() != model.PrivilegeAdmin && !strings.EqualFold(words[1], s.principal) {
+			return Result{}, fmt.Errorf("%w: you can only send a test notification to yourself", errPermission)
+		}
+		name = words[1]
+	}
+	if name == "" {
+		return Result{}, fmt.Errorf("no current user; specify a user with notify test <user>")
+	}
+	cfg := s.runtime.Running()
+	user := auth.FindUser(cfg, name)
+	if user == nil {
+		return Result{}, fmt.Errorf("user %q not found; specify a configured user", name)
+	}
+	return Result{testNotification: &testNotificationRequest{
+		config: model.Config{Hostname: cfg.Hostname, Notify: cfg.Notify, Tasks: cfg.Tasks},
+		user:   model.User{Name: user.Name, Email: user.Email, NotifyTimezone: user.NotifyTimezone},
+	}}, nil
+}
 
 func validSMTPHost(value string) error {
 	if value == "" || len(value) > 253 || strings.ContainsAny(value, " \t\r\n/@\\") {
@@ -36,9 +70,13 @@ func (s *Session) configureNotify(words []string) error {
 		return fmt.Errorf("%w: administrator privilege required", errPermission)
 	}
 	if len(words) == 0 {
+		if s.mode == configMode {
+			s.mode = notifyMode
+			return nil
+		}
 		return fmt.Errorf(usageNotify)
 	}
-	field, err := resolve(words[0], []string{"on", "smtp", "time", "timezone"})
+	field, err := resolve(words[0], []string{"enable", "on", "smtp", "time", "timezone"})
 	if err != nil {
 		return fmt.Errorf(usageNotify)
 	}
@@ -47,9 +85,9 @@ func (s *Session) configureNotify(words []string) error {
 		return s.runtime.Update(func(c *model.Config) error { change(&c.Notify); return nil })
 	}
 	switch field {
-	case "on":
+	case "enable", "on":
 		if len(args) != 0 {
-			return fmt.Errorf("usage: notify on")
+			return fmt.Errorf("usage: notify enable")
 		}
 		return update(func(n *model.Notify) { n.Enabled = true })
 	case "time":
@@ -70,11 +108,18 @@ func (s *Session) configureNotify(words []string) error {
 		}
 		return update(func(n *model.Notify) { n.Timezone = args[0] })
 	}
-	const usageSMTP = "usage: notify smtp host|port|security|username|from <value>"
+	const usageSMTP = "usage: smtp enable | host|port|security|username|from|from-name <value>"
+	if len(args) == 0 && s.mode != smtpMode {
+		s.mode = smtpMode
+		return nil
+	}
+	if len(args) == 1 && matchesKeyword(args[0], "enable") {
+		return update(func(n *model.Notify) { n.SMTPEnabled = true })
+	}
 	if len(args) != 2 {
 		return fmt.Errorf(usageSMTP)
 	}
-	setting, err := resolve(args[0], []string{"host", "port", "security", "username", "from"})
+	setting, err := resolve(args[0], []string{"host", "port", "security", "username", "from", "from-name"})
 	if err != nil {
 		return fmt.Errorf(usageSMTP)
 	}
@@ -106,6 +151,11 @@ func (s *Session) configureNotify(words []string) error {
 			return err
 		}
 		return update(func(n *model.Notify) { n.Username = value })
+	case "from-name":
+		if err := model.ValidFromName(value); err != nil {
+			return err
+		}
+		return update(func(n *model.Notify) { n.FromName = value })
 	}
 	if err := model.ValidEmail(value); err != nil {
 		return err
@@ -121,26 +171,43 @@ func (s *Session) removeNotify(words []string) error {
 	if len(words) == 0 {
 		return fmt.Errorf(usageNoNotify)
 	}
-	field, err := resolve(words[0], []string{"on", "smtp", "time", "timezone"})
+	field, err := resolve(words[0], []string{"enable", "on", "smtp", "time", "timezone"})
 	if err != nil {
 		return fmt.Errorf(usageNoNotify)
 	}
+	setting := ""
 	if field == "smtp" {
 		if len(words) != 2 {
-			return fmt.Errorf("usage: no notify smtp username")
+			return fmt.Errorf("usage: no smtp enable|host|port|security|username|from|from-name")
 		}
-		if _, err := resolve(words[1], []string{"username"}); err != nil {
-			return fmt.Errorf("usage: no notify smtp username")
+		setting, err = resolve(words[1], []string{"enable", "host", "port", "security", "username", "from", "from-name"})
+		if err != nil {
+			return fmt.Errorf("usage: no smtp enable|host|port|security|username|from|from-name")
 		}
 	} else if len(words) != 1 {
 		return fmt.Errorf("usage: no notify %s", field)
 	}
 	return s.runtime.Update(func(c *model.Config) error {
 		switch field {
-		case "on":
+		case "enable", "on":
 			c.Notify.Enabled = false
 		case "smtp":
-			c.Notify.Username = ""
+			switch setting {
+			case "enable":
+				c.Notify.SMTPEnabled = false
+			case "host":
+				c.Notify.Host = ""
+			case "port":
+				c.Notify.Port = 0
+			case "security":
+				c.Notify.Security = model.SMTPStartTLS
+			case "username":
+				c.Notify.Username = ""
+			case "from":
+				c.Notify.From = ""
+			case "from-name":
+				c.Notify.FromName = model.DefaultNotifyFromName
+			}
 		case "time":
 			c.Notify.Time = model.DefaultNotifyTime
 		case "timezone":
@@ -166,13 +233,13 @@ func (s *Session) configureUserNotify(words []string) error {
 	if len(words) == 0 {
 		return fmt.Errorf(usageUserNotify)
 	}
-	field, err := resolve(words[0], []string{"on", "off", "time", "timezone"})
+	field, err := resolve(words[0], []string{"enable", "on", "off", "time", "timezone"})
 	if err != nil {
 		return fmt.Errorf(usageUserNotify)
 	}
 	args := words[1:]
 	switch field {
-	case "on", "off":
+	case "enable", "on", "off":
 		if len(args) != 0 {
 			return fmt.Errorf("usage: notify %s", field)
 		}
@@ -208,16 +275,18 @@ func (s *Session) configureEmail(words []string) error {
 
 // removeUserNotify clears a personal notification override.
 func (s *Session) removeUserNotify(words []string) error {
-	const usage = "usage: no notify time | timezone"
+	const usage = "usage: no notify enable | time | timezone"
 	if len(words) != 1 {
 		return fmt.Errorf(usage)
 	}
-	field, err := resolve(words[0], []string{"time", "timezone"})
+	field, err := resolve(words[0], []string{"enable", "time", "timezone"})
 	if err != nil {
 		return fmt.Errorf(usage)
 	}
 	return s.updateCurrentUser(func(u *model.User) {
-		if field == "time" {
+		if field == "enable" {
+			u.NotifyOff = true
+		} else if field == "time" {
 			u.NotifyTime = ""
 		} else {
 			u.NotifyTimezone = ""

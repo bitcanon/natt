@@ -1,8 +1,10 @@
 package interpreter
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
+	"github.com/bitcanon/natt/internal/notify"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 )
 
@@ -25,6 +28,8 @@ const (
 	workTaskMode
 	userMode
 	aclMode
+	notifyMode
+	smtpMode
 )
 
 // Store provides startup-config persistence.
@@ -74,13 +79,14 @@ type Session struct {
 	presentProject string
 	presentTask    int
 	preview        bool
+	notifySender   notify.Sender
 }
 
 var nextSessionID atomic.Uint64
 
 // New creates a command session.
 func New(r *nruntime.Runtime, version string) *Session {
-	return &Session{id: nextSessionID.Add(1), runtime: r, version: version, started: time.Now()}
+	return &Session{id: nextSessionID.Add(1), runtime: r, version: version, started: time.Now(), notifySender: notify.SMTPSender{}}
 }
 
 // SetBuildNumber supplies the build identifier displayed by show version.
@@ -226,6 +232,10 @@ func (s *Session) PromptWithSpans() (string, []OutputSpan) {
 		label, suffix, hasSuffix = "config", "user", true
 	case aclMode:
 		label, suffix, hasSuffix = "config", "acl", true
+	case notifyMode:
+		label, suffix, hasSuffix = "config", "notify", true
+	case smtpMode:
+		label, suffix, hasSuffix = "config", "notify-smtp", true
 	}
 	if s.InChat() {
 		label, suffix, hasSuffix = "chat", s.chatRecipient, true
@@ -271,11 +281,34 @@ type Result struct {
 	RequestPassword      bool
 	RequestNotes         bool
 	// Data is the structured form of Output for machine-readable callers.
-	Data any
+	Data             any
+	testNotification *testNotificationRequest
 }
 
 // Execute parses and executes one command.
-func (s *Session) Execute(line string) (result Result, resultErr error) {
+func (s *Session) Execute(line string) (Result, error) {
+	result, err := s.execute(line)
+	if err != nil || result.testNotification == nil || s.preview {
+		return result, err
+	}
+	request := result.testNotification
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := notify.SendTest(ctx, s.notifySender, request.config, os.Getenv("NATT_SMTP_PASSWORD"), request.user, time.Now()); err != nil {
+		return Result{}, err
+	}
+	result = messageResult(fmt.Sprintf("Test notification sent to %s.\n", request.user.Name), model.RoleMessageSuccess)
+	_, filter, err := splitPipe(line)
+	if err != nil {
+		return Result{}, err
+	}
+	if filter != nil {
+		result = filter.apply(result)
+	}
+	return result, nil
+}
+
+func (s *Session) execute(line string) (result Result, resultErr error) {
 	defer s.runtime.LockCommands()()
 	before := s.runtime.Running()
 	skipChanges := false
@@ -332,6 +365,11 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		return grammar.execute(s, words)
 	}
 	switch words[0] {
+	case "notify":
+		if s.mode == execMode {
+			return s.testNotification(words[1:])
+		}
+		return Result{}, s.configure(words)
 	case "chat":
 		return s.chat(words[1:], chatQuotedRecipient(line))
 	case "do":
@@ -410,6 +448,8 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 			s.mode = execMode
 		case workTaskMode:
 			s.mode = workProjectMode
+		case smtpMode:
+			s.mode = notifyMode
 		default:
 			s.mode = configMode
 		}

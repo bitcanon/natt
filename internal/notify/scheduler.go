@@ -112,11 +112,20 @@ func schedule(cfg model.Config, user model.User) (string, *time.Location, error)
 	return clock, loc, err
 }
 
+// DigestDate returns today's date in the user's effective notification timezone.
+func DigestDate(cfg model.Config, user model.User, now time.Time) (string, error) {
+	_, loc, err := schedule(cfg, user)
+	if err != nil {
+		return "", err
+	}
+	return now.In(loc).Format(dateLayout), nil
+}
+
 // Tick sends every digest that is due at now.
 func (s *Scheduler) Tick(ctx context.Context, now time.Time) {
 	cfg := s.Config()
 	n := cfg.Notify
-	if !n.Enabled || n.Host == "" || n.From == "" {
+	if !n.Enabled || !n.SMTPEnabled || n.Host == "" || n.From == "" {
 		return
 	}
 	s.mu.Lock()

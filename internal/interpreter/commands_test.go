@@ -24,24 +24,28 @@ func TestCommandAvailability(t *testing.T) {
 		loading              bool
 		want                 string
 	}{
-		{"admin exec", "", "", execMode, false, "chat configure copy delete dir end exit export import more quit reload show use write"},
+		{"admin exec", "", "", execMode, false, "chat configure copy delete dir end exit export import more notify quit reload show use write"},
 		{"admin config", "", "", configMode, false, "access-list chat color do end exit hostname infobar logging no notify project rename ssh tag task theme user"},
 		{"admin project", "", "", projectMode, false, "chat color description do due end exit no owner priority show status url"},
 		{"admin tag", "", "", tagMode, false, "chat description do end exit no show"},
 		{"admin user-mode", "", "", userMode, false, "access-group chat do email end exit infobar no notify password privilege show ssh-key theme"},
 		{"admin acl", "", "", aclMode, false, "chat deny do end exit no permit remark show"},
+		{"admin notify", "", "", notifyMode, false, "chat do enable end exit no smtp time timezone"},
+		{"admin smtp", "", "", smtpMode, false, "chat do enable end exit from from-name host no port security username"},
 		{"admin task", "", "", taskMode, false, "assign chat completed-date do due end exit no notes owner priority project show status tag ticket-id title url"},
 		{"admin work project", "", "home", workProjectMode, false, "chat color description do due end exit no owner priority show status task url"},
 		{"admin work task", "", "", workTaskMode, false, "assign chat completed-date do due end exit no notes owner priority project show status tag ticket-id title url"},
 		{"admin loading config", "", "", configMode, true, "access-list end exit hostname infobar logging no notify project rename ssh tag task theme user"},
 		{"admin loading project", "", "", projectMode, true, "color description due end exit no owner priority status url"},
 		{"admin loading acl", "", "", aclMode, true, "deny end exit no permit remark"},
+		{"admin loading notify", "", "", notifyMode, true, "enable end exit no smtp time timezone"},
+		{"admin loading smtp", "", "", smtpMode, true, "enable end exit from from-name host no port security username"},
 		{"admin default project", "", "default", workProjectMode, false, "chat do end exit show task"},
-		{"user exec", "user", "", execMode, false, "chat configure end exit quit show use"},
+		{"user exec", "user", "", execMode, false, "chat configure end exit notify quit show use"},
 		{"user config", "user", "", configMode, false, "chat do end exit infobar no task user"},
 		{"user task", "user", "", taskMode, false, "assign chat completed-date do due end exit no notes priority project show status tag ticket-id title url"},
 		{"user user-mode", "user", "", userMode, false, "chat do end exit no show theme"},
-		{"viewer exec", "viewer", "", execMode, false, "chat exit quit show"},
+		{"viewer exec", "viewer", "", execMode, false, "chat exit notify quit show"},
 		{"viewer config", "viewer", "", configMode, false, "chat exit quit show"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

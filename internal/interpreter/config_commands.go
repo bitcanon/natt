@@ -124,7 +124,19 @@ func (s *Session) ConfirmDeleteProject(confirmation *ProjectDeleteConfirmation) 
 
 func (s *Session) configure(words []string) error {
 	if words[0] == "no" {
+		if s.mode == notifyMode {
+			return s.removeNotify(words[1:])
+		}
+		if s.mode == smtpMode {
+			return s.removeNotify(append([]string{"smtp"}, words[1:]...))
+		}
 		return s.remove(words[1:])
+	}
+	if s.mode == notifyMode {
+		return s.configureNotify(words)
+	}
+	if s.mode == smtpMode {
+		return s.configureNotify(append([]string{"smtp"}, words...))
 	}
 	if s.mode == taskMode || s.mode == workTaskMode {
 		return s.configureTask(words)

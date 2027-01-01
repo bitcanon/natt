@@ -258,8 +258,12 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 	attempts := &authAttempts{failures: make(map[string][]time.Time)}
 	initialPassword := &initialPasswordGuard{}
 	denied := errors.New("authentication failed")
-	recordFailure := func(conn ssh.ConnMetadata) {
-		if err := state.Log(4, "SEC_LOGIN", "LOGIN_FAILED", fmt.Sprintf("Login failed [user: %q] [source: %q]", conn.User(), conn.RemoteAddr().String())); err != nil {
+	recordFailure := func(conn ssh.ConnMetadata, initialPasswordBlocked bool) {
+		severity, message := 4, "Login failed"
+		if initialPasswordBlocked {
+			severity, message = 3, "SSH login blocked: change the default admin password in the local shell"
+		}
+		if err := state.Log(severity, "SEC_LOGIN", "LOGIN_FAILED", fmt.Sprintf("%s [user: %q] [source: %q]", message, conn.User(), conn.RemoteAddr().String())); err != nil {
 			log.Printf("record SSH login failure: %v", err)
 		}
 	}
@@ -267,7 +271,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 		MaxAuthTries: 3,
 		PasswordCallback: func(conn ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
 			if !attempts.allowed(conn.RemoteAddr(), false) {
-				recordFailure(conn)
+				recordFailure(conn, false)
 				return nil, denied
 			}
 			current := state.Running()
@@ -276,7 +280,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 				log.Printf("SSH initial password check: %v", err)
 			}
 			if err != nil || blocked {
-				recordFailure(conn)
+				recordFailure(conn, err == nil && blocked)
 				return nil, denied
 			}
 			user := auth.FindUser(current, conn.User())
@@ -290,7 +294,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 			}
 			if err != nil || !ok || user == nil || user.PasswordHash == "" {
 				attempts.allowed(conn.RemoteAddr(), true)
-				recordFailure(conn)
+				recordFailure(conn, false)
 				return nil, denied
 			}
 			return &ssh.Permissions{Extensions: map[string]string{"method": "password", "credential": hash}}, nil
@@ -302,7 +306,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 				log.Printf("SSH initial password check: %v", err)
 			}
 			if err != nil || blocked {
-				recordFailure(conn)
+				recordFailure(conn, err == nil && blocked)
 				return nil, denied
 			}
 			user := auth.FindUser(current, conn.User())
@@ -318,7 +322,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 					}
 				}
 			}
-			recordFailure(conn)
+			recordFailure(conn, false)
 			return nil, denied
 		},
 	}
@@ -557,7 +561,10 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			session.SetServerStatus(func() interpreter.ServerStatus { return status.snapshot(conn) })
 			input := newShellInput(session)
 			output, writer := newShellOutput(sshTerminalOutput{channel})
-			shell := shellModel{session: session, input: input, output: output, colorProfile: remoteColorProfile(terminal.Term)}
+			shell := shellModel{
+				session: session, input: input, output: output, colorProfile: remoteColorProfile(terminal.Term),
+				sshNotice: &sshPasswordNotice{state: state, running: initialPassword},
+			}
 			shell.setSessionPrompt()
 			shell.syncPromptStyle()
 			// The SSH channel represents the client's PTY but has no local terminal file descriptor.

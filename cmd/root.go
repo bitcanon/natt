@@ -140,8 +140,8 @@ func newRootCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return withState(paths, settings.flash, func(_ *nruntime.Runtime, _ interpreter.Store, session *interpreter.Session) error {
-				return runShell(session)
+			return withState(paths, settings.flash, func(state *nruntime.Runtime, _ interpreter.Store, session *interpreter.Session) error {
+				return runShell(session, state)
 			})
 		},
 	}

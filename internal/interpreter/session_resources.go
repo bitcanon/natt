@@ -7,6 +7,7 @@ import (
 
 	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
+	"github.com/bitcanon/natt/internal/notify"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 )
 
@@ -104,7 +105,7 @@ func (s *Session) Status() SessionStatus {
 			}
 		}
 	}
-	s.appendDueNotice(&out)
+	s.appendDueNotice(&out, time.Now())
 	return SessionStatus{Text: out.String(), Spans: out.spans, LockHolder: lockHolder}
 }
 
@@ -209,28 +210,23 @@ func (s *Session) withProjectEdit(change func() error) error {
 
 // appendDueNotice adds a short count of the user's overdue and due-today
 // open tasks. It stays silent when there is nothing to report.
-func (s *Session) appendDueNotice(out *outputBuilder) {
+func (s *Session) appendDueNotice(out *outputBuilder, now time.Time) {
 	if s.principal == "" {
 		return
 	}
 	cfg := s.runtime.Running()
-	if user := auth.FindUser(cfg, s.principal); user == nil || user.InfobarDueOff {
+	user := auth.FindUser(cfg, s.principal)
+	if user == nil || user.InfobarDueOff {
 		return
 	}
-	now := time.Now()
-	overdue, today := 0, 0
-	for _, task := range cfg.Tasks {
-		if task.Status == model.TaskCompleted ||
-			(!strings.EqualFold(task.Owner, s.principal) && !strings.EqualFold(task.Assignee, s.principal)) {
-			continue
-		}
-		switch dueDateRole(task.Due, now) {
-		case model.RoleDueOverdue:
-			overdue++
-		case model.RoleDueToday:
-			today++
-		}
+	date, err := notify.DigestDate(cfg, *user, now)
+	if err != nil {
+		out.styled(" - ", model.RoleInfobarPunctuation)
+		out.styled("invalid notification timezone", model.RoleMessageWarning)
+		return
 	}
+	digest := notify.BuildDigest(cfg, *user, date)
+	overdue, today := len(digest.Overdue), len(digest.Today)
 	if overdue == 0 && today == 0 {
 		return
 	}

@@ -12,6 +12,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/interpreter"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
@@ -118,6 +119,66 @@ func TestInfobarLeavesPromptAligned(t *testing.T) {
 		!strings.HasPrefix(lines[1], "NATT(config)*# ") {
 		t.Fatalf("unexpected top infobar layout: %q", m.View().Content)
 	}
+}
+
+func TestInfobarInitialPasswordWarning(t *testing.T) {
+	hash, err := auth.HashPassword(initialAdminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := model.Default()
+	cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: hash}}
+	state := nruntime.New(cfg)
+	session := interpreter.New(state, "v1")
+	session.SetLocalUser("mikael")
+	session.SetStore(storage.File{Path: filepath.Join(t.TempDir(), "startup.config")})
+	guard := &initialPasswordGuard{}
+	m := shellModel{
+		session: session, input: newShellInput(session), width: 80,
+		sshNotice: &sshPasswordNotice{state: state, running: guard, local: true},
+	}
+	assertNotice := func(want string) {
+		t.Helper()
+		view := ansi.Strip(m.View().Content)
+		if !strings.Contains(view, want) {
+			t.Fatalf("infobar missing %q: %q", want, view)
+		}
+	}
+	assertNotice("mikael (local) - SSH disabled: change admin password")
+	m.width = 25
+	assertNotice("SSH disabled:")
+	m.width = 80
+	for _, line := range []string{"configure terminal", "user admin"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := session.SetPassword("a new admin password"); err != nil {
+		t.Fatal(err)
+	}
+	assertNotice("SSH disabled: save configuration")
+	remoteNotice := &sshPasswordNotice{state: state, running: guard}
+	if got := remoteNotice.text(); got != "" {
+		t.Fatalf("SSH is already enabled for running config: %q", got)
+	}
+	for _, line := range []string{"end", "write memory"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if view := ansi.Strip(m.View().Content); strings.Contains(view, "SSH disabled") {
+		t.Fatalf("saved password still blocked: %q", view)
+	}
+	if err := state.Update(func(cfg *model.Config) error { cfg.Users[0].PasswordHash = hash; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := remoteNotice.text(); got != "SSH disabled: change admin password" {
+		t.Fatalf("remote infobar did not reflect running configuration: %q", got)
+	}
+	if err := state.Update(func(cfg *model.Config) error { cfg.Users[0].PasswordHash = "invalid"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	assertNotice("SSH status unavailable")
 }
 
 func TestChatModeInputAndPaste(t *testing.T) {
@@ -273,7 +334,11 @@ func TestSharedProjectPromptRefreshPreservesInput(t *testing.T) {
 
 func TestStatusBarKeepsLockVisibleOnNarrowTerminal(t *testing.T) {
 	cfg := model.Default()
-	cfg.Users = []model.User{{Name: "anna", Privilege: model.PrivilegeAdmin}, {Name: "mikael", Privilege: model.PrivilegeAdmin}}
+	hash, err := auth.HashPassword(initialAdminPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Users = []model.User{{Name: "anna", Privilege: model.PrivilegeAdmin}, {Name: "mikael", Privilege: model.PrivilegeAdmin}, {Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: hash}}
 	cfg.Tasks = []model.Task{{ID: 42, Title: "example", Status: model.TaskPending}}
 	state := nruntime.New(cfg)
 	editor, viewer := interpreter.New(state, "v1"), interpreter.New(state, "v1")
@@ -295,7 +360,10 @@ func TestStatusBarKeepsLockVisibleOnNarrowTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := shellModel{session: viewer, input: newShellInput(viewer), width: 30}
+	m := shellModel{
+		session: viewer, input: newShellInput(viewer), width: 30,
+		sshNotice: &sshPasswordNotice{state: state, running: &initialPasswordGuard{}},
+	}
 	m.setSessionPrompt()
 	m.input.SetValue("show")
 	for _, width := range []int{30, 12} {

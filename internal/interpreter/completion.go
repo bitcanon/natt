@@ -19,6 +19,20 @@ type Completion struct {
 	Description string
 }
 
+var smtpSettingChoices = []Completion{
+	{"enable", "Enable SMTP delivery"}, {"host", "Set the SMTP server"},
+	{"port", "Set the SMTP port"}, {"security", "Set connection security"},
+	{"username", "Set the SMTP username"}, {"from", "Set the sender address"},
+	{"from-name", "Set the sender display name"},
+}
+
+var smtpResetChoices = []Completion{
+	{"enable", "Disable SMTP delivery"}, {"host", "Remove the SMTP server"},
+	{"port", "Reset the SMTP port"}, {"security", "Reset connection security"},
+	{"username", "Remove the SMTP username"}, {"from", "Remove the sender address"},
+	{"from-name", "Reset the sender display name"},
+}
+
 func (s *Session) doShowCompletion(line string) (*Session, string, bool) {
 	line = strings.TrimLeft(line, " \t")
 	firstSpace := strings.IndexAny(line, " \t")
@@ -261,6 +275,9 @@ func (s *Session) FallbackCompletionUsage(line string) string {
 	case "infobar":
 		return usageInfobar
 	case "notify":
+		if s.mode == execMode {
+			return usageTestNotify
+		}
 		if s.mode == userMode {
 			return usageUserNotify
 		}
@@ -291,6 +308,10 @@ func (s *Session) FallbackCompletionUsage(line string) string {
 		return usageChat
 	case "no":
 		switch s.mode {
+		case notifyMode:
+			return "usage: no enable | smtp <setting> | time | timezone"
+		case smtpMode:
+			return "usage: no enable|host|port|security|username|from|from-name"
 		case configMode:
 			return usageNoResource
 		case aclMode:
@@ -557,12 +578,24 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				choices = []Completion{{"max-sessions", "Set the simultaneous SSH session limit"}}
 			case len(words) == 2 && command == "infobar" && (s.mode == configMode || s.mode == userMode):
 				choices = []Completion{{"top", "Show the infobar above the prompt"}, {"bottom", "Show the infobar below the prompt"}, {"due", "Show overdue and due-today tasks in the infobar"}}
+			case len(words) == 2 && command == "notify" && s.mode == execMode:
+				choices = []Completion{{"test", "Send a test notification"}}
+			case len(words) == 3 && command == "notify" && s.mode == execMode && matchesKeyword(words[1], "test"):
+				if s.role() == model.PrivilegeAdmin {
+					choices = s.resourceChoices("user", "Send a test notification to this user")
+				} else if s.principal != "" {
+					choices = []Completion{{s.principal, "Send a test notification to yourself"}}
+				}
 			case len(words) == 2 && command == "notify" && s.mode == configMode:
-				choices = []Completion{{"on", "Enable the daily digest"}, {"smtp", "Configure the SMTP server"}, {"time", "Set the send time"}, {"timezone", "Set the send timezone"}}
+				choices = []Completion{{"enable", "Enable the daily digest"}, {"smtp", "Configure the SMTP server"}, {"time", "Set the send time"}, {"timezone", "Set the send timezone"}}
 			case len(words) == 2 && command == "notify" && s.mode == userMode:
-				choices = []Completion{{"on", "Receive the daily digest"}, {"off", "Do not receive the daily digest"}, {"time", "Override the send time"}, {"timezone", "Override the send timezone"}}
+				choices = []Completion{{"enable", "Receive the daily digest"}, {"time", "Override the send time"}, {"timezone", "Override the send timezone"}}
 			case len(words) == 3 && command == "notify" && s.mode == configMode && matchesKeyword(words[1], "smtp"):
-				choices = []Completion{{"host", "Set the SMTP server"}, {"port", "Set the SMTP port"}, {"security", "Set the connection security"}, {"username", "Set the SMTP username"}, {"from", "Set the sender address"}}
+				choices = smtpSettingChoices
+			case len(words) == 2 && command == "smtp" && s.mode == notifyMode:
+				choices = smtpSettingChoices
+			case len(words) == 3 && command == "smtp" && s.mode == notifyMode && matchesKeyword(words[1], "security"):
+				choices = []Completion{{"starttls", "Upgrade a plain connection with STARTTLS"}, {"tls", "Use implicit TLS"}, {"none", "No encryption"}}
 			case len(words) == 4 && command == "notify" && s.mode == configMode && matchesKeyword(words[1], "smtp") && matchesKeyword(words[2], "security"):
 				choices = []Completion{{"starttls", "Upgrade a plain connection with STARTTLS"}, {"tls", "Use implicit TLS"}, {"none", "No encryption"}}
 			case len(words) == 3 && command == "logging" && s.mode == configMode && matchesKeyword(words[1], "buffered"):
@@ -611,7 +644,11 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			case len(words) == 2 && command == "no":
 				switch s.mode {
 				case configMode:
-					choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"ssh", "Reset SSH settings"}, Completion{"theme", "Disable the color theme"}, Completion{"infobar", "Hide the due notice from the infobar"}, Completion{"color", "Clear temporary color previews"})
+					choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"ssh", "Reset SSH settings"}, Completion{"notify", "Reset notification settings"}, Completion{"theme", "Disable the color theme"}, Completion{"infobar", "Hide the due notice from the infobar"}, Completion{"color", "Clear temporary color previews"})
+				case notifyMode:
+					choices = []Completion{{"enable", "Disable the daily digest"}, {"smtp", "Reset SMTP settings"}, {"time", "Reset the send time"}, {"timezone", "Reset the send timezone"}}
+				case smtpMode:
+					choices = smtpResetChoices
 				case projectMode, workProjectMode:
 					choices = removeProjectFieldChoices
 				case tagMode:
@@ -624,9 +661,9 @@ func (s *Session) CompletionHelp(line string) []Completion {
 						}
 					}
 				case userMode:
-					choices = []Completion{{"access-group", "Remove an access list"}, {"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}, {"theme", "Use the shared theme"}, {"infobar", "Hide the due notice from the infobar"}}
+					choices = []Completion{{"access-group", "Remove an access list"}, {"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}, {"theme", "Use the shared theme"}, {"infobar", "Hide the due notice from the infobar"}, {"email", "Remove the email address"}, {"notify", "Reset notification settings"}}
 					if s.readOnly() {
-						choices = choices[3:]
+						choices = choices[3:5]
 					}
 				case taskMode, workTaskMode:
 					choices = taskRemoveChoices
@@ -642,7 +679,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				} else if kind == "logging" {
 					choices = []Completion{{"on", "Disable logging"}}
 				} else if kind == "notify" {
-					choices = []Completion{{"on", "Disable the daily digest"}, {"smtp", "Reset SMTP settings"}, {"time", "Reset the send time"}, {"timezone", "Reset the send timezone"}}
+					choices = []Completion{{"enable", "Disable the daily digest"}, {"smtp", "Reset SMTP settings"}, {"time", "Reset the send time"}, {"timezone", "Reset the send timezone"}}
 				} else if kind == "ssh" {
 					choices = []Completion{{"max-sessions", "Reset the SSH session limit"}}
 				} else if kind == "color" {
@@ -652,6 +689,12 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				} else {
 					choices = s.resourceChoices(kind, deleteResourceDescriptions[kind])
 				}
+			case len(words) == 3 && command == "no" && s.mode == notifyMode && matchesKeyword(words[1], "smtp"):
+				choices = smtpResetChoices
+			case len(words) == 4 && command == "no" && s.mode == configMode && matchesKeyword(words[1], "notify") && matchesKeyword(words[2], "smtp"):
+				choices = smtpResetChoices
+			case len(words) == 3 && command == "no" && s.mode == userMode && matchesKeyword(words[1], "notify") && !s.readOnly():
+				choices = []Completion{{"enable", "Disable the daily digest"}, {"time", "Reset the send time"}, {"timezone", "Reset the send timezone"}}
 			case len(words) == 3 && command == "no" && (s.mode == taskMode || s.mode == workTaskMode):
 				kind, _ := resolve(words[1], []string{"project", "tag", "priority", "due", "url", "ticket-id", "notes"})
 				if kind == "tag" {

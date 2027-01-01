@@ -21,7 +21,9 @@ const (
 	modeWorkTask    modeSet = 1 << workTaskMode
 	modeUser        modeSet = 1 << userMode
 	modeACL         modeSet = 1 << aclMode
-	modeAll                 = modeExec | modeConfig | modeProject | modeTag | modeTask | modeWorkProject | modeWorkTask | modeUser | modeACL
+	modeNotify      modeSet = 1 << notifyMode
+	modeSMTP        modeSet = 1 << smtpMode
+	modeAll                 = modeExec | modeConfig | modeProject | modeTag | modeTask | modeWorkProject | modeWorkTask | modeUser | modeACL | modeNotify | modeSMTP
 )
 
 type commandArgument struct {
@@ -227,7 +229,19 @@ var commandDefinitions = []commandDefinition{
 	{name: "ssh-key", description: "Add an SSH public key", admin: modeUser, grammar: configuredGrammar("usage: ssh-key <public-key>", true, false, false, nil)},
 	{name: "ssh", description: "Configure the SSH server", admin: modeConfig},
 	{name: "logging", description: "Configure event logging", admin: modeConfig},
-	{name: "notify", description: "Configure the daily e-mail digest", admin: modeConfig | modeUser},
+	{name: "notify", description: "Configure or test e-mail notifications", admin: modeExec | modeConfig | modeUser, user: modeExec, view: modeExec},
+	{name: "smtp", description: "Configure SMTP delivery", admin: modeNotify},
+	{name: "enable", description: "Enable notifications or SMTP delivery", admin: modeNotify | modeSMTP, grammar: configuredGrammar("usage: enable", false, false, false, nil)},
+	{name: "time", description: "Set the notification time", admin: modeNotify, grammar: configuredGrammar("usage: time <HH:MM>", true, false, false, nil)},
+	{name: "timezone", description: "Set the notification timezone", admin: modeNotify, grammar: configuredGrammar("usage: timezone <zone>", true, false, false, nil)},
+	{name: "host", description: "Set the SMTP host", admin: modeSMTP, grammar: configuredGrammar("usage: host <host>", true, false, false, nil)},
+	{name: "port", description: "Set the SMTP port", admin: modeSMTP, grammar: configuredGrammar("usage: port <port>", true, false, false, nil)},
+	{name: "security", description: "Set SMTP connection security", admin: modeSMTP, grammar: configuredGrammar("usage: security starttls|tls|none", false, false, false, func(*Session) []Completion {
+		return []Completion{{"starttls", "Upgrade a plain connection with STARTTLS"}, {"tls", "Use implicit TLS"}, {"none", "No encryption"}}
+	})},
+	{name: "username", description: "Set the SMTP username", admin: modeSMTP, grammar: configuredGrammar("usage: username <name>", true, false, false, nil)},
+	{name: "from", description: "Set the sender address", admin: modeSMTP, grammar: configuredGrammar("usage: from <address>", true, false, false, nil)},
+	{name: "from-name", description: "Set the sender display name", admin: modeSMTP, grammar: configuredGrammar("usage: from-name <name>", true, false, false, nil)},
 	{name: "email", description: "Set the user's e-mail address", admin: modeUser},
 	{name: "title", description: "Set the task title", admin: modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "title"), true, true, false, nil)},
 	{name: "priority", description: "Set the task priority", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "priority"), false, false, false, priorityChoices)},

@@ -445,6 +445,9 @@ func (s *Session) showRunningSection(cfg model.Config, args []string) (Result, e
 			out.WriteString(line)
 		} else if !resource && (words[0] == section || len(words) > 1 && words[0] == "no" && words[1] == section) {
 			out.WriteString(line)
+			if section == "notify" && len(words) == 1 {
+				inSection = true
+			}
 		}
 	}
 	if resource && len(args) == 2 && !found {

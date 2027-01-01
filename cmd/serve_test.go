@@ -18,6 +18,7 @@ import (
 
 	"charm.land/cvt"
 	"github.com/bitcanon/natt/internal/auth"
+	"github.com/bitcanon/natt/internal/interpreter"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
@@ -51,6 +52,7 @@ func TestSSHBlocksInitialAdminPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := model.Default()
+	cfg.Logging.Level = "errors"
 	cfg.Users = []model.User{{
 		Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: initial,
 		SSHKeys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(userKey.PublicKey())))},
@@ -63,6 +65,8 @@ func TestSSHBlocksInitialAdminPassword(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+	logBuffer := &storage.LogBuffer{Flash: flash}
+	state.SetLogger(logBuffer)
 	go func() {
 		done <- serveSSH(ctx, listener, state, nil, flash, hostKey)
 	}()
@@ -78,22 +82,120 @@ func TestSSHBlocksInitialAdminPassword(t *testing.T) {
 			HostKeyCallback: ssh.FixedHostKey(hostKey.PublicKey()),
 		})
 	}
-	for _, method := range []ssh.AuthMethod{ssh.Password(initialAdminPassword), ssh.PublicKeys(userKey)} {
+	for i, method := range []ssh.AuthMethod{ssh.Password(initialAdminPassword), ssh.PublicKeys(userKey)} {
 		client, err := dial(method)
 		if err == nil {
 			client.Close()
 			t.Fatal("SSH accepted the initial administrator password")
 		}
+		logs, err := logBuffer.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(logs) <= i {
+			t.Fatalf("blocked SSH attempt not logged at errors level: %v", logs)
+		}
+		entry := logs[len(logs)-1]
+		for _, want := range []string{"%SEC_LOGIN-3-LOGIN_FAILED", "SSH login blocked", "default admin password", "local shell", `[user: "admin"]`, `[source: "127.0.0.1:`} {
+			if !strings.Contains(entry, want) {
+				t.Errorf("blocked login entry missing %q: %s", want, entry)
+			}
+		}
 	}
 	if err := state.Update(func(cfg *model.Config) error {
 		cfg.Users[0].PasswordHash = changed
+		cfg.Logging.Level = "informational"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if client, err := dial(ssh.Password("wrong")); err == nil {
+		client.Close()
+		t.Fatal("SSH accepted an incorrect password")
+	}
+	logs, err := logBuffer.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) == 0 || !strings.Contains(logs[len(logs)-1], "%SEC_LOGIN-4-LOGIN_FAILED: Login failed") {
+		t.Fatalf("incorrect password should retain the normal warning: %v", logs)
+	}
 	client, err := dial(ssh.PublicKeys(userKey))
 	if err != nil {
 		t.Fatalf("SSH rejected a changed password: %v", err)
+	}
+	client.Close()
+}
+
+func TestDemoUserSSHLoginAfterAdminPasswordChange(t *testing.T) {
+	cfg, err := demoConfig(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	flash := storage.Flash{Directory: filepath.Join(dir, "flash")}
+	if err := flash.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.EnsureThemes(); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.Save("demo", cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(model.Default())
+	store := storage.File{Path: filepath.Join(dir, "startup.config")}
+	session := interpreter.New(state, "test")
+	session.SetStore(store)
+	session.SetFlashStore(flash)
+	result, err := session.Execute("copy flash:demo.config running-config")
+	if err != nil || result.ConfirmFlash == nil {
+		t.Fatalf("load demo confirmation: %v", err)
+	}
+	if _, err := session.ConfirmFlash(result.ConfirmFlash); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, err := initialPasswordInUse(state.Running()); err != nil || !blocked {
+		t.Fatalf("demo should require changing the initial admin password: blocked=%v err=%v", blocked, err)
+	}
+	for _, line := range []string{"configure terminal", "user admin"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	if err := session.SetPassword("a new admin password"); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"end", "write memory"} {
+		if _, err := session.Execute(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	saved, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state = nruntime.New(saved)
+	hostKey := testSigner(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serveSSH(ctx, listener, state, store, flash, hostKey) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+		User: "bjorn", Auth: []ssh.AuthMethod{ssh.Password(initialAdminPassword)}, Timeout: 5 * time.Second,
+		HostKeyCallback: ssh.FixedHostKey(hostKey.PublicKey()),
+	})
+	if err != nil {
+		t.Fatalf("demo user login after changing admin password: %v", err)
 	}
 	client.Close()
 }
