@@ -288,6 +288,7 @@ func testSSHClient(t *testing.T, binary, home string) {
 			}{
 				{"configure terminal\r", "NATT(config)# "},
 				{"user remote-reader\r", "NATT(config-user)*# "},
+				{"privilege read-only\r", "NATT(config-user)*# "},
 				{"password\r", "Password: "},
 				{"new-reader-password\r", "Confirm password: "},
 				{"new-reader-password\r", "Password updated."},

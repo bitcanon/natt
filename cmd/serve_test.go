@@ -45,6 +45,189 @@ func testSigner(t *testing.T) ssh.Signer {
 	return signer
 }
 
+func TestSSHWriteErasePreservesAdministrator(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.Paths{Directory: filepath.Join(dir, "config")}
+	flash := storage.Flash{Directory: filepath.Join(dir, "flash")}
+	err := withState(paths, flash.Directory, func(state *nruntime.Runtime, store interpreter.Store, local *interpreter.Session) error {
+		hostKey, userKey := testSigner(t), testSigner(t)
+		key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(userKey.PublicKey())))
+		hash, err := auth.HashPassword("a unique administrator password")
+		if err != nil {
+			return err
+		}
+		if err := state.Update(func(cfg *model.Config) error {
+			auth.FindUser(*cfg, "admin").PasswordHash = hash
+			cfg.AccessLists = []model.AccessList{{Name: "TEAM", Entries: []model.AccessEntry{{Seq: 10, Permit: true, Project: model.AnyProject}}}}
+			cfg.Users = append(cfg.Users, model.User{
+				Name: "ops", Privilege: model.PrivilegeAdmin, PasswordHash: hash, SSHKeys: []string{key},
+				AccessGroups: []string{"TEAM"}, Theme: "flash:themes/natt.theme", Email: "ops@example.com", InfobarTop: true,
+			})
+			return nil
+		}); err != nil {
+			return err
+		}
+		if _, err := local.Execute("write memory"); err != nil {
+			return err
+		}
+		if err := flash.Save("backup", state.Running(), false); err != nil {
+			return err
+		}
+		hostKeyPath := filepath.Join(paths.Directory, "ssh_host_ed25519_key")
+		if err := os.WriteFile(hostKeyPath, []byte("existing host key"), 0o600); err != nil {
+			return err
+		}
+
+		remote := interpreter.New(state, "test")
+		remote.SetStore(store)
+		remote.SetFlashStore(flash)
+		if err := remote.SetRemoteUser("ops"); err != nil {
+			return err
+		}
+		authorized := true
+		if err := remote.StartInteractiveAuthorized(func() bool { return authorized }); err != nil {
+			return err
+		}
+		if !remote.CanExecute("write erase ") || remote.CanExecute("write erase full ") ||
+			!reflect.DeepEqual(remote.Complete("write "), []string{"erase", "memory", "theme"}) {
+			t.Fatal("remote erase help or completion is incorrect")
+		}
+		pending, err := remote.Execute("write erase")
+		if err != nil || pending.ConfirmFlash == nil || !strings.Contains(pending.Output, "permanent unless you have a backup") {
+			t.Fatalf("erase confirmation = %+v, %v", pending, err)
+		}
+		authorized = false
+		if _, err := remote.ConfirmFlash(pending.ConfirmFlash); err == nil || !strings.Contains(err.Error(), "credentials") {
+			t.Fatalf("revoked credential accepted: %v", err)
+		}
+		authorized = true
+		if err := state.Update(func(cfg *model.Config) error {
+			auth.FindUser(*cfg, "ops").Privilege = model.PrivilegeUser
+			return nil
+		}); err != nil {
+			return err
+		}
+		if _, err := remote.ConfirmFlash(pending.ConfirmFlash); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Fatalf("demoted administrator accepted: %v", err)
+		}
+		if err := state.Update(func(cfg *model.Config) error {
+			auth.FindUser(*cfg, "ops").Privilege = model.PrivilegeAdmin
+			return nil
+		}); err != nil {
+			return err
+		}
+		other := interpreter.New(state, "test")
+		if err := other.SetRemoteUser("admin"); err != nil {
+			return err
+		}
+		if err := other.StartInteractive(); err != nil {
+			return err
+		}
+		if _, err := remote.Execute("write erase"); err == nil || !strings.Contains(err.Error(), "other sessions") {
+			t.Fatalf("erase request accepted with another session: %v", err)
+		}
+		if _, err := remote.ConfirmFlash(pending.ConfirmFlash); err == nil || !strings.Contains(err.Error(), "other sessions") {
+			t.Fatalf("erase accepted with another session: %v", err)
+		}
+		other.Close()
+		remote.Close()
+
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- serveSSH(ctx, listener, state, store, flash, hostKey) }()
+		defer func() {
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("SSH server did not stop")
+			}
+		}()
+		dial := func(user string, method ssh.AuthMethod) (*ssh.Client, error) {
+			return ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+				User: user, Auth: []ssh.AuthMethod{method}, Timeout: 5 * time.Second,
+				HostKeyCallback: ssh.FixedHostKey(hostKey.PublicKey()),
+			})
+		}
+		client, err := dial("ops", ssh.PublicKeys(userKey))
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		run := func(opts execOptions) (string, error) {
+			t.Helper()
+			channel, err := client.NewSession()
+			if err != nil {
+				return "", err
+			}
+			defer channel.Close()
+			command, err := encodeRemoteExec(opts)
+			if err != nil {
+				return "", err
+			}
+			output, err := channel.CombinedOutput(command)
+			return string(output), err
+		}
+		for _, command := range []string{"write erase example", "write erase full"} {
+			output, err := run(execOptions{commands: []string{command}, yes: true})
+			if err == nil || !strings.Contains(output, "only from the local console") {
+				t.Fatalf("%s = %q, %v", command, output, err)
+			}
+		}
+		output, err := run(execOptions{commands: []string{"write erase"}})
+		if err == nil || !strings.Contains(output, "confirmation required") || !strings.Contains(output, "WARNING: ALL CURRENT CONFIGURATION") {
+			t.Fatalf("unconfirmed erase = %q, %v", output, err)
+		}
+		if len(state.Running().Projects) == 0 {
+			t.Fatal("unconfirmed erase changed configuration")
+		}
+		output, err = run(execOptions{commands: []string{"write erase | exclude WARNING"}, json: true})
+		var report execReport
+		if err == nil || json.Unmarshal([]byte(output), &report) != nil || len(report.Results) != 1 ||
+			!strings.Contains(report.Results[0].Output, "WARNING: ALL CURRENT CONFIGURATION") {
+			t.Fatalf("JSON erase warning = %q, %v", output, err)
+		}
+		output, err = run(execOptions{commands: []string{"write erase"}, yes: true})
+		if err != nil || !strings.Contains(output, "WARNING: ALL CURRENT CONFIGURATION") || !strings.Contains(output, "login was retained") {
+			t.Fatalf("confirmed erase = %q, %v", output, err)
+		}
+		running, saved := state.Running(), state.Startup()
+		wantUser := model.User{Name: "ops", Privilege: model.PrivilegeAdmin, PasswordHash: hash, SSHKeys: []string{key}}
+		if len(running.Users) != 1 || !reflect.DeepEqual(running.Users[0], wantUser) || !reflect.DeepEqual(running, saved) ||
+			len(running.Projects) != 0 || len(running.Tasks) != 0 || len(running.AccessLists) != 0 {
+			t.Fatalf("reset configuration = %+v", running)
+		}
+		persisted, err := store.Load()
+		if err != nil || !reflect.DeepEqual(persisted, running) {
+			t.Fatalf("saved reset configuration = %+v, %v", persisted, err)
+		}
+		if exists, err := flash.Exists("backup"); err != nil || !exists {
+			t.Fatalf("reset removed backup: %v, %v", exists, err)
+		}
+		if _, err := os.Stat(hostKeyPath); err != nil {
+			t.Fatalf("reset removed SSH host key: %v", err)
+		}
+		for _, method := range []ssh.AuthMethod{ssh.PublicKeys(userKey), ssh.Password("a unique administrator password")} {
+			reconnected, err := dial("ops", method)
+			if err != nil {
+				t.Fatalf("retained credentials cannot reconnect: %v", err)
+			}
+			reconnected.Close()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSSHRemoteCommands(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)

@@ -950,8 +950,10 @@ NATT*# write memory
 Only share the `.pub` public key, never the private key. Multiple keys are
 supported. `no password` and
 `no ssh-key "<public-key>"` remove login methods; `no user <name>` removes a
-user. A new user defaults to `privilege read-only`; use `privilege admin` for
-full access or `privilege user` for task work. Read-only users can run `show` and `exit`, and use `?` for context
+user. A new user defaults to `privilege user` for task work; use
+`privilege read-only` to restrict the account or `privilege admin` for full
+access. Existing configuration files without an explicit privilege retain the
+previous `read-only` default. Read-only users can run `show` and `exit`, and use `?` for context
 help, but cannot change configuration. Their running and startup configuration
 displays redact password hashes and SSH keys; redacted output cannot be
 imported as configuration.
@@ -1045,8 +1047,19 @@ flash directory using an OS editor. Its admin account is reset to `admin` /
 example directories, logs, and the SSH host key, then recreates bundled themes
 and the bundled example. Other unrelated flash files are left untouched. SSH
 clients will report a changed host key after the server is started again. All
-erase variants require the initial admin password to be changed and saved
+local erase variants require the initial admin password to be changed and saved
 locally before starting SSH.
+
+An SSH administrator can use plain `write erase` when no other session is
+active. It immediately resets running and startup configuration, retaining only
+the connected administrator's username, privilege, password hash, and SSH keys.
+Personal preferences and access-list memberships are reset. Existing backups,
+themes, logs, and the SSH host key are preserved. `write erase example` and
+`write erase full` remain local-console-only.
+
+Every erase variant displays a warning before confirmation: the current
+configuration is permanently lost without a backup. A full erase also deletes
+flash backups, so keep any backup needed for recovery outside flash.
 
 ### Flash storage
 

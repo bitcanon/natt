@@ -100,8 +100,8 @@ func TestCleanStartupAndWriteErase(t *testing.T) {
 		if err := remote.SetRemoteUser("admin"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := remote.Execute("write erase"); err == nil || !strings.Contains(err.Error(), "local console") {
-			t.Fatalf("remote reset: %v", err)
+		if result, err := remote.Execute("write erase"); err != nil || result.ConfirmFlash == nil {
+			t.Fatalf("remote reset confirmation: %+v, %v", result, err)
 		}
 		pending, err := session.Execute("write erase")
 		if err != nil || pending.ConfirmFlash == nil {
@@ -153,6 +153,10 @@ func TestCleanStartupAndWriteErase(t *testing.T) {
 		}
 		if err := state.Log(5, "TEST", "SENTINEL", "old log entry"); err != nil {
 			t.Fatal(err)
+		}
+		full, err := session.Execute("write erase full")
+		if err != nil || full.ConfirmFlash == nil || !strings.Contains(full.Output, "FLASH BACKUPS WILL ALSO BE DELETED") {
+			t.Fatalf("full erase warning: %+v, %v", full, err)
 		}
 		erase("write erase full")
 		if len(state.Running().Tasks) != 0 {

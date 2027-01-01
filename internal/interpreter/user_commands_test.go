@@ -13,6 +13,32 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+func TestNewUserPrivilegeAndExistingConfigurations(t *testing.T) {
+	r := nruntime.New(model.Default())
+	s := New(r, "v1")
+	execute(t, s, "configure terminal", "user alice", "exit", "user viewer", "privilege read-only", "exit", "user viewer", "end")
+	cfg := r.Running()
+	if user := auth.FindUser(cfg, "alice"); user == nil || user.Privilege != model.PrivilegeUser {
+		t.Fatalf("new user privilege = %+v", user)
+	}
+	if user := auth.FindUser(cfg, "viewer"); user == nil || user.Privilege != model.PrivilegeReadOnly {
+		t.Fatalf("existing user privilege changed = %+v", user)
+	}
+	cfg.Version = "v1"
+	body := Format(cfg)
+	loaded, err := ParseConfig(strings.NewReader(body))
+	if err != nil || !reflect.DeepEqual(cfg, loaded) {
+		t.Fatalf("user privileges did not round-trip: %v\n%s", err, body)
+	}
+	legacy, err := ParseConfig(strings.NewReader("version v1\nuser legacy\n!\nend\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user := auth.FindUser(legacy, "legacy"); user == nil || user.Privilege != model.PrivilegeReadOnly {
+		t.Fatalf("legacy implicit privilege changed = %+v", user)
+	}
+}
+
 func TestUsersRoundTripAndAuthorization(t *testing.T) {
 	public, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

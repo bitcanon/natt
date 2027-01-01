@@ -427,7 +427,7 @@ func (s *Session) CanExecute(line string) bool {
 			return !errors.Is(err, nruntime.ErrChatSelf)
 		case "write":
 			if len(words) == 2 && matchesKeyword(words[1], "erase") {
-				return s.principal == ""
+				return !s.readOnly()
 			}
 			if len(words) == 3 && matchesKeyword(words[1], "erase") {
 				_, err := resolve(words[2], []string{"example", "full"})
@@ -641,11 +641,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			case len(words) == 3 && (command == "export" || command == "import"):
 				choices = transferFormatChoices
 			case len(words) == 2 && command == "write":
-				for _, choice := range writeChoices {
-					if choice.Value != "erase" || s.principal == "" {
-						choices = append(choices, choice)
-					}
-				}
+				choices = writeChoices
 			case len(words) == 3 && command == "write" && matchesKeyword(words[1], "theme"):
 				choices = []Completion{{theme.Prefix, "New theme in flash"}}
 			case len(words) == 3 && command == "write" && matchesKeyword(words[1], "erase") && s.principal == "":

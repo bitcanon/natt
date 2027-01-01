@@ -173,7 +173,12 @@ func (s *Session) configure(words []string) error {
 				} else if restricted {
 					return fmt.Errorf("%w: administrator privilege required", errPermission)
 				} else {
-					c.Users = append(c.Users, model.User{Name: name, Privilege: model.PrivilegeReadOnly})
+					privilege := model.PrivilegeUser
+					if s.loading {
+						// Older configuration files may omit the privilege.
+						privilege = model.PrivilegeReadOnly
+					}
+					c.Users = append(c.Users, model.User{Name: name, Privilege: privilege})
 				}
 				return nil
 			})

@@ -68,6 +68,7 @@ type Session struct {
 	principal      string
 	localUser      string
 	sessionLabel   string
+	authorize      func() bool
 	chatInbox      <-chan nruntime.ChatMessage
 	chatRecipient  string
 	userTheme      string
@@ -122,6 +123,7 @@ func (s *Session) StartInteractiveAuthorized(authorize func() bool) error {
 		return err
 	}
 	s.chatInbox = inbox
+	s.authorize = authorize
 	return nil
 }
 
@@ -343,6 +345,9 @@ func (s *Session) execute(line string) (result Result, resultErr error) {
 	if filter != nil {
 		defer func() {
 			if resultErr == nil {
+				if result.ConfirmFlash != nil && result.ConfirmFlash.action == flashEraseStartup {
+					return
+				}
 				result = filter.apply(result)
 				result.Data = nil
 			}

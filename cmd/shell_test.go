@@ -17,6 +17,7 @@ import (
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
 	"github.com/bitcanon/natt/internal/storage"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -812,10 +813,11 @@ func TestWriteEraseCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := nruntime.New(cfg)
+	state.SetColorOverride(model.RoleMessageError, "red")
 	session := interpreter.New(state, "test")
 	session.SetStore(store)
 	session.SetFlashStore(flash)
-	m := shellModel{session: session, input: newShellInput(session)}
+	m := shellModel{session: session, input: newShellInput(session), colorProfile: colorprofile.ANSI}
 	m.input.SetValue("write er")
 	m.input.CursorEnd()
 	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
@@ -837,8 +839,17 @@ func TestWriteEraseCancellation(t *testing.T) {
 	for _, line := range []string{"write erase", "n"} {
 		m.input.SetValue(line)
 		m.input.CursorEnd()
-		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		updated, output := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = updated.(shellModel)
+		if line == "write erase" {
+			if output == nil {
+				t.Fatal("erase warning was not shown")
+			}
+			message := fmt.Sprint(output())
+			if !strings.Contains(message, "\x1b[31m") || !strings.Contains(message, "WARNING: ALL CURRENT CONFIGURATION") || !strings.Contains(message, "permanent unless you have a backup") {
+				t.Fatalf("erase warning was not red or complete: %q", message)
+			}
+		}
 	}
 	if m.confirm {
 		t.Fatal("declining erase did not clear confirmation")

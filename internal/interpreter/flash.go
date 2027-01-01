@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/model"
 	"github.com/bitcanon/natt/internal/theme"
 )
@@ -121,13 +122,10 @@ type configCopy struct {
 }
 
 type startupResetter interface {
-	Reset(string) (model.Config, map[string]string, error)
+	Reset(string, *model.User) (model.Config, map[string]string, error)
 }
 
 func (s *Session) eraseStartup(args []string) (Result, error) {
-	if s.principal != "" {
-		return Result{}, fmt.Errorf("write erase is available only from the local console")
-	}
 	if s.runtime.OtherInteractive(s.id) {
 		return Result{}, fmt.Errorf("write erase is unavailable while other sessions are active")
 	}
@@ -145,15 +143,32 @@ func (s *Session) eraseStartup(args []string) (Result, error) {
 			return Result{}, err
 		}
 	}
+	if s.principal != "" && kind != "" {
+		return Result{}, fmt.Errorf("write erase %s is available only from the local console", kind)
+	}
 	prompt := "Reset running and startup configuration to clean defaults? [y/N] "
 	if kind == "example" {
 		prompt = "Replace running and startup configuration with the example? [y/N] "
 	} else if kind == "full" {
 		prompt = "Reset configuration and delete flash backups, themes, logs, examples, and the SSH host key? [y/N] "
+	} else if s.principal != "" {
+		prompt = "Reset configuration and retain only your administrator login? [y/N] "
 	}
-	return Result{ConfirmFlash: &FlashConfirmation{
+	warning := "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n" +
+		"!!! WARNING: ALL CURRENT CONFIGURATION WILL BE ERASED.   !!!\n" +
+		"!!! Projects, tasks, users, and settings will be lost.   !!!\n" +
+		"!!! This is permanent unless you have a backup.          !!!\n" +
+		"!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+	if s.principal != "" {
+		warning += "Only your username and login credentials will be retained.\n"
+	} else if kind == "full" {
+		warning += "FLASH BACKUPS WILL ALSO BE DELETED; USE AN EXTERNAL BACKUP.\n"
+	}
+	result := messageResult(warning, model.RoleMessageError)
+	result.ConfirmFlash = &FlashConfirmation{
 		Prompt: prompt, action: flashEraseStartup, name: kind,
-	}}, nil
+	}
+	return result, nil
 }
 
 func flashArgument(value string, requirePrefix bool) (string, error) {
@@ -502,8 +517,8 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 	}
 	switch confirmation.action {
 	case flashEraseStartup:
-		if s.principal != "" {
-			return Result{}, fmt.Errorf("write erase is available only from the local console")
+		if s.principal != "" && confirmation.name != "" {
+			return Result{}, fmt.Errorf("write erase %s is available only from the local console", confirmation.name)
 		}
 		if s.runtime.OtherInteractive(s.id) {
 			return Result{}, fmt.Errorf("write erase is unavailable while other sessions are active")
@@ -512,8 +527,19 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 		if !ok {
 			return Result{}, fmt.Errorf("configuration reset is unavailable")
 		}
+		var keep *model.User
+		if s.principal != "" {
+			if s.authorize != nil && !s.authorize() {
+				return Result{}, fmt.Errorf("SSH credentials are no longer valid")
+			}
+			user := auth.FindUser(before, s.principal)
+			if user == nil || user.Privilege != model.PrivilegeAdmin || user.PasswordHash == "" && len(user.SSHKeys) == 0 {
+				return Result{}, fmt.Errorf("administrator login credentials are unavailable")
+			}
+			keep = &model.User{Name: user.Name, Privilege: user.Privilege, PasswordHash: user.PasswordHash, SSHKeys: append([]string(nil), user.SSHKeys...)}
+		}
 		if err := s.runtime.WithSaveLock(func() error {
-			cfg, palette, err := store.Reset(confirmation.name)
+			cfg, palette, err := store.Reset(confirmation.name, keep)
 			if err != nil {
 				return err
 			}
@@ -528,6 +554,9 @@ func (s *Session) ConfirmFlash(confirmation *FlashConfirmation) (result Result, 
 		}
 		if err := s.event("ERASE", "Configuration reset"); err != nil {
 			return Result{}, fmt.Errorf("configuration reset but logging failed: %w", err)
+		}
+		if keep != nil {
+			return messageResult("Configuration reset. Your administrator login was retained.\n", model.RoleMessageSuccess), nil
 		}
 		return messageResult("Configuration reset. Change and save the initial admin password before starting SSH.\n", model.RoleMessageSuccess), nil
 	case flashOverwrite:

@@ -335,13 +335,19 @@ func (s provisionedStartup) Load() (model.Config, error) {
 }
 
 // Reset prepares and saves a clean or editable example configuration.
-func (s provisionedStartup) Reset(kind string) (model.Config, map[string]string, error) {
+func (s provisionedStartup) Reset(kind string, keep *model.User) (model.Config, map[string]string, error) {
 	if kind != "" && kind != "example" && kind != "full" {
 		return model.Config{}, nil, fmt.Errorf("unknown reset option %q", kind)
+	}
+	if keep != nil && kind != "" {
+		return model.Config{}, nil, fmt.Errorf("retaining an administrator is supported only for a clean reset")
 	}
 	cfg, err := cleanConfig(false)
 	if err != nil {
 		return model.Config{}, nil, err
+	}
+	if keep != nil {
+		cfg.Users = []model.User{*keep}
 	}
 	if kind == "example" {
 		example, err := s.Flash.LoadExample()

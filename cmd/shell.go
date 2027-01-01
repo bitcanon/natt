@@ -526,7 +526,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirm = true
 				m.flashConfirm = result.ConfirmFlash
 				m.input.Prompt = result.ConfirmFlash.Prompt
-				return m, tea.Println(m.render(transcript, promptSpans))
+				return m, tea.Println(m.render(appendOutput(transcript, promptSpans, result)))
 			}
 			transcript, spans := appendOutput(transcript, promptSpans, result)
 			if result.PageOutput {

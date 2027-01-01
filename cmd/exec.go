@@ -98,16 +98,26 @@ func runCommandsWithSave(ctx context.Context, session *interpreter.Session, opts
 		}
 		entry := commandReport{Command: line}
 		result, err := session.Execute(line)
+		warning := ""
+		if err == nil && result.ConfirmFlash != nil {
+			warning = result.Output
+			if !opts.json && warning != "" {
+				if _, err := io.WriteString(stdout, warning); err != nil {
+					return err
+				}
+			}
+		}
 		if err == nil {
 			result, err = session.Confirm(result, opts.yes)
 		}
 		if err != nil {
+			entry.Output = warning
 			entry.Error = err.Error()
 			report.Results = append(report.Results, entry)
 			runErr = err
 			break
 		}
-		entry.OK, entry.Output, entry.Data = true, result.Output, result.Data
+		entry.OK, entry.Output, entry.Data = true, warning+result.Output, result.Data
 		report.Results = append(report.Results, entry)
 		if !opts.json {
 			if _, err := io.WriteString(stdout, result.Output); err != nil {
