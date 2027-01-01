@@ -23,7 +23,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-func runSSHClient(port, identity, login, target string) (resultErr error) {
+func runSSHClient(port, identity, login, target string, opts execOptions, stdout, stderr io.Writer) (resultErr error) {
 	number, err := strconv.Atoi(port)
 	if err != nil || number < 1 || number > 65535 {
 		return fmt.Errorf("invalid SSH port %q", port)
@@ -49,7 +49,7 @@ func runSSHClient(port, identity, login, target string) (resultErr error) {
 		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	}
 	address := net.JoinHostPort(host, strconv.Itoa(number))
-	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
+	if len(opts.commands) == 0 && (!term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd())) {
 		return fmt.Errorf("SSH client requires an interactive terminal")
 	}
 	paths, err := config.UserPaths()
@@ -136,6 +136,24 @@ func runSSHClient(port, identity, login, target string) (resultErr error) {
 		return fmt.Errorf("open SSH session: %w", err)
 	}
 	defer session.Close()
+	if len(opts.commands) > 0 {
+		command, err := encodeRemoteExec(opts)
+		if err != nil {
+			return err
+		}
+		out := &countingWriter{writer: stdout}
+		errOut := &countingWriter{writer: stderr}
+		session.Stdout, session.Stderr = out, errOut
+		if err := session.Run(command); err != nil {
+			wrapped := fmt.Errorf("SSH command: %w", err)
+			var exitErr *ssh.ExitError
+			if errors.As(err, &exitErr) && (errOut.written > 0 || opts.json && out.written > 0) {
+				return silentError{wrapped}
+			}
+			return wrapped
+		}
+		return nil
+	}
 	width, height, err := term.GetSize(os.Stdout.Fd())
 	if err != nil {
 		return fmt.Errorf("get terminal size: %w", err)
@@ -207,6 +225,17 @@ func runSSHClient(port, identity, login, target string) (resultErr error) {
 			}
 		}
 	}
+}
+
+type countingWriter struct {
+	writer  io.Writer
+	written int
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	n, err := w.writer.Write(p)
+	w.written += n
+	return n, err
 }
 
 func defaultSSHIdentities() ([]string, error) {
@@ -338,6 +367,9 @@ func hostKeyCallback(path string) ssh.HostKeyCallback {
 		var keyErr *knownhosts.KeyError
 		if !errors.As(err, &keyErr) || len(keyErr.Want) != 0 {
 			return fmt.Errorf("SSH host key verification failed: %w", err)
+		}
+		if !term.IsTerminal(os.Stdin.Fd()) {
+			return fmt.Errorf("unknown SSH host %s; verify and accept its host key in an interactive session", hostname)
 		}
 		if _, err := fmt.Fprintf(os.Stderr, "Unknown SSH host %s\nFingerprint: %s\nVerify this fingerprint independently. Trust this host? [yes/no] ", hostname, ssh.FingerprintSHA256(key)); err != nil {
 			return err

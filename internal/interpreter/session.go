@@ -79,6 +79,7 @@ type Session struct {
 	presentProject string
 	presentTask    int
 	preview        bool
+	manualSave     bool
 	notifySender   notify.Sender
 }
 
@@ -94,6 +95,9 @@ func (s *Session) SetBuildNumber(build string) { s.build = build }
 
 // SetStore supplies startup-config persistence for this session.
 func (s *Session) SetStore(store Store) { s.store = store }
+
+// SetManualSave disables automatic persistence of user changes in this session.
+func (s *Session) SetManualSave() { s.manualSave = true }
 
 // SetFlashStore supplies virtual flash storage for configuration backups.
 func (s *Session) SetFlashStore(flash FlashStore) { s.flash = flash }

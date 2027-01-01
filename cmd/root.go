@@ -72,10 +72,7 @@ func newRootCommand() *cobra.Command {
 		Version: appVersionDisplay(), SilenceErrors: true, SilenceUsage: true,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(exec.commands) > 0 {
-				if len(args) > 0 {
-					return fmt.Errorf("--command is only supported for the local instance; omit the host")
-				}
+			if len(exec.commands) > 0 && len(args) == 0 {
 				paths, err := config.UserPaths()
 				if err != nil {
 					return err
@@ -88,7 +85,7 @@ func newRootCommand() *cobra.Command {
 					return runCommands(session, exec, cmd.OutOrStdout(), cmd.ErrOrStderr())
 				})
 			}
-			if exec.json || exec.yes {
+			if len(exec.commands) == 0 && (exec.json || exec.yes) {
 				return fmt.Errorf("--json and --yes require --command")
 			}
 			if len(args) == 0 {
@@ -108,7 +105,7 @@ func newRootCommand() *cobra.Command {
 			if cmd.Flags().Changed("login") && login == "" {
 				return fmt.Errorf("--login requires a non-empty username")
 			}
-			return runSSHClient(settings.port, settings.identity, login, args[0])
+			return runSSHClient(settings.port, settings.identity, login, args[0], exec, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
 	root.SetVersionTemplate("natt {{.Version}}\n")
@@ -121,7 +118,7 @@ func newRootCommand() *cobra.Command {
 	root.PersistentFlags().StringVar(&configFile, "config", "", settingsDescription)
 	root.Flags().StringP("port", "p", defaultClientPort, "SSH server port")
 	root.Flags().StringP("identity", "i", "", "SSH private key path")
-	root.Flags().StringArrayVarP(&exec.commands, "command", "c", nil, "Run a command on the local instance and exit (repeatable; changes are saved automatically)")
+	root.Flags().StringArrayVarP(&exec.commands, "command", "c", nil, "Run a command and exit (repeatable; local changes are saved automatically)")
 	root.Flags().BoolVar(&exec.json, "json", false, "Print results as JSON (with --command)")
 	root.Flags().BoolVar(&exec.yes, "yes", false, "Confirm prompts automatically (with --command)")
 	root.Flags().StringVarP(&login, "login", "l", "", "SSH login username")

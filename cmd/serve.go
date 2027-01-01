@@ -428,7 +428,7 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 	defer sessions.Wait()
 	for channel := range channels {
 		if channel.ChannelType() != "session" {
-			if err := channel.Reject(ssh.UnknownChannelType, "only interactive sessions are supported"); err != nil {
+			if err := channel.Reject(ssh.UnknownChannelType, "only session channels are supported"); err != nil {
 				log.Printf("reject SSH channel: %v", err)
 			}
 			continue
@@ -510,6 +510,22 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 	var terminal sshPTY
 	var program *tea.Program
 	var finished <-chan struct{}
+	started := false
+	newSession := func() (*interpreter.Session, error) {
+		session := interpreter.New(state, appVersion())
+		session.SetBuildNumber(sourceBuild)
+		session.SetStore(store)
+		session.SetFlashStore(flash)
+		session.SetSessionLabel(status.nextSessionLabel())
+		if err := session.SetRemoteUser(conn.User()); err != nil {
+			return nil, err
+		}
+		if err := session.StartInteractiveAuthorized(func() bool { return credentialStillValid(state, conn, initialPassword) }); err != nil {
+			return nil, err
+		}
+		session.SetServerStatus(func() interpreter.ServerStatus { return status.snapshot(conn) })
+		return session, nil
+	}
 	defer func() {
 		cancel()
 		if finished != nil {
@@ -520,7 +536,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 		switch req.Type {
 		case "pty-req":
 			var requested sshPTY
-			ok := program == nil && ssh.Unmarshal(req.Payload, &requested) == nil &&
+			ok := !started && ssh.Unmarshal(req.Payload, &requested) == nil &&
 				validTerminal(requested.Term, requested.Width, requested.Height)
 			if ok {
 				terminal = requested
@@ -530,18 +546,11 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 				return
 			}
 		case "shell":
-			ok := program == nil && terminal.Term != ""
+			ok := !started && terminal.Term != ""
 			var session *interpreter.Session
 			if ok {
-				session = interpreter.New(state, appVersion())
-				session.SetBuildNumber(sourceBuild)
-				session.SetStore(store)
-				session.SetFlashStore(flash)
-				session.SetSessionLabel(status.nextSessionLabel())
-				if err := session.SetRemoteUser(conn.User()); err != nil {
-					ok = false
-					log.Printf("initialize SSH session: %v", err)
-				} else if err := session.StartInteractiveAuthorized(func() bool { return credentialStillValid(state, conn, initialPassword) }); err != nil {
+				session, err = newSession()
+				if err != nil {
 					ok = false
 					if _, err := fmt.Fprintf(channel, "NATT SSH session unavailable: %v.\r\n", err); err != nil {
 						log.Printf("write SSH session rejection: %v", err)
@@ -558,7 +567,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 			if !ok {
 				return
 			}
-			session.SetServerStatus(func() interpreter.ServerStatus { return status.snapshot(conn) })
+			started = true
 			input := newShellInput(session)
 			output, writer := newShellOutput(sshTerminalOutput{channel})
 			shell := shellModel{
@@ -588,6 +597,59 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 					status = 1
 				}
 				if _, err := channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status})); err != nil {
+					log.Printf("send SSH exit status: %v", err)
+				}
+				if err := channel.Close(); err != nil && !errors.Is(err, io.EOF) {
+					log.Printf("close SSH session: %v", err)
+				}
+			}()
+		case "exec":
+			var payload struct{ Command string }
+			ok := !started && ssh.Unmarshal(req.Payload, &payload) == nil
+			var session *interpreter.Session
+			if ok {
+				session, err = newSession()
+				if err != nil {
+					ok = false
+					if _, writeErr := fmt.Fprintf(channel.Stderr(), "NATT SSH session unavailable: %v\n", err); writeErr != nil {
+						log.Printf("write SSH session rejection: %v", writeErr)
+					}
+				}
+			}
+			if err := req.Reply(ok, nil); err != nil {
+				if ok {
+					session.AbortInteractive()
+				}
+				log.Printf("reply to SSH exec request: %v", err)
+				return
+			}
+			if !ok {
+				return
+			}
+			started = true
+			session.SetManualSave()
+			done := make(chan struct{})
+			finished = done
+			go func() {
+				defer close(done)
+				runErr := func() error {
+					defer session.AbortInteractive()
+					opts, err := decodeRemoteExec(payload.Command)
+					if err != nil {
+						return err
+					}
+					return runCommandsWithSave(sessionCtx, session, opts, channel, false)
+				}()
+				exitStatus := uint32(0)
+				if runErr != nil {
+					exitStatus = 1
+					if !Reported(runErr) {
+						if _, err := fmt.Fprintln(channel.Stderr(), runErr); err != nil {
+							log.Printf("write SSH command error: %v", err)
+						}
+					}
+				}
+				if _, err := channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{exitStatus})); err != nil {
 					log.Printf("send SSH exit status: %v", err)
 				}
 				if err := channel.Close(); err != nil && !errors.Is(err, io.EOF) {

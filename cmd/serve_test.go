@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +21,7 @@ import (
 
 	"charm.land/cvt"
 	"github.com/bitcanon/natt/internal/auth"
+	"github.com/bitcanon/natt/internal/config"
 	"github.com/bitcanon/natt/internal/interpreter"
 	"github.com/bitcanon/natt/internal/model"
 	nruntime "github.com/bitcanon/natt/internal/runtime"
@@ -39,6 +43,187 @@ func testSigner(t *testing.T) ssh.Signer {
 		t.Fatal(err)
 	}
 	return signer
+}
+
+func TestSSHRemoteCommands(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("APPDATA", filepath.Join(dir, "config"))
+	t.Setenv("SSH_AUTH_SOCK", "")
+	paths, err := config.UserPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeCLISettings(paths); err != nil {
+		t.Fatal(err)
+	}
+
+	hostKey := testSigner(t)
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyBlock, err := ssh.MarshalPrivateKey(privateKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := filepath.Join(dir, "identity")
+	if err := os.WriteFile(identity, pem.EncodeToMemory(keyBlock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	userKey, err := ssh.NewSignerFromKey(privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(userKey.PublicKey())))
+	hash, err := auth.HashPassword("not the default password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := model.Default()
+	cfg.Version = "test"
+	cfg.Users = []model.User{
+		{Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: hash, SSHKeys: []string{key}},
+		{Name: "alice", Privilege: model.PrivilegeUser, SSHKeys: []string{key}, AccessGroups: []string{"ALL"}},
+		{Name: "reader", Privilege: model.PrivilegeReadOnly, SSHKeys: []string{key}, AccessGroups: []string{"ALL"}},
+	}
+	cfg.AccessLists = []model.AccessList{{Name: "ALL", Entries: []model.AccessEntry{{Seq: 10, Permit: true, Project: model.AnyProject}}}}
+	store := storage.File{Path: filepath.Join(dir, "startup.config")}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	state := nruntime.New(cfg)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := knownhosts.Line([]string{knownhosts.Normalize(listener.Addr().String())}, hostKey.PublicKey())
+	if err := os.WriteFile(filepath.Join(paths.Directory, "known_hosts"), []byte(known+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serveSSH(ctx, listener, state, store, storage.Flash{Directory: filepath.Join(dir, "flash")}, hostKey)
+	}()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("SSH server did not stop")
+		}
+	}()
+
+	run := func(user string, args ...string) (string, string, error) {
+		t.Helper()
+		command := newRootCommand()
+		var out, errOut bytes.Buffer
+		command.SetOut(&out)
+		command.SetErr(&errOut)
+		command.SetArgs(append([]string{user + "@127.0.0.1", "-p", port, "-i", identity}, args...))
+		err := command.Execute()
+		return out.String(), errOut.String(), err
+	}
+	hasProject := func(cfg model.Config, name string) bool {
+		for _, project := range cfg.Projects {
+			if project.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	out, errOut, err := run("admin", "-c", "show task status")
+	if err != nil || errOut != "" || !strings.Contains(out, "Total: 0 tasks") || strings.Contains(out, "NATT#") {
+		t.Fatalf("remote show: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("admin", "-c", "show task status", "--json")
+	var report execReport
+	if err != nil || errOut != "" || json.Unmarshal([]byte(out), &report) != nil || !report.OK || report.Saved || len(report.Results) != 1 {
+		t.Fatalf("remote JSON: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("admin", "-c", "conf t", "-c", "project remote", "-c", "end")
+	if err != nil || errOut != "" || !hasProject(state.Running(), "remote") || hasProject(state.Startup(), "remote") {
+		t.Fatalf("unsaved remote changes: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("admin", "-c", "conf t", "-c", "project partial", "-c", "bogus", "-c", "project skipped")
+	if err == nil || !Reported(err) || errOut == "" || !hasProject(state.Running(), "partial") ||
+		hasProject(state.Running(), "skipped") || hasProject(state.Startup(), "partial") {
+		t.Fatalf("failed remote batch: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("reader", "-c", "configure terminal")
+	if err == nil || errOut == "" {
+		t.Fatalf("reader changed configuration: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("reader", "-c", "show task status")
+	if err != nil || errOut != "" || hasProject(state.Startup(), "remote") {
+		t.Fatalf("reader show changed startup configuration: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("admin", "-c", "write memory")
+	if err != nil || errOut != "" || !hasProject(state.Startup(), "remote") || !hasProject(state.Startup(), "partial") {
+		t.Fatalf("explicit remote save: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("alice", "-c", "conf t", "-c", "task new User task", "-c", "end")
+	if err != nil || errOut != "" || len(state.Running().Tasks) != 1 || len(state.Startup().Tasks) != 0 {
+		t.Fatalf("user changes were unexpectedly saved: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("admin", "-c", "conf t", "-c", "no task 1")
+	if err == nil || !strings.Contains(errOut, "confirmation required") || len(state.Running().Tasks) != 1 {
+		t.Fatalf("unconfirmed deletion: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("admin", "-c", "conf t", "-c", "no task 1", "--yes")
+	if err != nil || errOut != "" || len(state.Running().Tasks) != 0 {
+		t.Fatalf("confirmed deletion: %q, %q, %v", out, errOut, err)
+	}
+	out, errOut, err = run("admin", "-c", "not-a-command", "--json")
+	if err == nil || !Reported(err) || errOut != "" || json.Unmarshal([]byte(out), &report) != nil || report.OK {
+		t.Fatalf("remote JSON error: %q, %q, %v", out, errOut, err)
+	}
+
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+		User: "admin", Auth: []ssh.AuthMethod{ssh.PublicKeys(userKey)}, Timeout: 5 * time.Second,
+		HostKeyCallback: ssh.FixedHostKey(hostKey.PublicKey()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	output, err := session.Output("show project status")
+	if err != nil || !strings.Contains(string(output), "remote") {
+		t.Fatalf("standard SSH exec = %q, %v", output, err)
+	}
+	if err := state.Update(func(cfg *model.Config) error {
+		for i := range cfg.Users {
+			if cfg.Users[i].Name == "admin" {
+				cfg.Users[i].SSHKeys = nil
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stale.Close()
+	if err := stale.Run("show task status"); err == nil {
+		t.Fatal("revoked credentials accepted for SSH exec")
+	}
 }
 
 func TestSSHBlocksInitialAdminPassword(t *testing.T) {
@@ -494,7 +679,7 @@ func TestSSHServerSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := session.Run("echo forbidden"); err == nil {
-		t.Fatal("SSH exec request was accepted")
+		t.Fatal("arbitrary OS shell command succeeded")
 	}
 	session.Close()
 

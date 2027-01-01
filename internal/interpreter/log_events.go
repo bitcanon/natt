@@ -151,7 +151,7 @@ func (s *Session) changed(before model.Config, command string) error {
 // users, who cannot run write memory. Other unsaved running changes stay
 // pending for an administrator.
 func (s *Session) autosaveUserWork(before, after model.Config) error {
-	if s.principal == "" || s.store == nil || s.role() != model.PrivilegeUser {
+	if s.manualSave || s.principal == "" || s.store == nil || s.role() != model.PrivilegeUser {
 		return nil
 	}
 	tasksChanged := !reflect.DeepEqual(before.Tasks, after.Tasks) || before.NextTaskID != after.NextTaskID
