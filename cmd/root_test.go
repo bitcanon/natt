@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bitcanon/natt/internal/auth"
 	"github.com/bitcanon/natt/internal/config"
@@ -400,5 +401,15 @@ func TestFlashLockAcrossConfigurationDirectories(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDemoConfigIsValid(t *testing.T) {
+	cfg, err := demoConfig(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := interpreter.ParseConfig(strings.NewReader(interpreter.Format(cfg))); err != nil {
+		t.Fatalf("demo configuration does not round-trip: %v", err)
 	}
 }

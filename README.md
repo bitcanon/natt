@@ -49,6 +49,25 @@ the prompt by default. Users with configuration access can use
 SSH users have individual preferences; the local console has its own separate
 preference.
 
+## Demo data
+
+`natt generate exampleconfig [name]` saves a sample configuration to
+`flash:<name>.config` (default `demo`) with five users (password `natt`),
+access lists, six projects, eight tags and 21 tasks with dates relative to
+today. It does not change the startup-config; use `--force` to overwrite an
+existing file.
+
+```sh
+./natt generate exampleconfig
+./natt shell
+```
+
+```text
+NATT# copy run start
+NATT# copy flash:demo.config running-config
+NATT# write memory
+```
+
 In the prompt, use Tab for completion, `?` for available keywords and their
 descriptions, Up/Down for history, and Ctrl+L to clear the screen. Tab fills the
 common prefix when choices are ambiguous and does nothing when there are no
