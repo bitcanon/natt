@@ -409,6 +409,123 @@ func TestSSHRemoteCommands(t *testing.T) {
 	}
 }
 
+func TestSSHRejectedKeyLogging(t *testing.T) {
+	hash, err := auth.HashPassword("changed locally")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		password    string
+		usePassword bool
+		success     bool
+	}{
+		{name: "key then password", password: "changed locally", usePassword: true, success: true},
+		{name: "key only"},
+		{name: "key then wrong password", password: "wrong", usePassword: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hostKey, unknownKey := testSigner(t), testSigner(t)
+			cfg := model.Default()
+			cfg.Logging.Level = "informational"
+			cfg.Users = []model.User{{Name: "admin", Privilege: model.PrivilegeAdmin, PasswordHash: hash}}
+			state := nruntime.New(cfg)
+			flash := storage.Flash{Directory: filepath.Join(t.TempDir(), "flash")}
+			logBuffer := &storage.LogBuffer{Flash: flash}
+			state.SetLogger(logBuffer)
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- serveSSH(ctx, listener, state, nil, flash, hostKey) }()
+			defer func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			}()
+
+			prompted := make(chan struct{})
+			release := make(chan struct{}, 1)
+			defer close(release)
+			methods := []ssh.AuthMethod{ssh.PublicKeys(unknownKey)}
+			if tc.usePassword {
+				methods = append(methods, ssh.PasswordCallback(func() (string, error) {
+					close(prompted)
+					<-release
+					return tc.password, nil
+				}))
+			}
+			type dialResult struct {
+				client *ssh.Client
+				err    error
+			}
+			result := make(chan dialResult, 1)
+			go func() {
+				client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+					User: "admin", Auth: methods, Timeout: 5 * time.Second,
+					HostKeyCallback: ssh.FixedHostKey(hostKey.PublicKey()),
+				})
+				result <- dialResult{client, err}
+			}()
+			if tc.usePassword {
+				select {
+				case <-prompted:
+				case <-time.After(5 * time.Second):
+					t.Fatal("password prompt not reached")
+				}
+				logs, err := logBuffer.Read()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(strings.Join(logs, "\n"), "LOGIN_FAILED") {
+					t.Fatalf("rejected key logged as a failed login before password entry: %v", logs)
+				}
+				release <- struct{}{}
+			}
+			var dialed dialResult
+			select {
+			case dialed = <-result:
+			case <-time.After(5 * time.Second):
+				t.Fatal("SSH authentication did not complete")
+			}
+			if dialed.client != nil {
+				defer dialed.client.Close()
+			}
+			if (dialed.err == nil) != tc.success {
+				t.Fatalf("SSH authentication error = %v, success = %v", dialed.err, tc.success)
+			}
+			want := "LOGIN_FAILED"
+			if tc.success {
+				want = "LOGIN_SUCCESS"
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				logs, err := logBuffer.Read()
+				if err != nil {
+					t.Fatal(err)
+				}
+				logText := strings.Join(logs, "\n")
+				if strings.Contains(logText, want) {
+					if tc.success && strings.Contains(logText, "LOGIN_FAILED") {
+						t.Fatalf("successful login logged as failure: %v", logs)
+					}
+					if !tc.success && (strings.Count(logText, "LOGIN_FAILED") != 1 || !strings.Contains(logText, `[user: "admin"]`)) {
+						t.Fatalf("failed login should be logged once with the user: %v", logs)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("SSH log missing %s: %v", want, logs)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
+
 func TestSSHBlocksInitialAdminPassword(t *testing.T) {
 	hostKey, userKey := testSigner(t), testSigner(t)
 	initial, err := auth.HashPassword(initialAdminPassword)

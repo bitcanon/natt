@@ -236,6 +236,21 @@ func (a *authAttempts) allowed(addr net.Addr, failed bool) bool {
 	return true
 }
 
+var (
+	errSSHKeyRejected = errors.New("SSH public key not accepted")
+	errSSHLoginDenied = errors.New("authentication failed")
+)
+
+func recordSSHLoginFailure(state *nruntime.Runtime, user, source string, initialPasswordBlocked bool) {
+	severity, message := 4, "Login failed"
+	if initialPasswordBlocked {
+		severity, message = 3, "SSH login blocked: change the default admin password in the local shell"
+	}
+	if err := state.Log(severity, "SEC_LOGIN", "LOGIN_FAILED", fmt.Sprintf("%s [user: %q] [source: %q]", message, user, source)); err != nil {
+		log.Printf("record SSH login failure: %v", err)
+	}
+}
+
 func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, signer ssh.Signer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -257,22 +272,15 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 	clear(secret)
 	attempts := &authAttempts{failures: make(map[string][]time.Time)}
 	initialPassword := &initialPasswordGuard{}
-	denied := errors.New("authentication failed")
 	recordFailure := func(conn ssh.ConnMetadata, initialPasswordBlocked bool) {
-		severity, message := 4, "Login failed"
-		if initialPasswordBlocked {
-			severity, message = 3, "SSH login blocked: change the default admin password in the local shell"
-		}
-		if err := state.Log(severity, "SEC_LOGIN", "LOGIN_FAILED", fmt.Sprintf("%s [user: %q] [source: %q]", message, conn.User(), conn.RemoteAddr().String())); err != nil {
-			log.Printf("record SSH login failure: %v", err)
-		}
+		recordSSHLoginFailure(state, conn.User(), conn.RemoteAddr().String(), initialPasswordBlocked)
 	}
 	cfg := &ssh.ServerConfig{
 		MaxAuthTries: 3,
 		PasswordCallback: func(conn ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
 			if !attempts.allowed(conn.RemoteAddr(), false) {
 				recordFailure(conn, false)
-				return nil, denied
+				return nil, errSSHLoginDenied
 			}
 			current := state.Running()
 			blocked, err := initialPassword.check(current)
@@ -281,7 +289,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 			}
 			if err != nil || blocked {
 				recordFailure(conn, err == nil && blocked)
-				return nil, denied
+				return nil, errSSHLoginDenied
 			}
 			user := auth.FindUser(current, conn.User())
 			hash := dummyHash
@@ -295,7 +303,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 			if err != nil || !ok || user == nil || user.PasswordHash == "" {
 				attempts.allowed(conn.RemoteAddr(), true)
 				recordFailure(conn, false)
-				return nil, denied
+				return nil, errSSHLoginDenied
 			}
 			return &ssh.Permissions{Extensions: map[string]string{"method": "password", "credential": hash}}, nil
 		},
@@ -307,7 +315,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 			}
 			if err != nil || blocked {
 				recordFailure(conn, err == nil && blocked)
-				return nil, denied
+				return nil, errSSHLoginDenied
 			}
 			user := auth.FindUser(current, conn.User())
 			if user != nil {
@@ -322,8 +330,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 					}
 				}
 			}
-			recordFailure(conn, false)
-			return nil, denied
+			return nil, errSSHKeyRejected
 		},
 	}
 	cfg.AddHostKey(signer)
@@ -402,8 +409,25 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 		log.Printf("set SSH handshake deadline: %v", err)
 		return
 	}
-	conn, channels, requests, err := ssh.NewServerConn(netConn, cfg)
+	config := *cfg
+	// Rejected public keys may be probes followed by another authentication method.
+	var rejectedKeyUser string
+	var rejectedKey, failureRecorded bool
+	config.AuthLogCallback = func(conn ssh.ConnMetadata, method string, authErr error) {
+		if method == "publickey" && errors.Is(authErr, errSSHKeyRejected) {
+			rejectedKey, rejectedKeyUser = true, conn.User()
+		} else if method == "password" || method == "publickey" && errors.Is(authErr, errSSHLoginDenied) {
+			failureRecorded = true
+		}
+		if cfg.AuthLogCallback != nil {
+			cfg.AuthLogCallback(conn, method, authErr)
+		}
+	}
+	conn, channels, requests, err := ssh.NewServerConn(netConn, &config)
 	if err != nil {
+		if rejectedKey && !failureRecorded {
+			recordSSHLoginFailure(state, rejectedKeyUser, netConn.RemoteAddr().String(), false)
+		}
 		return
 	}
 	defer conn.Close()

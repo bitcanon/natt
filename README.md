@@ -760,6 +760,10 @@ unavailable; a log-buffer failure does not prevent startup.
 For example, `logging buffered warnings` stops recording project and task
 changes. Changing the level does not remove existing entries.
 
+Ordinary rejected SSH key offers are not logged as failed logins while
+authentication is in progress. Incorrect passwords and connections blocked
+by the default admin password are logged when rejected.
+
 The size is in bytes and must be between 4096 and 16777216. Disabling logging
 stops new entries but preserves existing ones. Changes take effect immediately;
 use `write memory` to keep them across restarts. Older configurations use the
