@@ -1043,6 +1043,24 @@ filesystem support for hard links.
 When copying from flash, use `flash:running-config` to create a backup with
 that name; the unprefixed `running-config` selects the running configuration.
 
+### Import and export
+
+Administrators can exchange tasks with other tools as JSON, CSV or Markdown
+(a table):
+
+```text
+NATT# export tasks json                # Print to the terminal
+NATT# export tasks csv tasks           # Save to flash:export/tasks.csv
+NATT# export tasks markdown report.md
+NATT# import tasks json tasks.json     # Append tasks from flash:export/tasks.json
+```
+
+Files live in `flash:export/` (`.json`, `.csv` or `.md` is added when the name has
+no extension). Export refuses to overwrite an existing file. Import appends
+tasks to running-config with new IDs; it is all-or-nothing, and fails if a
+task has an invalid field or refers to a project, tag or user that does not
+exist. Run `write memory` to save the result.
+
 By default flash is in the NATT user configuration directory, such as
 `~/.config/natt/flash` on Linux. Override it with an absolute path in
 `config.yaml`. This directory holds both startup-config and backups:
