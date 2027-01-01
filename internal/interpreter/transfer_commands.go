@@ -2,6 +2,7 @@ package interpreter
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/bitcanon/natt/internal/auth"
@@ -123,7 +124,7 @@ func (s *Session) importTasks(args []string) (Result, error) {
 			if err != nil {
 				return fmt.Errorf("task %d in file: %w", i+1, err)
 			}
-			if id >= 1<<31 || findTask(cfg, id) != nil {
+			if id >= math.MaxInt32 || findTask(cfg, id) != nil {
 				return fmt.Errorf("no task IDs remain")
 			}
 			imported.ID = id
