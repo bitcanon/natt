@@ -73,7 +73,35 @@ func showTask(task model.Task) Result {
 			out.WriteByte('\n')
 		}
 	}
-	return out.result()
+	result := out.result()
+	result.Data = taskData(task)
+	return result
+}
+
+// TaskData is the machine-readable form of a task.
+type TaskData struct {
+	ID            int      `json:"id"`
+	Title         string   `json:"title"`
+	Status        string   `json:"status"`
+	Priority      string   `json:"priority"`
+	Project       string   `json:"project"`
+	Owner         string   `json:"owner"`
+	Assignee      string   `json:"assignee"`
+	Due           string   `json:"due"`
+	CompletedDate string   `json:"completed"`
+	URL           string   `json:"url"`
+	TicketID      string   `json:"ticket_id"`
+	Tags          []string `json:"tags"`
+	Notes         []string `json:"notes"`
+}
+
+func taskData(task model.Task) TaskData {
+	return TaskData{
+		ID: task.ID, Title: task.Title, Status: string(task.Status), Priority: string(task.Priority),
+		Project: taskProject(task), Owner: task.Owner, Assignee: task.Assignee, Due: task.Due,
+		CompletedDate: task.CompletedDate, URL: task.URL, TicketID: task.TicketID,
+		Tags: append([]string{}, task.Tags...), Notes: append([]string{}, task.Notes...),
+	}
 }
 
 func showTasks(cfg model.Config, args []string, projectScope, me string) (Result, error) {
@@ -157,7 +185,13 @@ func showTasks(cfg model.Config, args []string, projectScope, me string) (Result
 		}
 		tasks = append(tasks, task)
 	}
-	return formatTaskTable(tasks, false, multiUser), nil
+	result := formatTaskTable(tasks, false, multiUser)
+	data := make([]TaskData, 0, len(tasks))
+	for _, task := range tasks {
+		data = append(data, taskData(task))
+	}
+	result.Data = data
+	return result, nil
 }
 
 func formatTaskTable(tasks []model.Task, compact, multiUser bool) Result {

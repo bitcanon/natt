@@ -66,11 +66,31 @@ func Execute() error {
 
 func newRootCommand() *cobra.Command {
 	var configFile, login string
+	var exec execOptions
 	root := &cobra.Command{
 		Use: "natt [user@]host", Short: "Not Another Task Tool",
 		Version: appVersionDisplay(), SilenceErrors: true, SilenceUsage: true,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(exec.commands) > 0 {
+				if len(args) > 0 {
+					return fmt.Errorf("--command is only supported for the local instance; omit the host")
+				}
+				paths, err := config.UserPaths()
+				if err != nil {
+					return err
+				}
+				settings, err := loadCLISettings(paths, configFile, cmd)
+				if err != nil {
+					return err
+				}
+				return withState(paths, settings.flash, func(_ *nruntime.Runtime, _ interpreter.Store, session *interpreter.Session) error {
+					return runCommands(session, exec, cmd.OutOrStdout(), cmd.ErrOrStderr())
+				})
+			}
+			if exec.json || exec.yes {
+				return fmt.Errorf("--json and --yes require --command")
+			}
 			if len(args) == 0 {
 				return cmd.Help()
 			}
@@ -101,6 +121,9 @@ func newRootCommand() *cobra.Command {
 	root.PersistentFlags().StringVar(&configFile, "config", "", settingsDescription)
 	root.Flags().StringP("port", "p", defaultClientPort, "SSH server port")
 	root.Flags().StringP("identity", "i", "", "SSH private key path")
+	root.Flags().StringArrayVarP(&exec.commands, "command", "c", nil, "Run a command on the local instance and exit (repeatable; changes are saved automatically)")
+	root.Flags().BoolVar(&exec.json, "json", false, "Print results as JSON (with --command)")
+	root.Flags().BoolVar(&exec.yes, "yes", false, "Confirm prompts automatically (with --command)")
 	root.Flags().StringVarP(&login, "login", "l", "", "SSH login username")
 
 	shell := &cobra.Command{
@@ -154,6 +177,12 @@ func newRootCommand() *cobra.Command {
 	}
 	initHelpFlags(root)
 	return root
+}
+
+// Reported reports whether err was already written to standard output.
+func Reported(err error) bool {
+	var reported silentError
+	return errors.As(err, &reported)
 }
 
 // syslogOutput receives syslog-formatted events when serve runs with --syslog.
