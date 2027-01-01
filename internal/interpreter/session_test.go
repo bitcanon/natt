@@ -420,7 +420,7 @@ func TestShowRunningConfigSections(t *testing.T) {
 		input string
 		want  []string
 	}{
-		{"show run ", []string{"access-list", "hostname", "infobar", "logging", "next-task-id", "project", "ssh", "tag", "task", "theme", "user", "version"}},
+		{"show run ", []string{"access-list", "hostname", "infobar", "logging", "next-task-id", "notify", "project", "ssh", "tag", "task", "theme", "user", "version"}},
 		{"show run ta", []string{"tag", "task"}},
 		{"show run task ", []string{"1", "2"}},
 		{"show run proj ", []string{"Home Lab", "other"}},

@@ -24,15 +24,15 @@ func TestCommandAvailability(t *testing.T) {
 		want                 string
 	}{
 		{"admin exec", "", "", execMode, false, "chat configure copy delete dir end exit more quit reload show use write"},
-		{"admin config", "", "", configMode, false, "access-list chat color do end exit hostname infobar logging no project rename ssh tag task theme user"},
+		{"admin config", "", "", configMode, false, "access-list chat color do end exit hostname infobar logging no notify project rename ssh tag task theme user"},
 		{"admin project", "", "", projectMode, false, "chat color description do due end exit no owner priority show status url"},
 		{"admin tag", "", "", tagMode, false, "chat description do end exit no show"},
-		{"admin user-mode", "", "", userMode, false, "access-group chat do end exit infobar no password privilege show ssh-key theme"},
+		{"admin user-mode", "", "", userMode, false, "access-group chat do email end exit infobar no notify password privilege show ssh-key theme"},
 		{"admin acl", "", "", aclMode, false, "chat deny do end exit no permit remark show"},
 		{"admin task", "", "", taskMode, false, "assign chat completed-date do due end exit no notes owner priority project show status tag ticket-id title url"},
 		{"admin work project", "", "home", workProjectMode, false, "chat color description do due end exit no owner priority show status task url"},
 		{"admin work task", "", "", workTaskMode, false, "assign chat completed-date do due end exit no notes owner priority project show status tag ticket-id title url"},
-		{"admin loading config", "", "", configMode, true, "access-list end exit hostname infobar logging no project rename ssh tag task theme user"},
+		{"admin loading config", "", "", configMode, true, "access-list end exit hostname infobar logging no notify project rename ssh tag task theme user"},
 		{"admin loading project", "", "", projectMode, true, "color description due end exit no owner priority status url"},
 		{"admin loading acl", "", "", aclMode, true, "deny end exit no permit remark"},
 		{"admin default project", "", "default", workProjectMode, false, "chat do end exit show task"},

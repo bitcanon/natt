@@ -438,7 +438,7 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		}
 	case "no":
 		if s.mode == configMode && len(words) >= 2 {
-			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "theme", "color"})
+			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "notify", "theme", "color"})
 			if err != nil {
 				return Result{}, err
 			}
@@ -459,6 +459,9 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 					return Result{}, err
 				}
 				return Result{}, s.runtime.Update(func(c *model.Config) error { c.SSHMaxSessions = model.DefaultSSHMaxSessions; return nil })
+			}
+			if kind == "notify" {
+				return Result{}, s.removeNotify(words[2:])
 			}
 			if kind == "logging" {
 				if len(words) != 3 {

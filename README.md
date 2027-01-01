@@ -182,6 +182,37 @@ Reloading or replacing running or startup configuration from flash is blocked
 while another interactive session is active, including at confirmation time.
 Saving the current running configuration remains available.
 
+## E-mail notifications
+
+While `natt serve` runs, NATT e-mails each user a daily digest of their open
+tasks that are due today or overdue. A task belongs to its assignee, or to its
+owner when unassigned. Users with nothing to report receive no e-mail.
+
+```text
+NATT(config)# notify smtp host smtp.example.com
+NATT(config)# notify smtp port 587
+NATT(config)# notify smtp security starttls
+NATT(config)# notify smtp username mailer
+NATT(config)# notify smtp from natt@example.com
+NATT(config)# notify time 08:00
+NATT(config)# notify timezone Europe/Stockholm
+NATT(config)# notify on
+NATT(config)# user alice
+NATT(config-user)# email alice@example.com
+NATT(config-user)# notify time 07:30
+NATT(config-user)# notify off
+```
+
+Security is `starttls` (default, port 587), `tls` (implicit TLS, port 465) or
+`none` (port 25); `notify smtp port` overrides the port. The send time
+defaults to 08:00 in the server's local zone. A user's `notify time`,
+`notify timezone` and `notify off` override the shared settings; `notify on`
+and `no notify time|timezone` revert them. The SMTP password is never stored in
+the configuration: set it in the `NATT_SMTP_PASSWORD` environment variable of
+the server process. Each digest is sent once per user per local day, even
+across restarts (state is kept in `notify_state.json` in the NATT configuration
+directory), and failed sends are retried every ten minutes.
+
 ## Chat
 
 Use `chat users` to list online sessions and `chat <user> <message>` to

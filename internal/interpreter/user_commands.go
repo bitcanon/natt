@@ -54,6 +54,10 @@ func (s *Session) configureUser(words []string) error {
 	switch words[0] {
 	case "infobar":
 		return s.configureInfobar(words[1:], s.name)
+	case "email":
+		return s.configureEmail(words)
+	case "notify":
+		return s.configureUserNotify(words[1:])
 	case "theme":
 		if len(words) != 2 {
 			return fmt.Errorf("usage: theme flash:themes/<name>.theme")
@@ -202,11 +206,23 @@ func (s *Session) setUserTheme(path string) error {
 
 func (s *Session) removeUserField(words []string) error {
 	if len(words) == 0 {
-		return fmt.Errorf("usage: no password | ssh-key <public-key> | access-group [<name>] | theme")
+		return fmt.Errorf("usage: no password | ssh-key <public-key> | access-group [<name>] | theme | email | notify time|timezone")
 	}
-	field, err := resolve(words[0], []string{"password", "ssh-key", "access-group", "theme"})
+	field, err := resolve(words[0], []string{"password", "ssh-key", "access-group", "theme", "email", "notify"})
 	if err != nil {
 		return err
+	}
+	if field == "email" || field == "notify" {
+		if s.readOnly() {
+			return fmt.Errorf("%w: administrator privilege required", errPermission)
+		}
+		if field == "notify" {
+			return s.removeUserNotify(words[1:])
+		}
+		if len(words) != 1 {
+			return fmt.Errorf("usage: no email")
+		}
+		return s.updateCurrentUser(func(u *model.User) { u.Email = "" })
 	}
 	if field == "theme" {
 		if len(words) != 1 {
