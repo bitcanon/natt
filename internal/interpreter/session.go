@@ -297,6 +297,17 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 	if s.InChat() {
 		return s.chatLine(line)
 	}
+	line, filter, err := splitPipe(line)
+	if err != nil {
+		return Result{}, err
+	}
+	if filter != nil {
+		defer func() {
+			if resultErr == nil {
+				result = filter.apply(result)
+			}
+		}()
+	}
 	words, err := tokenize(line)
 	if err != nil {
 		return Result{}, err
