@@ -211,7 +211,7 @@ var commandDefinitions = []commandDefinition{
 	{name: "status", description: "Set the project status", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "status"), false, false, false, statusChoices)},
 	{name: "color", description: "Set the project color", admin: modeConfig | modeProject | modeWorkProject},
 	{name: "theme", description: "Select a theme file from flash", admin: modeConfig | modeUser, user: modeUser},
-	{name: "infobar", description: "Set the personal infobar position", admin: modeConfig | modeUser, user: modeConfig},
+	{name: "infobar", description: "Set the personal infobar position or due notice", admin: modeConfig | modeUser, user: modeConfig},
 	{name: "task", description: "Create or edit a task", admin: modeConfig | modeWorkProject, user: modeConfig | modeWorkProject},
 	{name: "rename", description: "Rename a project", admin: modeConfig},
 	{name: "user", description: "Create or edit a user", admin: modeConfig, user: modeConfig, grammar: configuredGrammar(fmt.Sprintf(usageName, "user"), true, false, false, namedResources("user", editResourceDescriptions["user"]))},

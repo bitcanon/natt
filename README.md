@@ -835,9 +835,15 @@ confirming deletes the project and those tasks from running-config.
 
 `show task status` lists pending and in-progress tasks. Use `show task status all`,
 `show task status pending`, `show task status in-progress`, or `show task status completed` to
-choose a status. `show task status project <name>` and `show task status tag <name>` filter
+choose a status. `show task status overdue` lists open tasks past their due date. `show task status project <name>` and `show task status tag <name>` filter
 the open tasks. `status completed` completes a task; `status pending` reopens
 it. `no task <id>` in configuration mode requests confirmation before deletion.
+
+The infobar shows signed-in users a short count of their overdue and due-today
+open tasks (owned or assigned), such as `- 2 overdue, 1 due today`. It is
+omitted when there is nothing to report. Each user can hide it with
+`no infobar due` in configuration mode and restore it with `infobar due`;
+the choice is saved per user.
 
 Task changes, including confirmed deletion, are not saved until `write memory`.
 Saved task IDs are not reused after deletion. Discarding unsaved changes with

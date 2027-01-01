@@ -259,7 +259,7 @@ func (s *Session) FallbackCompletionUsage(line string) string {
 	case "ssh":
 		return "usage: ssh max-sessions <1-64>"
 	case "infobar":
-		return "usage: infobar top|bottom"
+		return usageInfobar
 	case "notify":
 		if s.mode == userMode {
 			return usageUserNotify
@@ -296,7 +296,7 @@ func (s *Session) FallbackCompletionUsage(line string) string {
 		case aclMode:
 			return usageNoACLEntry
 		case userMode:
-			return "usage: no password | ssh-key <public-key> | access-group [<name>] | theme"
+			return "usage: no password | ssh-key <public-key> | access-group [<name>] | theme | infobar due"
 		case taskMode, workTaskMode:
 			return usageNoTaskField
 		default:
@@ -556,7 +556,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			case len(words) == 2 && command == "ssh" && s.mode == configMode:
 				choices = []Completion{{"max-sessions", "Set the simultaneous SSH session limit"}}
 			case len(words) == 2 && command == "infobar" && (s.mode == configMode || s.mode == userMode):
-				choices = []Completion{{"top", "Show the infobar above the prompt"}, {"bottom", "Show the infobar below the prompt"}}
+				choices = []Completion{{"top", "Show the infobar above the prompt"}, {"bottom", "Show the infobar below the prompt"}, {"due", "Show overdue and due-today tasks in the infobar"}}
 			case len(words) == 2 && command == "notify" && s.mode == configMode:
 				choices = []Completion{{"on", "Enable the daily digest"}, {"smtp", "Configure the SMTP server"}, {"time", "Set the send time"}, {"timezone", "Set the send timezone"}}
 			case len(words) == 2 && command == "notify" && s.mode == userMode:
@@ -611,7 +611,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 			case len(words) == 2 && command == "no":
 				switch s.mode {
 				case configMode:
-					choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"ssh", "Reset SSH settings"}, Completion{"theme", "Disable the color theme"}, Completion{"color", "Clear temporary color previews"})
+					choices = append(append([]Completion(nil), removeResourceChoices...), Completion{"logging", "Disable logging"}, Completion{"ssh", "Reset SSH settings"}, Completion{"theme", "Disable the color theme"}, Completion{"infobar", "Hide the due notice from the infobar"}, Completion{"color", "Clear temporary color previews"})
 				case projectMode, workProjectMode:
 					choices = removeProjectFieldChoices
 				case tagMode:
@@ -624,7 +624,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 						}
 					}
 				case userMode:
-					choices = []Completion{{"access-group", "Remove an access list"}, {"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}, {"theme", "Use the shared theme"}}
+					choices = []Completion{{"access-group", "Remove an access list"}, {"password", "Remove the password"}, {"ssh-key", "Remove an SSH public key"}, {"theme", "Use the shared theme"}, {"infobar", "Hide the due notice from the infobar"}}
 					if s.readOnly() {
 						choices = choices[3:]
 					}
@@ -632,7 +632,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 					choices = taskRemoveChoices
 				}
 			case len(words) == 3 && command == "no" && s.mode == configMode:
-				kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "notify", "theme", "color"})
+				kind, _ := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "notify", "theme", "infobar", "color"})
 				if kind == "access-list" {
 					for _, list := range s.runtime.Running().AccessLists {
 						choices = append(choices, Completion{list.Name, "Delete this access list"})
@@ -753,7 +753,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				}
 				sub, _ := resolve(words[1], []string{"project", "tag", "task", "version", "status", "running-config", "startup-config"})
 				if sub == "task" && matchesKeyword(words[2], "status") {
-					filter, _ := resolve(words[3], []string{"all", "pending", "in-progress", "completed", "project", "tag", "mine", "user"})
+					filter, _ := resolve(words[3], []string{"all", "pending", "in-progress", "completed", "overdue", "project", "tag", "mine", "user"})
 					switch filter {
 					case "project":
 						choices = append([]Completion{{"default", taskFilterProjectDescription}}, s.resourceChoices("project", taskFilterProjectDescription)...)

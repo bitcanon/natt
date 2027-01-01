@@ -126,6 +126,7 @@ func ParseConfig(input io.Reader) (model.Config, error) {
 		validNo := s.mode == configMode && (len(words) == 3 && strings.EqualFold(words[1], "logging") && strings.EqualFold(words[2], "on") ||
 			len(words) == 3 && strings.EqualFold(words[1], "ssh") && strings.EqualFold(words[2], "max-sessions") ||
 			len(words) == 2 && strings.EqualFold(words[1], "theme"))
+		validNo = validNo || s.mode == userMode && len(words) == 3 && strings.EqualFold(words[1], "infobar") && strings.EqualFold(words[2], "due")
 		if command == "exit" || command == "no" && !validNo || command == "rename" || command == "task" {
 			return model.Config{}, fmt.Errorf("line %d: command %q is not valid in a configuration file", line, words[0])
 		}
@@ -242,6 +243,9 @@ func Format(cfg model.Config) string {
 		}
 		if user.InfobarTop {
 			out.WriteString(" infobar top\n")
+		}
+		if user.InfobarDueOff {
+			out.WriteString(" no infobar due\n")
 		}
 		if user.Email != "" {
 			fmt.Fprintf(&out, " email %s\n", configWord(user.Email))

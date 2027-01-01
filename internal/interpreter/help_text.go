@@ -17,7 +17,7 @@ const (
 	usageName           = "usage: %s <name>"
 	usageValue          = "usage: %s <value>"
 	usageNoSetting      = "usage: no <setting>"
-	usageNoResource     = "usage: no project|tag|user|access-list <name>"
+	usageNoResource     = "usage: no project|tag|user|access-list <name> | no infobar due"
 	usageShowProject    = "usage: show project status [active|completed|archived] | <name>"
 	usageShowTag        = "usage: show tag summary | <name>"
 	usageShowTagSummary = "usage: show tag summary"
@@ -28,12 +28,13 @@ const (
 	usageNoTaskField    = "usage: no project | tag <name> | priority | due | url | ticket-id | notes [<line>] | assign"
 	usageNotes          = "usage: notes edit | notes <text> | notes <line> <text>"
 	usageRenameProject  = "usage: rename project <old-name> <new-name>"
-	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|project <name>|tag <name>|mine|user <name>]"
+	usageShowTaskStatus = "usage: show task status [all|pending|in-progress|completed|overdue|project <name>|tag <name>|mine|user <name>]"
 	usageShowTask       = "usage: show task status [filter] | <id>"
 	usageUseProject     = "usage: use project <name>"
 	usageWorkTask       = "usage: task <id> | task add <title>"
 	usageWorkTaskAdd    = "usage: task add <title>"
 	usageWorkShowTask   = "usage: show task status [filter] | <id>"
+	usageInfobar        = "usage: infobar top|bottom|due"
 	usageDue            = "usage: due <YYYY-MM-DD>"
 	usageCompletedDate  = "usage: completed-date <YYYY-MM-DD>"
 
@@ -106,6 +107,7 @@ var taskStatusFilterChoices = []Completion{
 	{"pending", "Show pending tasks"},
 	{"in-progress", "Show tasks in progress"},
 	{"completed", "Show completed tasks"},
+	{"overdue", "Show open tasks past their due date"},
 	{"project", "Filter tasks by project"},
 	{"tag", "Filter tasks by tag"},
 	{"mine", "Show tasks you own or are assigned"},

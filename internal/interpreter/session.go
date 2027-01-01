@@ -456,9 +456,12 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		}
 	case "no":
 		if s.mode == configMode && len(words) >= 2 {
-			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "notify", "theme", "color"})
+			kind, err := resolve(words[1], []string{"project", "tag", "task", "user", "access-list", "logging", "ssh", "notify", "theme", "infobar", "color"})
 			if err != nil {
 				return Result{}, err
+			}
+			if kind == "infobar" {
+				return Result{}, s.configureInfobarDue(words[2:], s.principal, false)
 			}
 			if kind != "task" && s.readOnly() {
 				return Result{}, fmt.Errorf("%w: administrator privilege required", errPermission)

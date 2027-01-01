@@ -108,7 +108,7 @@ func showTasks(cfg model.Config, args []string, projectScope, me string) (Result
 	filter, value := "", ""
 	if len(args) > 0 {
 		var err error
-		filter, err = resolve(args[0], []string{"all", "pending", "in-progress", "completed", "project", "tag", "mine", "user"})
+		filter, err = resolve(args[0], []string{"all", "pending", "in-progress", "completed", "overdue", "project", "tag", "mine", "user"})
 		if err != nil {
 			return Result{}, err
 		}
@@ -154,6 +154,7 @@ func showTasks(cfg model.Config, args []string, projectScope, me string) (Result
 		multiUser = multiUser || task.Owner != "" || task.Assignee != ""
 	}
 	var tasks []model.Task
+	today := time.Now().Format("2006-01-02")
 	for _, task := range cfg.Tasks {
 		if projectScope != "" && !strings.EqualFold(taskProject(task), projectScope) {
 			continue
@@ -164,6 +165,10 @@ func showTasks(cfg model.Config, args []string, projectScope, me string) (Result
 		switch filter {
 		case "pending", "in-progress", "completed":
 			if string(task.Status) != filter {
+				continue
+			}
+		case "overdue":
+			if !validTaskDate(task.Due) || task.Due >= today {
 				continue
 			}
 		case "mine", "user":

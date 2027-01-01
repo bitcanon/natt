@@ -148,7 +148,7 @@ func TestPersonalInfobarPosition(t *testing.T) {
 	if _, err := operator.Execute("infobar invalid"); err == nil || !operator.InfobarTop() {
 		t.Fatal("invalid position changed the preference")
 	}
-	if got := operator.Complete("infobar "); !reflect.DeepEqual(got, []string{"bottom", "top"}) {
+	if got := operator.Complete("infobar "); !reflect.DeepEqual(got, []string{"bottom", "due", "top"}) {
 		t.Fatalf("position completions: %v", got)
 	}
 	store := &testStore{}

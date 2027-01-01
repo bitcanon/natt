@@ -18,6 +18,8 @@ type User struct {
 	// Theme is a personal flash theme path; empty uses the shared theme.
 	Theme      string
 	InfobarTop bool
+	// InfobarDueOff hides the personal overdue and due-today count from the infobar.
+	InfobarDueOff bool
 	// Email receives the daily digest. NotifyOff opts out; NotifyTime and
 	// NotifyTimezone override the shared schedule when non-empty.
 	Email          string
