@@ -189,9 +189,6 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 		startupErrors = append(startupErrors, fmt.Sprintf("prepare bundled themes: %v", err))
 	}
 	flashStartup := storage.FlashStartup{Flash: flash}
-	if err := migrateStartup(paths.LegacyStartupConfig, flashDirectory, flashStartup); err != nil {
-		return err
-	}
 	store := provisionedStartup{FlashStartup: flashStartup, configDirectory: paths.Directory}
 	if err := store.ensureExample(); err != nil {
 		startupErrors = append(startupErrors, fmt.Sprintf("prepare example configuration: %v", err))
@@ -381,39 +378,6 @@ func (s provisionedStartup) clearFull() error {
 		return err
 	}
 	return s.ensureExample()
-}
-
-func migrateStartup(legacyPath, flashDirectory string, store storage.FlashStartup) error {
-	target := filepath.Join(flashDirectory, interpreter.StartupFlashName)
-	if _, err := os.Lstat(target); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("check flash startup-config: %w", err)
-	}
-	if _, err := os.Lstat(legacyPath); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("check previous startup-config: %w", err)
-	}
-	cfg, err := (storage.File{Path: legacyPath}).Load()
-	if err != nil {
-		return fmt.Errorf("migrate startup-config: %w", err)
-	}
-	if err := store.Initialize(cfg); err != nil {
-		return fmt.Errorf("migrate startup-config: %w", err)
-	}
-	backup, err := os.CreateTemp(filepath.Dir(legacyPath), "startup.config.migrated-*")
-	if err != nil {
-		return fmt.Errorf("reserve previous startup-config backup: %w", err)
-	}
-	backupPath := backup.Name()
-	if err := backup.Close(); err != nil {
-		return errors.Join(fmt.Errorf("close previous startup-config backup: %w", err), os.Remove(backupPath))
-	}
-	if err := os.Rename(legacyPath, backupPath); err != nil {
-		return errors.Join(fmt.Errorf("preserve previous startup-config %q: %w", legacyPath, err), os.Remove(backupPath))
-	}
-	return nil
 }
 
 func ensureConfigDir(path string) error {

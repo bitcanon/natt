@@ -138,33 +138,6 @@ func TestFlashSettingsPrecedence(t *testing.T) {
 }
 
 func TestInitializeCLISettings(t *testing.T) {
-	t.Run("migrates previous settings", func(t *testing.T) {
-		t.Setenv("NATT_SERVER_LISTEN", "")
-		t.Setenv("NATT_CLIENT_PORT", "")
-		t.Setenv("NATT_CLIENT_IDENTITY", "")
-		paths := config.Paths{Directory: filepath.Join(t.TempDir(), "natt")}
-		if err := os.MkdirAll(paths.Directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		legacyPath := filepath.Join(paths.Directory, "cli.yaml")
-		legacy := []byte("client:\n  port: 4321\n")
-		if err := os.WriteFile(legacyPath, legacy, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := initializeCLISettings(paths); err != nil {
-			t.Fatal(err)
-		}
-		for _, path := range []string{legacyPath, defaultCLISettingsPath(paths)} {
-			if got, err := os.ReadFile(path); err != nil || string(got) != string(legacy) {
-				t.Fatalf("settings %q: %q, %v", path, got, err)
-			}
-		}
-		client := newRootCommand()
-		settings, err := loadCLISettingsLayers(client, []settingsFile{{path: defaultCLISettingsPath(paths)}})
-		if err != nil || settings.port != "4321" {
-			t.Fatalf("migrated settings not loaded: %+v, %v", settings, err)
-		}
-	})
 	t.Run("preserves existing settings", func(t *testing.T) {
 		paths := config.Paths{Directory: t.TempDir()}
 		path := defaultCLISettingsPath(paths)

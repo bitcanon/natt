@@ -79,13 +79,6 @@ func initializeCLISettings(paths config.Paths) (resultErr error) {
 		return fmt.Errorf("check CLI settings %q: %w", path, err)
 	}
 	content := []byte(defaultSettings)
-	legacyPath := filepath.Join(paths.Directory, "cli.yaml")
-	legacy, err := os.ReadFile(legacyPath)
-	if err == nil {
-		content = legacy
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read previous CLI settings %q: %w", legacyPath, err)
-	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return nil

@@ -81,7 +81,11 @@ func testSSHClient(t *testing.T, binary, home string) {
 			SSHKeys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(publicKey)))},
 		})
 	}
-	if err := (storage.File{Path: paths.LegacyStartupConfig}).Save(cfg); err != nil {
+	flash := storage.Flash{Directory: filepath.Join(paths.Directory, "flash")}
+	if err := flash.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (storage.FlashStartup{Flash: flash}).Initialize(cfg); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

@@ -22,7 +22,6 @@ func TestUserPaths(t *testing.T) {
 	}
 	wantDir := filepath.Join(base, "natt")
 	if paths.Directory != wantDir ||
-		paths.LegacyStartupConfig != filepath.Join(wantDir, "startup.config") ||
 		paths.Backups != filepath.Join(wantDir, "backups") ||
 		paths.Saved != filepath.Join(wantDir, "saved") {
 		t.Fatalf("unexpected paths: %#v", paths)
