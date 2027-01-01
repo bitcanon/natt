@@ -164,7 +164,7 @@ func newRootCommand() *cobra.Command {
 	}
 	serve.Flags().Bool("syslog", false, "Write events to stderr in syslog format (<PRI>natt: ...) for journald/rsyslog")
 	serve.Flags().String("listen", defaultServerListen, "SSH listen address")
-	root.AddCommand(shell, serve, newGenerateCommand(&configFile), newCompletionCommand(root))
+	root.AddCommand(shell, serve, newSetPasswordCommand(&configFile), newGenerateCommand(&configFile), newCompletionCommand(root))
 	var initHelpFlags func(*cobra.Command)
 	initHelpFlags = func(command *cobra.Command) {
 		command.InitDefaultHelpFlag()

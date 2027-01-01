@@ -2,6 +2,22 @@
 
 Not Another Task Tool is a Cisco-inspired interactive configuration shell.
 
+## Install as a systemd service
+
+On a Linux server with Go and systemd, run from a checkout:
+
+```sh
+sudo ./script/install.sh           # Build, install, create unit and service user
+sudo ./script/install.sh --pull    # Update: git pull, rebuild, restart
+```
+
+The script installs `/usr/local/bin/natt`, runs the service as the `natt`
+user with state in `/var/lib/natt`, sets the admin password, then enables and
+starts the service. The password comes from `ADMIN_PASSWORD`, a prompt, or is
+generated and printed when there is no terminal. Use `--listen ADDR` to change
+the address and `--uninstall` to remove it. `natt set-password [user]` sets a
+local user's password from standard input and saves it.
+
 ## Build and run
 
 Requires Go 1.26 or later.
@@ -1280,6 +1296,7 @@ internal/model/       # Application state
 internal/runtime/     # Running/startup snapshots and dirty tracking
 internal/storage/     # Startup loading and atomic saving
 internal/config/      # User configuration paths
+script/install.sh     # Install/update the SSH server as a systemd service
 script/build.sh       # Increment the build number and build locally
 script/release.sh     # Tests, cross-compilation, and releases
 version               # Calendar version and build number
