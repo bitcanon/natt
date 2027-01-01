@@ -32,14 +32,14 @@ func TestThemeSeedingAndUserFiles(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(dir, "natt.theme")); err != nil || string(got) != custom {
 		t.Fatalf("seeding overwrote user theme: %q, %v", got, err)
 	}
-	source, err := themefiles.Files.ReadFile("natt-dark.txt")
+	source, err := themefiles.Files.ReadFile("aurora.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(filepath.Join(dir, "natt-dark.theme")); err != nil || string(got) != string(source) {
-		t.Fatalf("natt-dark seed differs from the embedded file: %v", err)
+	if got, err := os.ReadFile(filepath.Join(dir, "aurora.theme")); err != nil || string(got) != string(source) {
+		t.Fatalf("aurora seed differs from the embedded file: %v", err)
 	}
-	for _, name := range []string{"aurora", "catppuccin-mocha", "dracula", "gruvbox", "mandalorian", "natt-dark", "nord", "professional"} {
+	for _, name := range []string{"aurora", "dracula", "gruvbox", "mandalorian", "nord", "professional"} {
 		palette, err := flash.LoadTheme("flash:themes/" + name + ".theme")
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -65,7 +65,7 @@ func TestThemeSeedingAndUserFiles(t *testing.T) {
 	for _, entry := range entries {
 		names = append(names, entry.Name)
 	}
-	want := []string{"aurora.theme", "catppuccin-mocha.theme", "dracula.theme", "gruvbox.theme", "mandalorian.theme", "mine.theme", "natt-dark.theme", "natt.theme", "nord.theme", "professional.theme"}
+	want := []string{"aurora.theme", "dracula.theme", "gruvbox.theme", "mandalorian.theme", "mine.theme", "natt.theme", "nord.theme", "professional.theme"}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("theme listing = %v", names)
 	}

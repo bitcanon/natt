@@ -349,9 +349,8 @@ NATT(config)*# end
 NATT*# write memory
 ```
 
-The bundled `natt`, `natt-dark`, `mandalorian`, `aurora`, `professional`,
-`dracula`, `nord`, `gruvbox`, and
-`catppuccin-mocha` themes are embedded in the executable. At startup, missing
+The bundled `natt`, `mandalorian`, `aurora`, `professional`, `dracula`, `nord`,
+and `gruvbox` themes are embedded in the executable. At startup, missing
 theme files are copied to `flash:themes/`; existing files are never overwritten.
 Use `theme ?` for available files, `dir flash:themes/` to list them, and
 `more flash:themes/natt.theme` to read one. `no theme` restores colorless output.
@@ -589,8 +588,6 @@ be saved as a theme.
 The embedded palette source files are in [themes/](themes/), including
 [Aurora](themes/aurora.txt),
 [Professional](themes/professional.txt),
-[Catppuccin Mocha](themes/catppuccin-mocha.txt)
-([palette](https://github.com/catppuccin/catppuccin)),
 [Dracula](themes/dracula.txt) ([palette](https://draculatheme.com/contribute)),
 and [Nord](themes/nord.txt) ([palette](https://www.nordtheme.com/docs/colors-and-palettes/)).
 They set NATT's colors, not the terminal background, and work best on a dark
