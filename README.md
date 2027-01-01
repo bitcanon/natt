@@ -49,6 +49,29 @@ the prompt by default. Users with configuration access can use
 SSH users have individual preferences; the local console has its own separate
 preference.
 
+## Scripting
+
+`natt -c <command>` runs commands on the local instance without a prompt.
+`-c` can be repeated, and a value may contain several lines. All commands share
+one session, so modes and `use project` carry over:
+
+```sh
+natt -c "show task status all"
+natt -c "use project homelab" -c "show task status" --json
+natt -c "conf t" -c "project demo" -c "description Scripted" -c end
+```
+
+- Unsaved changes are written to the startup-config automatically after the
+  last command succeeds; `write memory` is not needed. If a command fails, the
+  run stops, nothing is saved, and the exit code is 1.
+- No paging, colors or prompts. Confirmations (such as deleting a project with
+  tasks) fail unless `--yes` is given; password and notes entry are unavailable.
+- `--json` prints one document:
+  `{"ok", "saved", "results": [{"command", "ok", "output", "data", "error"}], "error"}`.
+  `data` is structured for `show task status` and `show task <id>`; other
+  commands provide only `output` (plain text).
+- `-c` works only locally, not with a host argument.
+
 ## Demo data
 
 `natt generate exampleconfig [name]` saves a sample configuration to

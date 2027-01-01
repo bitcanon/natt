@@ -270,6 +270,8 @@ type Result struct {
 	ConfirmFlash         *FlashConfirmation
 	RequestPassword      bool
 	RequestNotes         bool
+	// Data is the structured form of Output for machine-readable callers.
+	Data any
 }
 
 // Execute parses and executes one command.
@@ -305,6 +307,7 @@ func (s *Session) Execute(line string) (result Result, resultErr error) {
 		defer func() {
 			if resultErr == nil {
 				result = filter.apply(result)
+				result.Data = nil
 			}
 		}()
 	}
