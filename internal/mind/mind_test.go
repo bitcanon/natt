@@ -70,11 +70,12 @@ func TestFormatParseRoundTrip(t *testing.T) {
 		{ID: 2, Title: "Line with \"quotes\", a \\ and unicode åäö", Type: model.MindWorry, Status: model.MindOpen,
 			Description: "multi\nline", Priority: model.PriorityHigh, Actionable: model.ActionableNo, Control: model.ControlInfluence,
 			Due: "2027-02-01", Tags: []string{"home", "money"}, Notes: []string{"first", "second"}, TaskID: 42,
+			Focus: "2027-01-02", CompletedAt: testTime.Add(2 * time.Hour),
 			CreatedAt: testTime, UpdatedAt: testTime.Add(time.Hour)},
 		{ID: 1, Title: "plain", Type: model.MindThought, Status: model.MindInbox, CreatedAt: testTime, UpdatedAt: testTime},
 	}}
 	text := Format(d)
-	if !strings.HasPrefix(text, "! natt-mind version 1\n") {
+	if !strings.HasPrefix(text, "! natt-mind version 2\n") {
 		t.Fatalf("header: %q", text)
 	}
 	got, err := Parse(strings.NewReader(text))
@@ -98,7 +99,7 @@ func TestParseRejectsBadInput(t *testing.T) {
 	for name, input := range map[string]string{
 		"empty":         "",
 		"no header":     "entry 1\n",
-		"newer version": "! natt-mind version 2\n",
+		"newer version": "! natt-mind version 3\n",
 		"unknown":       header + "bogus 1\n",
 		"outside":       header + " type thought\n",
 		"duplicate":     header + entry + "!\n" + entry,
@@ -220,5 +221,122 @@ func TestParseControl(t *testing.T) {
 	}
 	if _, err := ParseControl("4"); err == nil {
 		t.Fatal("4 accepted")
+	}
+}
+
+func TestParseUpgradesVersion1(t *testing.T) {
+	text := "! natt-mind version 1\n!\nnext-id 2\n!\nentry 1\n type idea\n status open\n created 2027-01-02T10:04:00Z\n updated 2027-01-02T10:04:00Z\n title \"old\"\n!\n"
+	d, err := Parse(strings.NewReader(text))
+	if err != nil || len(d.Entries) != 1 || d.Entries[0].Title != "old" {
+		t.Fatalf("%+v, %v", d, err)
+	}
+	if !strings.HasPrefix(Format(d), "! natt-mind version 2\n") {
+		t.Fatal("data was not written in the current format")
+	}
+}
+
+func openEntries(t *testing.T, types ...model.MindType) model.MindData {
+	t.Helper()
+	var d model.MindData
+	for _, typ := range types {
+		e, err := Capture(&d, "item", typ, testTime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		act := model.ActionableYes
+		if typ == model.MindWorry {
+			act = model.ActionableNo
+		}
+		if err := Classify(&d, e.ID, Classification{Type: typ, Actionable: act, Control: model.ControlAct}, testTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return d
+}
+
+func TestFocusLimitAndRules(t *testing.T) {
+	d := openEntries(t, model.MindTask, model.MindTask, model.MindTask, model.MindTask, model.MindWorry)
+	const day = "2027-01-02"
+	for id := 1; id <= FocusLimit; id++ {
+		if err := AddFocus(&d, id, day, testTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := AddFocus(&d, 4, day, testTime); err != ErrFocusFull {
+		t.Fatalf("limit: %v", err)
+	}
+	if err := AddFocus(&d, 1, day, testTime); err == nil {
+		t.Fatal("duplicate focus accepted")
+	}
+	if err := Complete(&d, 1, testTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddFocus(&d, 4, day, testTime); err != ErrFocusFull {
+		t.Fatal("finishing a priority must not free a slot")
+	}
+	if err := RemoveFocus(&d, 2, day, testTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddFocus(&d, 4, day, testTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddFocus(&d, 5, "2027-01-03", testTime); err == nil {
+		t.Fatal("worry accepted as a priority")
+	}
+	if got := Focus(d, "2027-01-03"); len(got) != 0 {
+		t.Fatalf("focus carried over to the next day: %+v", got)
+	}
+	inbox, _ := Capture(&d, "new", model.MindTask, testTime)
+	if err := AddFocus(&d, inbox.ID, "2027-01-03", testTime); err == nil {
+		t.Fatal("inbox entry accepted as a priority")
+	}
+}
+
+func TestNextDeferDone(t *testing.T) {
+	d := openEntries(t, model.MindTask, model.MindTask, model.MindIdea)
+	const day = "2027-01-02"
+	if e, focused, ok := Next(d, day); !ok || focused || e.ID != 1 {
+		t.Fatalf("next: %+v %v %v", e, focused, ok)
+	}
+	if err := AddFocus(&d, 2, day, testTime); err != nil {
+		t.Fatal(err)
+	}
+	if e, focused, ok := Next(d, day); !ok || !focused || e.ID != 2 {
+		t.Fatalf("focused next: %+v %v %v", e, focused, ok)
+	}
+	if err := Defer(&d, 2, day, day, testTime); err == nil {
+		t.Fatal("defer to today accepted")
+	}
+	if err := Defer(&d, 2, "2027-01-09", day, testTime); err != nil || Find(&d, 2).Focus != "" || Find(&d, 2).Due != "2027-01-09" {
+		t.Fatalf("defer: %+v, %v", Find(&d, 2), err)
+	}
+	if e, _, _ := Next(d, day); e.ID != 1 {
+		t.Fatalf("deferred entry suggested: %+v", e)
+	}
+	if err := Complete(&d, 1, testTime); err != nil || Complete(&d, 1, testTime) == nil {
+		t.Fatal("complete")
+	}
+	if n := CompletedOn(d, testTime); n != 1 {
+		t.Fatalf("completed today = %d", n)
+	}
+	if n := CompletedOn(d, testTime.AddDate(0, 0, 1)); n != 0 {
+		t.Fatalf("completed tomorrow = %d", n)
+	}
+	w := openEntries(t, model.MindWorry)
+	if err := Complete(&w, 1, testTime); err == nil {
+		t.Fatal("worry completed as a task")
+	}
+}
+
+func TestParseDate(t *testing.T) {
+	for word, want := range map[string]string{"tomorrow": "2027-01-03", "+7": "2027-01-09", "2027-03-01": "2027-03-01"} {
+		if got, err := ParseDate(word, testTime); err != nil || got != want {
+			t.Errorf("%q: %q, %v", word, got, err)
+		}
+	}
+	for _, word := range []string{"", "+0", "soon", "2027-02-30"} {
+		if _, err := ParseDate(word, testTime); err == nil {
+			t.Errorf("%q accepted", word)
+		}
 	}
 }

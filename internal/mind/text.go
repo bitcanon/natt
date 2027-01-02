@@ -15,7 +15,7 @@ import (
 
 // Version is the current data file format version. Older versions are
 // upgraded by migrate when read; newer versions are rejected.
-const Version = 1
+const Version = 2
 
 const headerPrefix = "! natt-mind version "
 
@@ -66,6 +66,12 @@ func Format(d model.MindData) string {
 		}
 		if e.TaskID != 0 {
 			fmt.Fprintf(&b, " task %d\n", e.TaskID)
+		}
+		if e.Focus != "" {
+			fmt.Fprintf(&b, " focus %s\n", e.Focus)
+		}
+		if !e.CompletedAt.IsZero() {
+			fmt.Fprintf(&b, " completed %s\n", e.CompletedAt.UTC().Format(time.RFC3339))
 		}
 		b.WriteString("!\n")
 	}
@@ -176,8 +182,8 @@ func Parse(r io.Reader) (model.MindData, error) {
 }
 
 // migrate upgrades data read from an older format version. Version 1 is the
-// first release, so there is nothing to convert yet; future formats add their
-// steps here in order.
+// second adds only optional focus and completed attributes, so version 1 data
+// is valid as it is; future formats add their steps here in order.
 func migrate(d model.MindData, from int) model.MindData {
 	_ = from
 	return d
@@ -205,14 +211,22 @@ func parseAttribute(e *model.MindEntry, keyword, value string) error {
 		default:
 			return fmt.Errorf("invalid status %q", value)
 		}
-	case "created", "updated":
+	case "focus":
+		if _, err := time.Parse(time.DateOnly, value); err != nil {
+			return fmt.Errorf("invalid focus date %q", value)
+		}
+		e.Focus = value
+	case "created", "updated", "completed":
 		t, err := time.Parse(time.RFC3339, value)
 		if err != nil {
 			return fmt.Errorf("invalid %s time %q", keyword, value)
 		}
-		if keyword == "created" {
+		switch keyword {
+		case "created":
 			e.CreatedAt = t.UTC()
-		} else {
+		case "completed":
+			e.CompletedAt = t.UTC()
+		default:
 			e.UpdatedAt = t.UTC()
 		}
 	case "title", "description":
