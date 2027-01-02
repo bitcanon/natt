@@ -15,7 +15,7 @@ const (
 	usageCapture = "usage: capture [<text>]"
 	usageDump    = "usage: dump"
 	usageInbox   = "usage: inbox"
-	usageShowMnd = "usage: show mind inbox"
+	usageShowMnd = "usage: show mind [inbox | worries]"
 	dumpEnd      = "."
 )
 
@@ -261,11 +261,15 @@ func (s *Session) showMind(args []string) (Result, error) {
 	if len(args) == 0 {
 		return usageResult(usageShowMnd + "\n"), nil
 	}
-	if _, err := resolve(args[0], []string{"inbox"}); err != nil || len(args) != 1 {
+	view, err := resolve(args[0], []string{"inbox", "worries"})
+	if err != nil || len(args) != 1 {
 		return Result{}, fmt.Errorf(usageShowMnd)
 	}
 	if err := s.requireMind(); err != nil {
 		return Result{}, err
+	}
+	if view == "worries" {
+		return s.showWorries(false)
 	}
 	return s.showInbox()
 }

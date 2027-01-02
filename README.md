@@ -368,6 +368,35 @@ typed. `dump` saves each line as you type it, so an interrupted brain dump
 loses nothing. `show mind inbox` works from privileged mode. Input while a
 question is pending is not added to the command history.
 
+### Processing the inbox
+
+`process` walks through the inbox, oldest first (`process <id>` handles one
+entry). Each answer is saved immediately; `s` skips an item and `q` stops.
+
+```text
+NATT(mind)# process
+#1 [thought] I need to sort out the network documentation
+Category [thought]> 1
+Actionable? [Y/n]>
+Convert to task? [Y/n]>
+Project:
+  1. networking
+Project [none]> 1
+Tags (comma-separated, Enter for none)>
+Task #42 created.
+Mind entry #1 linked to task #42.
+```
+
+Conversion uses the normal task engine, needs an existing project and tags,
+and is not available to read-only users. The entry is kept and linked to the
+task. Worries are asked how much control you have (act, influence, outside
+your control) and are never converted unless you explicitly choose to.
+Non-actionable thoughts are dismissed unless you keep them.
+
+`worries` lists open worries; `worries all`, `show <id>`, `resolve <id>`,
+`dismiss <id>`, `reopen <id>` and `note <id> <text>` manage them. `show mind
+worries` works from privileged mode.
+
 Mind data is stored per user in `<config dir>/natt/mind/` (`local.conf` for
 the local console, `user-<name>.conf` for SSH users). The files use a
 Cisco-style text format with a `! natt-mind version N` header, are written
