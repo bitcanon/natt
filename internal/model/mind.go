@@ -59,6 +59,10 @@ type MindEntry struct {
 	Notes       []string
 	Tags        []string
 	TaskID      int
+	// Focus is the local date (YYYY-MM-DD) the entry was chosen as a daily
+	// priority; it lapses on its own when the day ends.
+	Focus       string
+	CompletedAt time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }

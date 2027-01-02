@@ -195,7 +195,7 @@ func TestMindInboxAndShow(t *testing.T) {
 	if _, err := s.Execute("show mind nonsense"); err == nil {
 		t.Fatal("unknown show mind argument accepted")
 	}
-	if got := s.Complete("show mind "); len(got) != 2 || got[0] != "inbox" || got[1] != "worries" {
+	if got := s.Complete("show mind "); len(got) != 3 || got[0] != "focus" || got[1] != "inbox" || got[2] != "worries" {
 		t.Fatalf("completion: %v", got)
 	}
 }
@@ -374,5 +374,72 @@ func TestProcessPreviewDoesNotStartOrWrite(t *testing.T) {
 	}
 	if store[""].Entries[0].Status != model.MindInbox {
 		t.Fatal("preview wrote to the store")
+	}
+}
+
+func TestDailyPlanning(t *testing.T) {
+	store := memoryMind{}
+	rt := nruntime.New(processConfig())
+	s := New(rt, "v1")
+	s.SetMindStore(store)
+	answer(t, s, "mind", "capture a", "capture b", "capture c", "capture d", "process")
+	answer(t, s, "1", "y", "y", "1", "", "1", "y", "n", "1", "y", "n", "1", "y", "n")
+	if len(rt.Running().Tasks) != 1 {
+		t.Fatalf("tasks: %+v", rt.Running().Tasks)
+	}
+	if out := run(t, s, "focus add 4"); !strings.Contains(out, "Added #4") {
+		t.Fatalf("focus add: %q", out)
+	}
+	run(t, s, "focus add 1")
+	run(t, s, "focus add 2")
+	if out := run(t, s, "focus add 3"); !strings.Contains(out, "full") {
+		t.Fatalf("limit: %q", out)
+	}
+	if out := run(t, s, "today"); !strings.Contains(out, "3/3") || !strings.Contains(out, "[ ] #1") || !strings.Contains(out, "don't have to do everything") {
+		t.Fatalf("today: %q", out)
+	}
+	if out := run(t, s, "next"); !strings.Contains(out, "#1") {
+		t.Fatalf("next: %q", out)
+	}
+	if out := run(t, s, "done 1"); !strings.Contains(out, "Task #1 marked completed") {
+		t.Fatalf("done: %q", out)
+	}
+	if got := rt.Running().Tasks[0]; got.Status != model.TaskCompleted || got.CompletedDate == "" {
+		t.Fatalf("task: %+v", got)
+	}
+	if out := run(t, s, "today"); !strings.Contains(out, "[x] #1") || !strings.Contains(out, "Completed today") {
+		t.Fatalf("today: %q", out)
+	}
+	run(t, s, "defer 2 tomorrow")
+	if out := run(t, s, "focus"); strings.Contains(out, "#2") {
+		t.Fatalf("deferred item still in focus: %q", out)
+	}
+	for _, line := range []string{"defer 2", "defer 2 yesterday", "done 99", "focus add", "focus remove 1", "today extra"} {
+		if _, err := s.Execute(line); err == nil {
+			t.Errorf("%q accepted", line)
+		}
+	}
+	run(t, s, "exit")
+	if out := run(t, s, "show mind focus"); !strings.Contains(out, "#4") {
+		t.Fatalf("show mind focus: %q", out)
+	}
+}
+
+func TestDailyDoneLeavesTaskAloneForReadOnlyUser(t *testing.T) {
+	cfg := processConfig()
+	cfg.Users = []model.User{{Name: "viewer", Privilege: model.PrivilegeReadOnly}}
+	cfg.Tasks = []model.Task{{ID: 1, Title: "t", Status: model.TaskPending, Priority: model.PriorityNormal}}
+	cfg.NextTaskID = 2
+	rt := nruntime.New(cfg)
+	store := memoryMind{"viewer": &model.MindData{NextID: 2, Entries: []model.MindEntry{{ID: 1, Title: "x", Type: model.MindTask, Status: model.MindOpen, TaskID: 1}}}}
+	s := New(rt, "v1")
+	s.SetMindStore(store)
+	s.principal = "viewer"
+	run(t, s, "mind")
+	if out := run(t, s, "done 1"); !strings.Contains(out, "was not changed") {
+		t.Fatalf("done: %q", out)
+	}
+	if rt.Running().Tasks[0].Status != model.TaskPending || store["viewer"].Entries[0].Status != model.MindDone {
+		t.Fatal("unexpected state")
 	}
 }

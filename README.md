@@ -397,6 +397,30 @@ Non-actionable thoughts are dismissed unless you keep them.
 `dismiss <id>`, `reopen <id>` and `note <id> <text>` manage them. `show mind
 worries` works from privileged mode.
 
+### Daily focus
+
+Pick at most three priorities per day. The limit is deliberate, and finishing
+one does not free a slot. Focus lapses by itself when the day ends, so there is
+no backlog of missed days.
+
+```text
+NATT(mind)# focus add 1
+NATT(mind)# today
+Today's focus: 1/3
+  [ ] #1 sort out the network documentation (task 42)
+Inbox: 2 items
+Completed today: 0
+You don't have to do everything today.
+```
+
+`focus` lists the priorities and `focus remove <id>` drops one. `next` suggests
+a single step: an unfinished priority, otherwise the open actionable entry that
+is due soonest. `defer <id> <YYYY-MM-DD | tomorrow | +days>` moves an entry to
+a later date and out of today's focus. `done <id>` completes an entry and, when
+it is linked to a task you may edit, marks that task completed too. Worries are
+resolved with `worries resolve`, not `done`. `show mind focus` works from
+privileged mode.
+
 Mind data is stored per user in `<config dir>/natt/mind/` (`local.conf` for
 the local console, `user-<name>.conf` for SSH users). The files use a
 Cisco-style text format with a `! natt-mind version N` header, are written

@@ -25,7 +25,7 @@ func TestCommandAvailability(t *testing.T) {
 		want                 string
 	}{
 		{"admin exec", "", "", execMode, false, "chat configure copy delete dir end exit export import mind more notify quit reload show use write"},
-		{"admin mind", "", "", mindMode, false, "capture chat do dump end exit inbox process worries"},
+		{"admin mind", "", "", mindMode, false, "capture chat defer do done dump end exit focus inbox next process today worries"},
 		{"admin config", "", "", configMode, false, "access-list chat color do end exit hostname infobar logging no notify project rename ssh tag task theme user"},
 		{"admin project", "", "", projectMode, false, "chat color description do due end exit no owner priority show status url"},
 		{"admin tag", "", "", tagMode, false, "chat description do end exit no show"},
