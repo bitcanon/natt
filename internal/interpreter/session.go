@@ -410,6 +410,14 @@ func (s *Session) execute(line string) (result Result, resultErr error) {
 		if s.mode == mindMode {
 			return s.mindDaily(words[0], words[1:])
 		}
+	case "checkin":
+		if s.mode == mindMode {
+			return s.checkin(words[1:])
+		}
+	case "recovery":
+		if s.mode == mindMode {
+			return s.recoveryCommand(words[1:])
+		}
 	case "worries":
 		if s.mode == mindMode {
 			return s.worriesCommand(words[1:])

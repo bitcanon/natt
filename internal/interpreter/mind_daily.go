@@ -69,10 +69,16 @@ func (s *Session) showToday() (Result, error) {
 	var out outputBuilder
 	out.field("Today's focus", fmt.Sprintf("%d/%d", len(focus), mind.FocusLimit), model.RoleShowFieldName)
 	s.writeFocus(&out, focus)
+	date := mind.Date(now)
+	if c, ok := mind.CheckinOn(data, date); ok {
+		writeCheckin(&out, c)
+	}
 	inbox := len(mind.Inbox(data))
 	completed := mind.CompletedOn(data, now)
 	out.field("Inbox", fmt.Sprintf("%d items", inbox), model.RoleShowFieldName)
 	out.field("Completed today", fmt.Sprint(completed), model.RoleShowFieldName)
+	out.field("Breaks taken", fmt.Sprint(mind.BreaksTaken(data, date)), model.RoleShowFieldName)
+	writeReminders(&out, data, now)
 	out.styled(mindReassure+"\n", model.RoleMessageInfo)
 	result := out.result()
 	items := make([]MindEntryData, 0, len(focus))

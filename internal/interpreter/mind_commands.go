@@ -15,7 +15,7 @@ const (
 	usageCapture = "usage: capture [<text>]"
 	usageDump    = "usage: dump"
 	usageInbox   = "usage: inbox"
-	usageShowMnd = "usage: show mind [inbox | focus | worries]"
+	usageShowMnd = "usage: show mind [inbox | focus | worries | checkin | recovery]"
 	dumpEnd      = "."
 )
 
@@ -67,7 +67,16 @@ func (s *Session) enterMind(words []string) (Result, error) {
 		return Result{}, fmt.Errorf(usageMind)
 	}
 	s.mode = mindMode
-	return Result{}, nil
+	if s.mind == nil || s.loading {
+		return Result{}, nil
+	}
+	data, err := s.mind.ReadMind(s.mindUser())
+	if err != nil {
+		return Result{}, nil
+	}
+	var out outputBuilder
+	writeReminders(&out, data, time.Now())
+	return out.result(), nil
 }
 
 // rawMindCapture recognises the capture command before tokenizing or pipe
@@ -261,7 +270,7 @@ func (s *Session) showMind(args []string) (Result, error) {
 	if len(args) == 0 {
 		return usageResult(usageShowMnd + "\n"), nil
 	}
-	view, err := resolve(args[0], []string{"inbox", "focus", "worries"})
+	view, err := resolve(args[0], []string{"inbox", "focus", "worries", "checkin", "recovery"})
 	if err != nil || len(args) != 1 {
 		return Result{}, fmt.Errorf(usageShowMnd)
 	}
@@ -273,6 +282,10 @@ func (s *Session) showMind(args []string) (Result, error) {
 		return s.showWorries(false)
 	case "focus":
 		return s.showFocus()
+	case "checkin":
+		return s.showCheckin()
+	case "recovery":
+		return s.showRecovery()
 	}
 	return s.showInbox()
 }
