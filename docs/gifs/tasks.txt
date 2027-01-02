@@ -1,0 +1,10 @@
+configure terminal
+task new "Replace core switch"
+project homelab
+priority high
+due in 2 weeks
+tag infra
+notes 1 "Schedule downtime first."
+show
+end
+write memory
