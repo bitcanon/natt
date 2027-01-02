@@ -195,7 +195,7 @@ func TestMindInboxAndShow(t *testing.T) {
 	if _, err := s.Execute("show mind nonsense"); err == nil {
 		t.Fatal("unknown show mind argument accepted")
 	}
-	if got := s.Complete("show mind "); len(got) != 3 || got[0] != "focus" || got[1] != "inbox" || got[2] != "worries" {
+	if got := s.Complete("show mind "); len(got) != 5 || got[0] != "checkin" || got[4] != "worries" {
 		t.Fatalf("completion: %v", got)
 	}
 }
@@ -441,5 +441,131 @@ func TestDailyDoneLeavesTaskAloneForReadOnlyUser(t *testing.T) {
 	}
 	if rt.Running().Tasks[0].Status != model.TaskPending || store["viewer"].Entries[0].Status != model.MindDone {
 		t.Fatal("unexpected state")
+	}
+}
+
+func TestCheckinQuickAndInteractive(t *testing.T) {
+	store := memoryMind{}
+	s := New(nruntime.New(processConfig()), "v1")
+	s.SetMindStore(store)
+	run(t, s, "mind")
+	run(t, s, "checkin 3 4")
+	c := store[""].Checkins
+	if len(c) != 1 || c[0].Energy != 3 || c[0].Overload != 4 {
+		t.Fatalf("quick: %+v", c)
+	}
+	for _, line := range []string{"checkin 3", "checkin 0 3", "checkin 3 x", "checkin 1 2 3"} {
+		if _, err := s.Execute(line); err == nil {
+			t.Errorf("%q accepted", line)
+		}
+	}
+	out := answer(t, s, "checkin", "5")
+	if !strings.Contains(out, "How is your mental energy") || !strings.Contains(out, "Excellent") || !strings.Contains(out, "How overloaded") {
+		t.Fatalf("questions: %q", out)
+	}
+	if _, err := s.Execute("9"); err == nil || !s.InputPending() {
+		t.Fatal("invalid level should keep asking")
+	}
+	answer(t, s, "2", "y", "1", "2", "3", "4", "5", "", "slow morning")
+	got := store[""].Checkins[0]
+	if s.InputPending() || len(store[""].Checkins) != 1 || got.Energy != 5 || got.Overload != 2 || got.Noise != 1 || got.Perfectionism != 4 || got.Exhaustion != 5 || got.Recovery != 0 || got.Note != "slow morning" {
+		t.Fatalf("interactive replaces today's check-in: %+v", store[""].Checkins)
+	}
+	if out := run(t, s, "today"); !strings.Contains(out, "Excellent") || !strings.Contains(out, "Slightly") {
+		t.Fatalf("today: %q", out)
+	}
+	run(t, s, "exit")
+	if out := run(t, s, "show mind checkin"); !strings.Contains(out, "Racing thoughts") || !strings.Contains(out, "slow morning") {
+		t.Fatalf("show: %q", out)
+	}
+}
+
+func TestCheckinSkipAndCancel(t *testing.T) {
+	store := memoryMind{}
+	s := New(nruntime.New(processConfig()), "v1")
+	s.SetMindStore(store)
+	saved := func() []model.DailyCheckin {
+		if d := store[""]; d != nil {
+			return d.Checkins
+		}
+		return nil
+	}
+	answer(t, s, "mind", "checkin", "", "")
+	if s.InputPending() || len(saved()) != 0 {
+		t.Fatalf("skipping everything saved something: %+v", saved())
+	}
+	answer(t, s, "checkin", "3", "3", "n")
+	if message := s.CancelInput(); !strings.Contains(message, "nothing was saved") || len(saved()) != 0 || s.InputPending() {
+		t.Fatalf("cancel: %q %+v", message, saved())
+	}
+	answer(t, s, "checkin", "3", "", "n", "")
+	if c := saved(); len(c) != 1 || c[0].Energy != 3 || c[0].Overload != 0 {
+		t.Fatalf("partial check-in: %+v", c)
+	}
+}
+
+func TestRecoveryCommands(t *testing.T) {
+	store := memoryMind{}
+	s := New(nruntime.New(processConfig()), "v1")
+	s.SetMindStore(store)
+	run(t, s, "mind")
+	if out := run(t, s, "recovery"); !strings.Contains(out, "Nothing recorded") {
+		t.Fatalf("empty: %q", out)
+	}
+	run(t, s, "recovery break 10 short walk outside")
+	run(t, s, "recovery downtime 45")
+	run(t, s, "recovery schedule 00:00 15 stretch")
+	run(t, s, "recovery stop 00:00")
+	out := run(t, s, "recovery")
+	for _, want := range []string{"Breaks taken", "short walk outside", "stretch", "stop working"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("recovery output lacks %q: %q", want, out)
+		}
+	}
+	if n := len(store[""].Recoveries); n != 4 {
+		t.Fatalf("entries: %+v", store[""].Recoveries)
+	}
+	if out := run(t, s, "today"); !strings.Contains(out, "Breaks taken") || !strings.Contains(out, "stop working") {
+		t.Fatalf("today: %q", out)
+	}
+	run(t, s, "recovery taken 3")
+	run(t, s, "recovery remove 4")
+	run(t, s, "exit")
+	if out := run(t, s, "mind"); strings.Contains(out, "stop working") {
+		t.Fatalf("removed stop time still reminds: %q", out)
+	}
+	run(t, s, "exit")
+	run(t, s, "mind")
+	run(t, s, "recovery stop 00:00")
+	run(t, s, "exit")
+	if out := run(t, s, "mind"); !strings.Contains(out, "stop working") {
+		t.Fatalf("entering mind mode should remind: %q", out)
+	}
+	run(t, s, "exit")
+	if out := run(t, s, "show mind recovery"); !strings.Contains(out, "Breaks taken") {
+		t.Fatalf("show: %q", out)
+	}
+	run(t, s, "mind")
+	for _, line := range []string{"recovery downtime", "recovery downtime x", "recovery break 0", "recovery stop 25:00", "recovery stop", "recovery taken 99", "recovery remove", "recovery nap"} {
+		if _, err := s.Execute(line); err == nil {
+			t.Errorf("%q accepted", line)
+		}
+	}
+}
+
+func TestWellbeingPreviewDoesNotWrite(t *testing.T) {
+	store := memoryMind{}
+	s := New(nruntime.New(processConfig()), "v1")
+	s.SetMindStore(store)
+	run(t, s, "mind")
+	preview := *s
+	preview.preview = true
+	for _, line := range []string{"checkin 3 3", "checkin", "recovery break 5", "recovery stop 10:00"} {
+		if _, err := preview.Execute(line); err != nil || preview.InputPending() {
+			t.Fatalf("%q: %v", line, err)
+		}
+	}
+	if d := store[""]; d != nil {
+		t.Fatalf("preview wrote: %+v", d)
 	}
 }

@@ -75,7 +75,7 @@ func TestFormatParseRoundTrip(t *testing.T) {
 		{ID: 1, Title: "plain", Type: model.MindThought, Status: model.MindInbox, CreatedAt: testTime, UpdatedAt: testTime},
 	}}
 	text := Format(d)
-	if !strings.HasPrefix(text, "! natt-mind version 2\n") {
+	if !strings.HasPrefix(text, "! natt-mind version 3\n") {
 		t.Fatalf("header: %q", text)
 	}
 	got, err := Parse(strings.NewReader(text))
@@ -99,7 +99,7 @@ func TestParseRejectsBadInput(t *testing.T) {
 	for name, input := range map[string]string{
 		"empty":         "",
 		"no header":     "entry 1\n",
-		"newer version": "! natt-mind version 3\n",
+		"newer version": "! natt-mind version 4\n",
 		"unknown":       header + "bogus 1\n",
 		"outside":       header + " type thought\n",
 		"duplicate":     header + entry + "!\n" + entry,
@@ -230,7 +230,7 @@ func TestParseUpgradesVersion1(t *testing.T) {
 	if err != nil || len(d.Entries) != 1 || d.Entries[0].Title != "old" {
 		t.Fatalf("%+v, %v", d, err)
 	}
-	if !strings.HasPrefix(Format(d), "! natt-mind version 2\n") {
+	if !strings.HasPrefix(Format(d), "! natt-mind version 3\n") {
 		t.Fatal("data was not written in the current format")
 	}
 }

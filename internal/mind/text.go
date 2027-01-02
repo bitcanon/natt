@@ -15,7 +15,7 @@ import (
 
 // Version is the current data file format version. Older versions are
 // upgraded by migrate when read; newer versions are rejected.
-const Version = 2
+const Version = 3
 
 const headerPrefix = "! natt-mind version "
 
@@ -75,7 +75,52 @@ func Format(d model.MindData) string {
 		}
 		b.WriteString("!\n")
 	}
+	formatWellbeing(&b, d)
 	return b.String()
+}
+
+func formatWellbeing(b *strings.Builder, d model.MindData) {
+	checkins := append([]model.DailyCheckin(nil), d.Checkins...)
+	sort.SliceStable(checkins, func(i, j int) bool { return checkins[i].Date < checkins[j].Date })
+	for _, c := range checkins {
+		fmt.Fprintf(b, "checkin %s\n", c.Date)
+		for _, key := range append([]string{"energy", "overload"}, dimensionKeys()...) {
+			if level := *Level(&c, key); level != 0 {
+				fmt.Fprintf(b, " %s %d\n", key, level)
+			}
+		}
+		if c.Note != "" {
+			fmt.Fprintf(b, " note %s\n", strconv.Quote(c.Note))
+		}
+		b.WriteString("!\n")
+	}
+	recoveries := append([]model.RecoveryEntry(nil), d.Recoveries...)
+	sort.SliceStable(recoveries, func(i, j int) bool { return recoveries[i].ID < recoveries[j].ID })
+	next := max(d.NextRecoveryID, 1)
+	for _, r := range recoveries {
+		next = max(next, r.ID+1)
+	}
+	if len(recoveries) == 0 && d.NextRecoveryID < 2 {
+		return
+	}
+	fmt.Fprintf(b, "next-recovery-id %d\n!\n", next)
+	for _, r := range recoveries {
+		fmt.Fprintf(b, "recovery %d\n", r.ID)
+		fmt.Fprintf(b, " date %s\n", r.Date)
+		fmt.Fprintf(b, " type %s\n", r.Type)
+		fmt.Fprintf(b, " status %s\n", r.Status)
+		fmt.Fprintf(b, " created %s\n", r.CreatedAt.UTC().Format(time.RFC3339))
+		if r.Time != "" {
+			fmt.Fprintf(b, " time %s\n", r.Time)
+		}
+		if r.Minutes != 0 {
+			fmt.Fprintf(b, " minutes %d\n", r.Minutes)
+		}
+		if r.Note != "" {
+			fmt.Fprintf(b, " note %s\n", strconv.Quote(r.Note))
+		}
+		b.WriteString("!\n")
+	}
 }
 
 // Parse reads the text form written by Format. It is strict: any unknown
@@ -87,7 +132,20 @@ func Parse(r io.Reader) (model.MindData, error) {
 	version := 0
 	seen := map[int]bool{}
 	var current *model.MindEntry
+	var checkin *model.DailyCheckin
+	var recovery *model.RecoveryEntry
 	finish := func() error {
+		if checkin != nil {
+			d.Checkins = append(d.Checkins, *checkin)
+			checkin = nil
+		}
+		if recovery != nil {
+			if recovery.Date == "" || recovery.Type == "" || recovery.Status == "" {
+				return fmt.Errorf("recovery %d is incomplete", recovery.ID)
+			}
+			d.Recoveries = append(d.Recoveries, *recovery)
+			recovery = nil
+		}
 		if current == nil {
 			return nil
 		}
@@ -153,15 +211,56 @@ func Parse(r io.Reader) (model.MindData, error) {
 				}
 				seen[id] = true
 				current = &model.MindEntry{ID: id}
+			case "next-recovery-id":
+				n, err := strconv.Atoi(value)
+				if err != nil || n < 1 {
+					return fail("invalid next-recovery-id %q", value)
+				}
+				d.NextRecoveryID = n
+			case "checkin":
+				if _, err := time.Parse(time.DateOnly, value); err != nil {
+					return fail("invalid check-in date %q", value)
+				}
+				if len(d.Checkins) >= MaxCheckins {
+					return fail("too many check-ins")
+				}
+				for _, c := range d.Checkins {
+					if c.Date == value {
+						return fail("duplicate check-in %s", value)
+					}
+				}
+				checkin = &model.DailyCheckin{Date: value}
+			case "recovery":
+				id, err := strconv.Atoi(value)
+				if err != nil || id < 1 {
+					return fail("invalid recovery ID %q", value)
+				}
+				if len(d.Recoveries) >= MaxRecoveries {
+					return fail("too many recovery entries")
+				}
+				for _, r := range d.Recoveries {
+					if r.ID == id {
+						return fail("duplicate recovery %d", id)
+					}
+				}
+				recovery = &model.RecoveryEntry{ID: id}
 			default:
 				return fail("unknown command %q", keyword)
 			}
 			continue
 		}
-		if current == nil {
+		var err error
+		switch {
+		case current != nil:
+			err = parseAttribute(current, keyword, value)
+		case checkin != nil:
+			err = parseCheckinAttribute(checkin, keyword, value)
+		case recovery != nil:
+			err = parseRecoveryAttribute(recovery, keyword, value)
+		default:
 			return fail("%q is outside an entry", keyword)
 		}
-		if err := parseAttribute(current, keyword, value); err != nil {
+		if err != nil {
 			return fail("%v", err)
 		}
 	}
@@ -178,12 +277,15 @@ func Parse(r io.Reader) (model.MindData, error) {
 		d.NextID = max(d.NextID, e.ID+1)
 	}
 	d.NextID = max(d.NextID, 1)
+	for _, r := range d.Recoveries {
+		d.NextRecoveryID = max(d.NextRecoveryID, r.ID+1)
+	}
 	return migrate(d, version), nil
 }
 
 // migrate upgrades data read from an older format version. Version 1 is the
-// second adds only optional focus and completed attributes, so version 1 data
-// is valid as it is; future formats add their steps here in order.
+// later versions only add optional attributes and blocks, so older data is
+// valid as it is; future formats add their steps here in order.
 func migrate(d model.MindData, from int) model.MindData {
 	_ = from
 	return d
@@ -294,4 +396,76 @@ func validType(t model.MindType) bool {
 		}
 	}
 	return false
+}
+
+func parseCheckinAttribute(c *model.DailyCheckin, keyword, value string) error {
+	if keyword == "note" {
+		s, err := strconv.Unquote(value)
+		if err != nil {
+			return fmt.Errorf("note must be a quoted string")
+		}
+		c.Note = s
+		return nil
+	}
+	level := Level(c, keyword)
+	if level == nil {
+		return fmt.Errorf("unknown attribute %q", keyword)
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 || n > 5 {
+		return fmt.Errorf("invalid %s level %q", keyword, value)
+	}
+	*level = n
+	return nil
+}
+
+func parseRecoveryAttribute(r *model.RecoveryEntry, keyword, value string) error {
+	switch keyword {
+	case "date":
+		if _, err := time.Parse(time.DateOnly, value); err != nil {
+			return fmt.Errorf("invalid date %q", value)
+		}
+		r.Date = value
+	case "type":
+		switch t := model.RecoveryType(value); t {
+		case model.RecoveryBreak, model.RecoveryDowntime, model.RecoveryStop:
+			r.Type = t
+		default:
+			return fmt.Errorf("invalid recovery type %q", value)
+		}
+	case "status":
+		switch st := model.RecoveryStatus(value); st {
+		case model.RecoveryPlanned, model.RecoveryTaken:
+			r.Status = st
+		default:
+			return fmt.Errorf("invalid recovery status %q", value)
+		}
+	case "created":
+		t, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			return fmt.Errorf("invalid created time %q", value)
+		}
+		r.CreatedAt = t.UTC()
+	case "time":
+		clock, err := ParseClock(value)
+		if err != nil {
+			return err
+		}
+		r.Time = clock
+	case "minutes":
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > maxMinutes {
+			return fmt.Errorf("invalid minutes %q", value)
+		}
+		r.Minutes = n
+	case "note":
+		s, err := strconv.Unquote(value)
+		if err != nil {
+			return fmt.Errorf("note must be a quoted string")
+		}
+		r.Note = s
+	default:
+		return fmt.Errorf("unknown attribute %q", keyword)
+	}
+	return nil
 }

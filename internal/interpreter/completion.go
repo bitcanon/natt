@@ -769,7 +769,7 @@ func (s *Session) CompletionHelp(line string) []Completion {
 				}
 			case len(words) == 3 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
 				if s.mode == execMode && matchesKeyword(words[1], "mind") {
-					choices = append(choices, Completion{"inbox", "Show captured items"}, Completion{"focus", "Show today's focus"}, Completion{"worries", "Show open worries"})
+					choices = append(choices, Completion{"inbox", "Show captured items"}, Completion{"focus", "Show today's focus"}, Completion{"checkin", "Show the daily check-in"}, Completion{"recovery", "Show breaks and downtime"}, Completion{"worries", "Show open worries"})
 					break
 				}
 				if s.mode == execMode && !s.readOnly() && matchesKeyword(words[1], "access-list") {

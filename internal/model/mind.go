@@ -69,8 +69,58 @@ type MindEntry struct {
 
 // MindData is one user's complete Mind Management data set.
 type MindData struct {
-	NextID  int
-	Entries []MindEntry
+	NextID         int
+	Entries        []MindEntry
+	Checkins       []DailyCheckin
+	NextRecoveryID int
+	Recoveries     []RecoveryEntry
+}
+
+// DailyCheckin is an optional, informal note of how the day feels. Every
+// level is 1 to 5 and 0 means not answered. It is a reflection aid, not a
+// score or an assessment of any kind.
+type DailyCheckin struct {
+	Date     string
+	Energy   int
+	Overload int
+	// The remaining levels describe the mental load in more detail.
+	Noise           int
+	Worry           int
+	Procrastination int
+	Perfectionism   int
+	Exhaustion      int
+	Recovery        int
+	Note            string
+}
+
+// RecoveryType is the kind of recovery an entry records or plans.
+type RecoveryType string
+
+const (
+	RecoveryBreak    RecoveryType = "break"
+	RecoveryDowntime RecoveryType = "downtime"
+	RecoveryStop     RecoveryType = "stop"
+)
+
+// RecoveryStatus says whether a recovery entry is still ahead or has happened.
+type RecoveryStatus string
+
+const (
+	RecoveryPlanned RecoveryStatus = "planned"
+	RecoveryTaken   RecoveryStatus = "taken"
+)
+
+// RecoveryEntry is a break, downtime, or a time to stop working. Time is a
+// local HH:MM and Minutes is zero when no duration was given.
+type RecoveryEntry struct {
+	ID        int
+	Date      string
+	Type      RecoveryType
+	Status    RecoveryStatus
+	Time      string
+	Minutes   int
+	Note      string
+	CreatedAt time.Time
 }
 
 // Clone returns a deep copy.
@@ -80,5 +130,7 @@ func (d MindData) Clone() MindData {
 		d.Entries[i].Notes = append([]string(nil), d.Entries[i].Notes...)
 		d.Entries[i].Tags = append([]string(nil), d.Entries[i].Tags...)
 	}
+	d.Checkins = append([]DailyCheckin(nil), d.Checkins...)
+	d.Recoveries = append([]RecoveryEntry(nil), d.Recoveries...)
 	return d
 }

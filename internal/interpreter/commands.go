@@ -199,6 +199,8 @@ var commandDefinitions = []commandDefinition{
 	{name: "next", description: "Show the next step", admin: modeMind, user: modeMind, view: modeMind},
 	{name: "defer", description: "Move an item to a later date", admin: modeMind, user: modeMind, view: modeMind},
 	{name: "done", description: "Mark an item as done", admin: modeMind, user: modeMind, view: modeMind},
+	{name: "checkin", description: "Record a daily check-in", admin: modeMind, user: modeMind, view: modeMind},
+	{name: "recovery", description: "Manage breaks and downtime", admin: modeMind, user: modeMind, view: modeMind},
 	{name: "worries", description: "Manage worries and concerns", admin: modeMind, user: modeMind, view: modeMind},
 	{name: "configure", description: "Enter configuration mode", admin: modeExec, user: modeExec},
 	{name: "use", description: "Select a project context", admin: modeExec, user: modeExec},

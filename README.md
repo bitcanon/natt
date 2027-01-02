@@ -421,6 +421,32 @@ it is linked to a task you may edit, marks that task completed too. Worries are
 resolved with `worries resolve`, not `done`. `show mind focus` works from
 privileged mode.
 
+### Check-ins and recovery
+
+A check-in is optional, quick and private. It is a reflection aid, not a score
+or an assessment. `checkin 3 4` records mental energy (1-5) and mental
+overload (1-5) in one step; `checkin` asks the same two questions, and Enter
+skips any of them. You can then describe the load in more detail (racing
+thoughts, worry, procrastination, perfectionism, emotional exhaustion,
+recovery) and add a note. A second check-in on the same day replaces the first.
+
+```text
+NATT(mind)# recovery break 10 walk outside
+NATT(mind)# recovery downtime 45
+NATT(mind)# recovery schedule 15:00 15 stretch
+NATT(mind)# recovery stop 17:30
+NATT(mind)# recovery
+```
+
+`recovery break [<minutes>] [<note>]` and `recovery downtime <minutes>
+[<note>]` record rest that happened. `recovery schedule <HH:MM> [<minutes>]
+[<note>]` plans a break, `recovery stop <HH:MM>` sets a time to stop working
+(one per day), `recovery taken <id>` marks a planned break as taken and
+`recovery remove <id>` deletes an entry. Recovery does not depend on finished
+work. Reminders appear in `today`, `recovery` and when you enter `mind`; NATT
+never sends notifications for them. `show mind checkin` and `show mind
+recovery` work from privileged mode.
+
 Mind data is stored per user in `<config dir>/natt/mind/` (`local.conf` for
 the local console, `user-<name>.conf` for SSH users). The files use a
 Cisco-style text format with a `! natt-mind version N` header, are written
