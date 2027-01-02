@@ -64,6 +64,9 @@ func (s *Session) Complete(line string) []string {
 
 // CompletionUsage returns the usage hint for a contextual help request.
 func (s *Session) CompletionUsage(line string) string {
+	if s.pending != nil {
+		return ""
+	}
 	if !s.InChat() && pipeIndex(line) >= 0 {
 		return ""
 	}
@@ -116,6 +119,9 @@ func (s *Session) CompletionUsage(line string) string {
 
 // ArgumentHelp describes a free-form argument without offering it as a completion.
 func (s *Session) ArgumentHelp(line string) []Completion {
+	if s.pending != nil {
+		return nil
+	}
 	if privileged, rest, ok := s.doShowCompletion(line); ok {
 		return privileged.ArgumentHelp(rest)
 	}
@@ -199,6 +205,9 @@ func (s *Session) ArgumentHelp(line string) []Completion {
 // FallbackCompletionUsage describes a recognized command when no specific
 // completion or executable form is available at the cursor.
 func (s *Session) FallbackCompletionUsage(line string) string {
+	if s.pending != nil {
+		return ""
+	}
 	if !s.InChat() && pipeIndex(line) >= 0 {
 		return usagePipe
 	}
@@ -335,6 +344,9 @@ func (s *Session) FallbackCompletionUsage(line string) string {
 
 // ContextHelp returns concise syntax help while preserving dynamic Tab completion.
 func (s *Session) ContextHelp(line string) []Completion {
+	if s.pending != nil {
+		return nil
+	}
 	if !s.InChat() && pipeIndex(line) >= 0 {
 		return s.CompletionHelp(line)
 	}
@@ -386,6 +398,9 @@ func (s *Session) ContextHelp(line string) []Completion {
 
 // CanExecute checks a command without modifying the session or its store.
 func (s *Session) CanExecute(line string) bool {
+	if s.pending != nil {
+		return false
+	}
 	if privileged, rest, ok := s.doShowCompletion(line); ok {
 		return privileged.CanExecute(rest)
 	}
@@ -494,6 +509,9 @@ func (completionStore) Save(model.Config) error       { return nil }
 
 // CompletionHelp returns matching choices and their contextual descriptions.
 func (s *Session) CompletionHelp(line string) []Completion {
+	if s.pending != nil {
+		return nil
+	}
 	if i := pipeIndex(line); i >= 0 && !s.InChat() {
 		if strings.TrimSpace(line[:i]) == "" {
 			return nil
@@ -750,6 +768,10 @@ func (s *Session) CompletionHelp(line string) []Completion {
 					}
 				}
 			case len(words) == 3 && command == "show" && (s.mode == execMode || s.mode == workProjectMode):
+				if s.mode == execMode && matchesKeyword(words[1], "mind") {
+					choices = append(choices, Completion{"inbox", "Show captured items"})
+					break
+				}
 				if s.mode == execMode && !s.readOnly() && matchesKeyword(words[1], "access-list") {
 					choices = append(choices, Completion{"check", "Check project access"})
 					for _, list := range s.runtime.Running().AccessLists {
@@ -860,6 +882,9 @@ func matchesKeyword(word, keyword string) bool {
 
 // FlashCompletion returns matching flash filenames without changing storage.
 func (s *Session) FlashCompletion(line string) ([]Completion, error) {
+	if s.pending != nil {
+		return nil, nil
+	}
 	if privileged, rest, ok := s.doShowCompletion(line); ok {
 		return privileged.FlashCompletion(rest)
 	}

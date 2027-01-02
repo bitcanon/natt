@@ -24,7 +24,8 @@ func TestCommandAvailability(t *testing.T) {
 		loading              bool
 		want                 string
 	}{
-		{"admin exec", "", "", execMode, false, "chat configure copy delete dir end exit export import more notify quit reload show use write"},
+		{"admin exec", "", "", execMode, false, "chat configure copy delete dir end exit export import mind more notify quit reload show use write"},
+		{"admin mind", "", "", mindMode, false, "capture chat do dump end exit inbox"},
 		{"admin config", "", "", configMode, false, "access-list chat color do end exit hostname infobar logging no notify project rename ssh tag task theme user"},
 		{"admin project", "", "", projectMode, false, "chat color description do due end exit no owner priority show status url"},
 		{"admin tag", "", "", tagMode, false, "chat description do end exit no show"},
@@ -41,11 +42,11 @@ func TestCommandAvailability(t *testing.T) {
 		{"admin loading notify", "", "", notifyMode, true, "enable end exit no smtp time timezone"},
 		{"admin loading smtp", "", "", smtpMode, true, "enable end exit from from-name host no port security username"},
 		{"admin default project", "", "default", workProjectMode, false, "chat do end exit show task"},
-		{"user exec", "user", "", execMode, false, "chat configure end exit notify quit show use"},
+		{"user exec", "user", "", execMode, false, "chat configure end exit mind notify quit show use"},
 		{"user config", "user", "", configMode, false, "chat do end exit infobar no task user"},
 		{"user task", "user", "", taskMode, false, "assign chat completed-date do due end exit no notes priority project show status tag ticket-id title url"},
 		{"user user-mode", "user", "", userMode, false, "chat do end exit no show theme"},
-		{"viewer exec", "viewer", "", execMode, false, "chat exit notify quit show"},
+		{"viewer exec", "viewer", "", execMode, false, "chat exit mind notify quit show"},
 		{"viewer config", "viewer", "", configMode, false, "chat exit quit show"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -23,7 +23,8 @@ const (
 	modeACL         modeSet = 1 << aclMode
 	modeNotify      modeSet = 1 << notifyMode
 	modeSMTP        modeSet = 1 << smtpMode
-	modeAll                 = modeExec | modeConfig | modeProject | modeTag | modeTask | modeWorkProject | modeWorkTask | modeUser | modeACL | modeNotify | modeSMTP
+	modeMind        modeSet = 1 << mindMode
+	modeAll                 = modeExec | modeConfig | modeProject | modeTag | modeTask | modeWorkProject | modeWorkTask | modeUser | modeACL | modeNotify | modeSMTP | modeMind
 )
 
 type commandArgument struct {
@@ -183,11 +184,15 @@ var (
 )
 
 var commandDefinitions = []commandDefinition{
-	{name: "show", description: "Show application information", admin: modeExec | modeProject | modeTag | modeUser | modeACL | modeTask | modeWorkProject | modeWorkTask, user: modeExec | modeUser | modeTask | modeWorkProject | modeWorkTask, view: modeAll},
+	{name: "show", description: "Show application information", admin: modeExec | modeProject | modeTag | modeUser | modeACL | modeTask | modeWorkProject | modeWorkTask, user: modeExec | modeUser | modeTask | modeWorkProject | modeWorkTask, view: modeAll &^ modeMind},
 	{name: "chat", description: "Chat with users, list sessions, or manage mutes", admin: modeAll, user: modeAll, view: modeAll},
 	{name: "do", description: "Run a privileged show command", admin: modeAll &^ modeExec, user: modeAll &^ modeExec},
 	{name: "exit", description: "Leave the current mode", admin: modeAll, user: modeAll, view: modeAll},
 	{name: "end", description: "Return to privileged mode", admin: modeAll, user: modeAll},
+	{name: "mind", description: "Enter Mind Management mode", admin: modeExec, user: modeExec, view: modeExec},
+	{name: "capture", description: "Capture something on your mind", admin: modeMind, user: modeMind, view: modeMind},
+	{name: "dump", description: "Perform a brain dump", admin: modeMind, user: modeMind, view: modeMind},
+	{name: "inbox", description: "Review captured items", admin: modeMind, user: modeMind, view: modeMind},
 	{name: "configure", description: "Enter configuration mode", admin: modeExec, user: modeExec},
 	{name: "use", description: "Select a project context", admin: modeExec, user: modeExec},
 	{name: "write", description: "Save the configuration", admin: modeExec},
@@ -208,7 +213,7 @@ var commandDefinitions = []commandDefinition{
 		{modeTask | modeWorkTask, taskTagGrammar()},
 	}},
 	{name: "hostname", description: "Set the hostname", admin: modeConfig, grammar: configuredGrammar(fmt.Sprintf(usageName, "hostname"), true, false, false, nil)},
-	{name: "no", description: "Remove a configuration setting", admin: modeAll &^ modeExec, user: modeConfig | modeUser | modeTask | modeWorkTask},
+	{name: "no", description: "Remove a configuration setting", admin: modeAll &^ modeExec &^ modeMind, user: modeConfig | modeUser | modeTask | modeWorkTask},
 	{name: "description", description: "Set the description", admin: modeProject | modeTag | modeWorkProject, grammar: configuredGrammar(fmt.Sprintf(usageValue, "description"), true, true, false, nil)},
 	{name: "status", description: "Set the project status", admin: modeProject | modeWorkProject | modeTask | modeWorkTask, user: modeTask | modeWorkTask, grammar: configuredGrammar(fmt.Sprintf(usageValue, "status"), false, false, false, statusChoices)},
 	{name: "color", description: "Set the project color", admin: modeConfig | modeProject | modeWorkProject},

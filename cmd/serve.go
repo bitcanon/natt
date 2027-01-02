@@ -65,7 +65,7 @@ func serveCommand(listen string, paths config.Paths, state *nruntime.Runtime, st
 		Logf:      log.Printf,
 	}
 	go scheduler.Run(ctx)
-	return serveSSH(ctx, listener, state, store, flash, signer)
+	return serveSSHWithMind(ctx, listener, state, store, flash, newMindStore(paths), signer)
 }
 
 func initialPasswordInUse(cfg model.Config) (bool, error) {
@@ -252,6 +252,10 @@ func recordSSHLoginFailure(state *nruntime.Runtime, user, source string, initial
 }
 
 func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, signer ssh.Signer) error {
+	return serveSSHWithMind(ctx, listener, state, store, flash, nil, signer)
+}
+
+func serveSSHWithMind(ctx context.Context, listener net.Listener, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, mindStore interpreter.MindStore, signer ssh.Signer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -362,7 +366,7 @@ func serveSSH(ctx context.Context, listener net.Listener, state *nruntime.Runtim
 		go func() {
 			defer wg.Done()
 			defer status.releaseConnection()
-			handleSSHConnection(ctx, conn, cfg, state, store, flash, status, initialPassword)
+			handleSSHConnection(ctx, conn, cfg, state, store, flash, mindStore, status, initialPassword)
 		}()
 	}
 }
@@ -394,7 +398,7 @@ func credentialStillValid(state *nruntime.Runtime, conn *ssh.ServerConn, initial
 	return false
 }
 
-func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerConfig, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, status *sshServerStatus, initialPassword *initialPasswordGuard) {
+func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerConfig, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, mindStore interpreter.MindStore, status *sshServerStatus, initialPassword *initialPasswordGuard) {
 	defer netConn.Close()
 	done := make(chan struct{})
 	defer close(done)
@@ -468,7 +472,7 @@ func handleSSHConnection(ctx context.Context, netConn net.Conn, cfg *ssh.ServerC
 		go func() {
 			defer sessions.Done()
 			defer func() { <-slots }()
-			handleSSHSession(ctx, conn, channel, state, store, flash, status, initialPassword)
+			handleSSHSession(ctx, conn, channel, state, store, flash, mindStore, status, initialPassword)
 		}()
 	}
 }
@@ -523,7 +527,7 @@ func validTerminal(term string, width, height uint32) bool {
 	return true
 }
 
-func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.NewChannel, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, status *sshServerStatus, initialPassword *initialPasswordGuard) {
+func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.NewChannel, state *nruntime.Runtime, store interpreter.Store, flash storage.Flash, mindStore interpreter.MindStore, status *sshServerStatus, initialPassword *initialPasswordGuard) {
 	channel, requests, err := request.Accept()
 	if err != nil {
 		log.Printf("accept SSH session: %v", err)
@@ -540,6 +544,7 @@ func handleSSHSession(ctx context.Context, conn *ssh.ServerConn, request ssh.New
 		session.SetBuildNumber(sourceBuild)
 		session.SetStore(store)
 		session.SetFlashStore(flash)
+		session.SetMindStore(mindStore)
 		session.SetSessionLabel(status.nextSessionLabel())
 		if err := session.SetRemoteUser(conn.User()); err != nil {
 			return nil, err

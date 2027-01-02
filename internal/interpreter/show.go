@@ -15,7 +15,10 @@ import (
 func (s *Session) show(args []string) (Result, error) {
 	if len(args) == 0 {
 		if s.mode == execMode && !s.readOnly() {
-			return usageResult(strings.TrimSuffix(showHelp, "\n") + " | flash: | logging | access-list\n"), nil
+			return usageResult(strings.TrimSuffix(showHelp, "\n") + " | mind | flash: | logging | access-list\n"), nil
+		}
+		if s.mode == execMode {
+			return usageResult(strings.TrimSuffix(showHelp, "\n") + " | mind\n"), nil
 		}
 		return usageResult(showHelp), nil
 	}
@@ -26,12 +29,18 @@ func (s *Session) show(args []string) (Result, error) {
 		return s.dirFlash(args)
 	}
 	choices := []string{"version", "status", "project", "task", "tag", "running-config", "startup-config"}
+	if s.mode == execMode {
+		choices = append(choices, "mind")
+	}
 	if s.mode == execMode && !s.readOnly() {
 		choices = append(choices, "flash:", "logging", "access-list")
 	}
 	command, err := resolve(args[0], choices)
 	if err != nil {
 		return Result{}, err
+	}
+	if command == "mind" {
+		return s.showMind(args[1:])
 	}
 	cfg := s.runtime.Running()
 	if command == "access-list" {
