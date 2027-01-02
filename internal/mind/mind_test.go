@@ -118,3 +118,107 @@ func TestParseRejectsBadInput(t *testing.T) {
 		t.Fatalf("valid file: %+v, %v", d, err)
 	}
 }
+
+func inboxOf(t *testing.T, typ model.MindType) (model.MindData, int) {
+	t.Helper()
+	var d model.MindData
+	e, err := Capture(&d, "item", typ, testTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d, e.ID
+}
+
+func TestClassify(t *testing.T) {
+	d, id := inboxOf(t, model.MindThought)
+	later := testTime.Add(time.Hour)
+	err := Classify(&d, id, Classification{Type: model.MindTask, Actionable: model.ActionableYes, Control: model.ControlAct, Tags: []string{"home"}, TaskID: 42}, later)
+	e := d.Entries[0]
+	if err != nil || e.Status != model.MindOpen || e.TaskID != 42 || e.Type != model.MindTask || e.Tags[0] != "home" || !e.UpdatedAt.Equal(later) || !e.CreatedAt.Equal(testTime) {
+		t.Fatalf("task classification: %+v, %v", e, err)
+	}
+	if err := Classify(&d, id, Classification{Type: model.MindTask, Actionable: model.ActionableYes, Control: model.ControlAct}, later); err == nil {
+		t.Fatal("entry was processed twice")
+	}
+
+	cases := []struct {
+		name string
+		typ  model.MindType
+		c    Classification
+		want model.MindStatus
+	}{
+		{"worry stays open", model.MindWorry, Classification{Type: model.MindWorry, Actionable: model.ActionableNo, Control: model.ControlNone}, model.MindOpen},
+		{"idea kept", model.MindIdea, Classification{Type: model.MindIdea, Actionable: model.ActionableNo, Control: model.ControlAct, Keep: true}, model.MindOpen},
+		{"thought dismissed", model.MindThought, Classification{Type: model.MindThought, Actionable: model.ActionableNo, Control: model.ControlNone}, model.MindDismissed},
+		{"actionable without task", model.MindThought, Classification{Type: model.MindThought, Actionable: model.ActionableYes, Control: model.ControlAct}, model.MindOpen},
+	}
+	for _, tc := range cases {
+		d, id := inboxOf(t, tc.typ)
+		if err := Classify(&d, id, tc.c, later); err != nil || d.Entries[0].Status != tc.want {
+			t.Errorf("%s: %+v, %v", tc.name, d.Entries[0], err)
+		}
+	}
+	for name, c := range map[string]Classification{
+		"no actionable":       {Type: model.MindTask, Control: model.ControlAct},
+		"worry no control":    {Type: model.MindWorry, Actionable: model.ActionableNo},
+		"bad type":            {Type: "x", Actionable: model.ActionableNo, Control: model.ControlAct},
+		"uncontrollable todo": {Type: model.MindTask, Actionable: model.ActionableYes, Control: model.ControlNone},
+		"task for non-action": {Type: model.MindWorry, Actionable: model.ActionableNo, Control: model.ControlAct, TaskID: 1},
+	} {
+		d, id := inboxOf(t, model.MindThought)
+		if err := Classify(&d, id, c, later); err == nil || d.Entries[0].Status != model.MindInbox {
+			t.Errorf("%s: accepted (%+v)", name, d.Entries[0])
+		}
+	}
+	if err := Classify(&d, 99, Classification{}, later); err == nil {
+		t.Fatal("missing entry accepted")
+	}
+}
+
+func TestWorries(t *testing.T) {
+	var d model.MindData
+	for _, typ := range []model.MindType{model.MindWorry, model.MindWorry, model.MindIdea, model.MindWorry} {
+		if _, err := Capture(&d, "x", typ, testTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SetWorryStatus(&d, 2, model.MindResolved, testTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetWorryStatus(&d, 3, model.MindResolved, testTime); err == nil {
+		t.Fatal("non-worry accepted")
+	}
+	if err := SetWorryStatus(&d, 1, model.MindOpen, testTime); err == nil {
+		t.Fatal("reopening an open worry accepted")
+	}
+	if err := SetWorryStatus(&d, 2, model.MindOpen, testTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetWorryStatus(&d, 1, model.MindDismissed, testTime); err != nil {
+		t.Fatal(err)
+	}
+	if open, all := Worries(d, false), Worries(d, true); len(open) != 2 || len(all) != 3 || open[0].ID != 2 {
+		t.Fatalf("open=%+v all=%+v", open, all)
+	}
+}
+
+func TestAddNote(t *testing.T) {
+	d, id := inboxOf(t, model.MindWorry)
+	if err := AddNote(&d, id, "  talked to Anna ", testTime); err != nil || d.Entries[0].Notes[0] != "talked to Anna" {
+		t.Fatalf("%+v, %v", d.Entries[0], err)
+	}
+	if AddNote(&d, id, " ", testTime) != ErrEmpty || AddNote(&d, 9, "x", testTime) == nil || AddNote(&d, id, "a\x00b", testTime) == nil {
+		t.Fatal("invalid notes accepted")
+	}
+}
+
+func TestParseControl(t *testing.T) {
+	for word, want := range map[string]model.MindControl{"1": model.ControlAct, "2": model.ControlInfluence, "3": model.ControlNone, "NONE": model.ControlNone} {
+		if got, err := ParseControl(word); err != nil || got != want {
+			t.Errorf("%q: %q, %v", word, got, err)
+		}
+	}
+	if _, err := ParseControl("4"); err == nil {
+		t.Fatal("4 accepted")
+	}
+}

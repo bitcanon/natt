@@ -402,6 +402,14 @@ func (s *Session) execute(line string) (result Result, resultErr error) {
 		if s.mode == mindMode {
 			return s.mindCommand(words[0], words)
 		}
+	case "process":
+		if s.mode == mindMode {
+			return s.process(words[1:])
+		}
+	case "worries":
+		if s.mode == mindMode {
+			return s.worriesCommand(words[1:])
+		}
 	case "chat":
 		return s.chat(words[1:], chatQuotedRecipient(line))
 	case "do":

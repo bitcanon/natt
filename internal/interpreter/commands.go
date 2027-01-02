@@ -193,6 +193,8 @@ var commandDefinitions = []commandDefinition{
 	{name: "capture", description: "Capture something on your mind", admin: modeMind, user: modeMind, view: modeMind},
 	{name: "dump", description: "Perform a brain dump", admin: modeMind, user: modeMind, view: modeMind},
 	{name: "inbox", description: "Review captured items", admin: modeMind, user: modeMind, view: modeMind},
+	{name: "process", description: "Process inbox items", admin: modeMind, user: modeMind, view: modeMind},
+	{name: "worries", description: "Manage worries and concerns", admin: modeMind, user: modeMind, view: modeMind},
 	{name: "configure", description: "Enter configuration mode", admin: modeExec, user: modeExec},
 	{name: "use", description: "Select a project context", admin: modeExec, user: modeExec},
 	{name: "write", description: "Save the configuration", admin: modeExec},

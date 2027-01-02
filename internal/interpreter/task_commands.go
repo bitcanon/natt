@@ -143,30 +143,9 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 					return fmt.Errorf("project %q not found", s.name)
 				}
 			}
-			id = max(cfg.NextTaskID, nextSavedID)
-			if id == 0 {
-				id = 1
-			}
-			if id < 1 || id >= math.MaxInt {
-				return fmt.Errorf("no task IDs remain")
-			}
-			if findTask(cfg, id) != nil {
-				return fmt.Errorf("next task ID %d is already in use", id)
-			}
-			if err := s.requireProjectWrite(*cfg, projectName); err != nil {
-				return err
-			}
-			cfg.NextTaskID = id + 1
-			owner := ""
-			if s.principal != "" {
-				user := auth.FindUser(*cfg, s.principal)
-				if user == nil {
-					return fmt.Errorf("%w: authenticated user is unavailable", errPermission)
-				}
-				owner = user.Name
-			}
-			cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: title, Owner: owner, Project: projectName, Status: model.TaskPending, Priority: model.PriorityNormal})
-			return nil
+			var err error
+			id, err = s.appendTask(cfg, title, projectName, nextSavedID, nil)
+			return err
 		})
 		if err != nil {
 			return Result{}, err
@@ -204,6 +183,35 @@ func (s *Session) taskCommand(words []string) (Result, error) {
 		s.mode = taskMode
 	}
 	return Result{}, nil
+}
+
+// appendTask adds a pending task to cfg and returns its ID. projectName must
+// be an existing project name, or empty for the implicit default project.
+func (s *Session) appendTask(cfg *model.Config, title, projectName string, nextSavedID int, tags []string) (int, error) {
+	id := max(cfg.NextTaskID, nextSavedID)
+	if id == 0 {
+		id = 1
+	}
+	if id < 1 || id >= math.MaxInt {
+		return 0, fmt.Errorf("no task IDs remain")
+	}
+	if findTask(cfg, id) != nil {
+		return 0, fmt.Errorf("next task ID %d is already in use", id)
+	}
+	if err := s.requireProjectWrite(*cfg, projectName); err != nil {
+		return 0, err
+	}
+	cfg.NextTaskID = id + 1
+	owner := ""
+	if s.principal != "" {
+		user := auth.FindUser(*cfg, s.principal)
+		if user == nil {
+			return 0, fmt.Errorf("%w: authenticated user is unavailable", errPermission)
+		}
+		owner = user.Name
+	}
+	cfg.Tasks = append(cfg.Tasks, model.Task{ID: id, Title: title, Owner: owner, Project: projectName, Tags: tags, Status: model.TaskPending, Priority: model.PriorityNormal})
+	return id, nil
 }
 
 func (s *Session) configureTask(words []string) error {
