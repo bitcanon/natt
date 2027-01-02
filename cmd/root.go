@@ -176,6 +176,12 @@ func newRootCommand() *cobra.Command {
 	return root
 }
 
+// newMindStore returns the private per-user Mind Management store, kept in its
+// own directory apart from the startup-config and flash.
+func newMindStore(paths config.Paths) *storage.MindStore {
+	return &storage.MindStore{Directory: filepath.Join(paths.Directory, "mind")}
+}
+
 // Reported reports whether err was already written to standard output.
 func Reported(err error) bool {
 	var reported silentError
@@ -272,6 +278,7 @@ func withState(paths config.Paths, flashDirectory string, run func(*nruntime.Run
 	session.SetBuildNumber(sourceBuild)
 	session.SetStore(store)
 	session.SetFlashStore(flash)
+	session.SetMindStore(newMindStore(paths))
 	return run(state, store, session)
 }
 

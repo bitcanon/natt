@@ -45,6 +45,7 @@ func TestShellCompletionAndError(t *testing.T) {
 		"  flash:          List files in flash\n" +
 		"  flash:themes/   List theme files\n" +
 		"  logging         Show event log\n" +
+		"  mind            Show Mind Management information\n" +
 		"  project         Show project status or details\n" +
 		"  running-config  Show the running configuration\n" +
 		"  startup-config  Show the startup configuration\n" +

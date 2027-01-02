@@ -55,6 +55,7 @@ var showChoices = []Completion{
 	{"tag", "Show tag summary or details"},
 	{"running-config", "Show the running configuration"},
 	{"startup-config", "Show the startup configuration"},
+	{"mind", "Show Mind Management information"},
 }
 
 var configureChoices = []Completion{{"terminal", "Enter configuration mode"}}

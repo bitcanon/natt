@@ -387,6 +387,11 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				message := m.cancelConfirmation()
 				return m, tea.Println(m.colorText(message, model.RoleMessageInfo))
 			}
+			if m.session.InputPending() {
+				message := m.session.CancelInput()
+				m.setSessionPrompt()
+				return m, tea.Println(m.colorText(message, model.RoleMessageInfo))
+			}
 			return m, nil
 		case "ctrl+d":
 			if m.input.Value() == "" {
@@ -471,7 +476,7 @@ func (m shellModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				message := m.cancelConfirmation()
 				return m, tea.Println(m.render(transcript, promptSpans) + "\n" + m.colorText(message, model.RoleMessageInfo))
 			}
-			if strings.TrimSpace(line) != "" && !sensitive {
+			if strings.TrimSpace(line) != "" && !sensitive && !m.session.InputPending() {
 				m.history = append(m.history, line)
 				m.pos = len(m.history)
 				m.draft = ""

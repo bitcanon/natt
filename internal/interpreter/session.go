@@ -30,6 +30,7 @@ const (
 	aclMode
 	notifyMode
 	smtpMode
+	mindMode
 )
 
 // Store provides startup-config persistence.
@@ -82,6 +83,8 @@ type Session struct {
 	preview        bool
 	manualSave     bool
 	notifySender   notify.Sender
+	mind           MindStore
+	pending        *pendingInput
 }
 
 var nextSessionID atomic.Uint64
@@ -218,6 +221,12 @@ func (s *Session) Prompt() string {
 
 // PromptWithSpans returns the plain prompt and its semantic color spans.
 func (s *Session) PromptWithSpans() (string, []OutputSpan) {
+	if s.pending != nil {
+		var out outputBuilder
+		out.styled(strings.TrimRight(s.pending.prompt, " "), model.RoleNotesPrompt)
+		out.WriteString(s.pending.prompt[len(strings.TrimRight(s.pending.prompt, " ")):])
+		return out.String(), out.spans
+	}
 	label := ""
 	suffix := ""
 	suffixRole := model.RolePromptSubmode
@@ -242,6 +251,8 @@ func (s *Session) PromptWithSpans() (string, []OutputSpan) {
 		label, suffix, hasSuffix = "config", "notify", true
 	case smtpMode:
 		label, suffix, hasSuffix = "config", "notify-smtp", true
+	case mindMode:
+		label = "mind"
 	}
 	if s.InChat() {
 		label, suffix, hasSuffix = "chat", s.chatRecipient, true
@@ -335,8 +346,14 @@ func (s *Session) execute(line string) (result Result, resultErr error) {
 	if s.principal != "" && auth.FindUser(s.runtime.Running(), s.principal) == nil {
 		return Result{}, fmt.Errorf("authenticated user is no longer available")
 	}
+	if s.pending != nil && !s.loading {
+		return s.pending.handle(line)
+	}
 	if s.InChat() {
 		return s.chatLine(line)
+	}
+	if text, ok := s.rawMindCapture(line); ok {
+		return s.capture(text)
 	}
 	line, filter, err := splitPipe(line)
 	if err != nil {
@@ -379,6 +396,12 @@ func (s *Session) execute(line string) (result Result, resultErr error) {
 			return s.testNotification(words[1:])
 		}
 		return Result{}, s.configure(words)
+	case "mind":
+		return s.enterMind(words[1:])
+	case "dump", "inbox":
+		if s.mode == mindMode {
+			return s.mindCommand(words[0], words)
+		}
 	case "chat":
 		return s.chat(words[1:], chatQuotedRecipient(line))
 	case "do":
@@ -453,7 +476,7 @@ func (s *Session) execute(line string) (result Result, resultErr error) {
 		switch s.mode {
 		case execMode:
 			return Result{Exit: true}, nil
-		case configMode, workProjectMode:
+		case configMode, workProjectMode, mindMode:
 			s.mode = execMode
 		case workTaskMode:
 			s.mode = workProjectMode

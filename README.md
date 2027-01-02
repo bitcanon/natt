@@ -336,6 +336,45 @@ running SMTP settings, works even when daily notifications are disabled, and
 does not change the digest schedule or sent state. SMTP itself must be enabled,
 including for test emails.
 
+## Mind Management
+
+`mind` enters a private space for getting things out of your head. It is
+separate from tasks and from the running-config: captured items are never
+tasks unless you decide so.
+
+```text
+NATT# mind
+NATT(mind)# capture Need to call the electrician
+Captured #1 in inbox.
+NATT(mind)# capture
+What is on your mind? > Will the quote be too high?
+Category:
+  1. Task
+  2. Worry
+  3. Idea
+  4. Thought
+Category [4]> 2
+Captured #2 in inbox.
+NATT(mind)# dump
+One item per line. Finish with a single "." on its own line. (Ctrl+C to stop.)
+> Book dentist
+> .
+Captured 1 item in inbox.
+NATT(mind)# inbox
+```
+
+`capture <text>` saves a thought in one step; free text is kept exactly as
+typed. `dump` saves each line as you type it, so an interrupted brain dump
+loses nothing. `show mind inbox` works from privileged mode. Input while a
+question is pending is not added to the command history.
+
+Mind data is stored per user in `<config dir>/natt/mind/` (`local.conf` for
+the local console, `user-<name>.conf` for SSH users). The files use a
+Cisco-style text format with a `! natt-mind version N` header, are written
+atomically (the previous version is kept as `.bak`), and are accessible only
+to the account running NATT (directory `0700`, files `0600`). No NATT command
+lets one user read another user's mind data.
+
 ## Chat
 
 Use `chat users` to list online sessions and `chat <user> <message>` to
@@ -1298,6 +1337,7 @@ internal/interpreter/ # Command processing and configuration format
 internal/model/       # Application state
 internal/runtime/     # Running/startup snapshots and dirty tracking
 internal/storage/     # Startup loading and atomic saving
+internal/mind/        # Mind Management logic and private data file format
 internal/config/      # User configuration paths
 script/install.sh     # Install/update the SSH server as a systemd service
 script/build.sh       # Increment the build number and build locally
