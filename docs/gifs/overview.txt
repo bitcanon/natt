@@ -1,0 +1,3 @@
+show project status
+show task status
+show task 2

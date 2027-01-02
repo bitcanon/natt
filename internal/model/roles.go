@@ -2,7 +2,7 @@ package model
 
 // Color roles name semantic elements, which may appear in multiple views.
 // New roles must be used by the renderer and included in every bundled theme
-// and the README.
+// and the Terminal-Colors-and-Themes wiki page (docs/wiki).
 const (
 	// Shell prompt, e.g. NATT(config-project)*#
 	RolePromptHostname      = "prompt-hostname"

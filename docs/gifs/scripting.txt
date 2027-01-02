@@ -1,0 +1,4 @@
+natt -c "show task status week"
+natt -c "show task 2" --json | grep -A9 '"data"'
+natt -c "conf t" -c "project demo" -c "description Scripted" -c end
+natt -c "show project status"

@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	readmePath = "../../README.md"
+	readmePath = "../../docs/wiki/Terminal-Colors-and-Themes.md"
 	themesGlob = "../../themes/*.txt"
 )
 
@@ -88,7 +88,7 @@ func TestReadmeListsEveryRole(t *testing.T) {
 	text := string(content)
 	a, b := strings.Index(text, start), strings.Index(text, end)
 	if a < 0 || b < a {
-		t.Fatal("README is missing the roles markers")
+		t.Fatal("Themes wiki page is missing the roles markers")
 	}
 	want := rolesReadmeBlock()
 	if os.Getenv("NATT_UPDATE_README") != "" {
@@ -99,7 +99,7 @@ func TestReadmeListsEveryRole(t *testing.T) {
 		return
 	}
 	if got := text[a+len(start) : b]; got != want {
-		t.Fatal("README role list is stale; run NATT_UPDATE_README=1 go test ./internal/model")
+		t.Fatal("Themes wiki page role list is stale; run NATT_UPDATE_README=1 go test ./internal/model")
 	}
 }
 

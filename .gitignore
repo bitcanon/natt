@@ -19,3 +19,9 @@ startup.config
 .idea/
 .vscode/
 .DS_Store
+
+# Documentation build output
+/.docs-build/
+
+# Documentation build output
+/.docs-build/

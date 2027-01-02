@@ -1,0 +1,10 @@
+use project homelab
+show task status
+task 11
+status completed
+exit
+task add Check the router
+exit
+show
+end
+write memory
